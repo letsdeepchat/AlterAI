@@ -71,6 +71,16 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
   `popUpTo(start){saveState}` + `restoreState`.
 * If the app crashes, the next launch shows the stack trace (or, on Android 11+, the native-crash /
   ANR / low-memory exit reason) with a *Copy details* button. It is stored only on the phone.
+  On Android 12+ a native crash also shows the tombstone's signal, abort message and backtrace,
+  plus the start-up steps (breadcrumbs) that ran before it.
+* **Native crash-loop breaker** (`diagnostics/NativeGuard.kt`): loading or running the neural
+  voice, LiteRT and opening SQLCipher run inside a guard that leaves a marker file while native code
+  runs. If the process dies there (SIGABRT/SIGSEGV), the next launch turns that step off for this
+  app version: the voice falls back to Piper or the system voice, spam scoring to rules only.
+  One crash at most, never a loop. A new version, or importing a model, gives it another try.
+* **sherpa-onnx callback contract**: the JNI looks the TTS callback up as
+  `invoke([F)Ljava/lang/Integer;`. Kotlin 2 lambdas don't have that method, which made 1.0.1 abort
+  (SIGABRT) on its first synthesis. Always pass `SherpaChunkCallback`, never a lambda.
 * The old Activity tab is now **Dialer › Recents**: same call history, AI verdicts and transcripts,
   behind the header pills. "Recordings" means AI-screened calls with an on-device transcript; no
   call audio is recorded (Android doesn't allow third-party apps to capture the call downlink).

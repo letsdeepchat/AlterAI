@@ -38,16 +38,21 @@ class AlterCallApp : Application(), Configuration.Provider {
     override fun onCreate() {
         CrashLog.install(this) // first, so a crash during Hilt/DB start-up is captured too (local file only)
         super.onCreate()
-        notifications.createChannels()
-        smsNotifications.createChannels()
-        TranscriptPurgeWorker.schedule(this)
+        CrashLog.breadcrumb("Application.onCreate: injected")
+        runCatching { notifications.createChannels() }
+        runCatching { smsNotifications.createChannels() }
+        runCatching { TranscriptPurgeWorker.schedule(this) }
+        CrashLog.breadcrumb("Application.onCreate: done")
         // Warm the encrypted DB + model off the main thread so the first screened call
         // doesn't pay the Keystore unwrap / mmap cost inside Telecom's 5 s window.
+        // Each step is independent: a failure in one is logged and the next still runs.
         appScope.launch {
-            runCatching { db.db() }
-            model.load()
+            runCatching { db.db() }.onFailure { CrashLog.breadcrumb("warm-up: database failed: ${it.javaClass.simpleName}") }
+            runCatching { model.load() }
             // Load the neural voice off the main thread (Dispatchers.Default/IO via appScope).
-            neuralTts.prewarm(VoiceCatalog.byId(settings.current().voiceId).family)
+            // Native failures are handled inside: NativeGuard skips a tier that crashed before.
+            runCatching { neuralTts.prewarm(VoiceCatalog.byId(settings.current().voiceId).family) }
+                .onFailure { CrashLog.breadcrumb("warm-up: voice failed: ${it.javaClass.simpleName}") }
         }
     }
 

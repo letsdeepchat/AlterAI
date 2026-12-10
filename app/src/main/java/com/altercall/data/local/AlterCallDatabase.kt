@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.altercall.diagnostics.NativeGuard
 import com.altercall.security.SqlCipherKeyProvider
 import com.altercall.security.crypto.wipe
 import kotlinx.coroutines.sync.Mutex
@@ -88,7 +89,9 @@ class DatabaseHolder(
             .openHelperFactory(SupportOpenHelperFactory(factoryKey))
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .build()
-        db.openHelper.writableDatabase // force open now: fail fast here, not on the 5 s screening path
+        // force open now: fail fast here, not on the 5 s screening path. Guarded for the crash report only:
+        // the app can't run without its database, so this step is never skipped.
+        NativeGuard.guard(NativeGuard.Steps.SQLCIPHER) { db.openHelper.writableDatabase }
         return db
     }
 

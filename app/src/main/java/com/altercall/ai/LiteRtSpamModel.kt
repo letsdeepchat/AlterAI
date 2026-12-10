@@ -2,6 +2,7 @@ package com.altercall.ai
 
 import android.content.Context
 import android.util.Log
+import com.altercall.diagnostics.NativeGuard
 import com.altercall.domain.SpamModel
 import org.json.JSONObject
 import org.tensorflow.lite.Interpreter
@@ -28,6 +29,11 @@ class LiteRtSpamModel(private val context: Context) : SpamModel {
     @Synchronized
     fun load(): Status {
         if (interpreter != null) return status
+        if (NativeGuard.isTripped(NativeGuard.Steps.LITERT)) {
+            Log.w(TAG, "LiteRT crashed the app on this version; using rules-only scoring")
+            status = Status.FAILED
+            return status
+        }
         status = try {
             val meta = JSONObject(context.assets.open(META).bufferedReader().use { it.readText() })
             val version = meta.getInt("feature_version")
@@ -37,7 +43,7 @@ class LiteRtSpamModel(private val context: Context) : SpamModel {
                 Log.e(TAG, "Model feature contract v$version $names != app v${FeatureExtractor.VERSION}")
                 Status.CONTRACT_MISMATCH
             } else {
-                interpreter = Interpreter(mapAsset(MODEL), Interpreter.Options().setNumThreads(1))
+                interpreter = NativeGuard.guard(NativeGuard.Steps.LITERT) { Interpreter(mapAsset(MODEL), Interpreter.Options().setNumThreads(1)) }
                 Status.READY
             }
         } catch (e: java.io.FileNotFoundException) {
@@ -52,7 +58,7 @@ class LiteRtSpamModel(private val context: Context) : SpamModel {
         val interp = interpreter ?: return null
         if (features.size != FeatureExtractor.SIZE) return null
         val out = Array(1) { FloatArray(1) }
-        synchronized(interp) { interp.run(arrayOf(features), out) }
+        synchronized(interp) { NativeGuard.guard(NativeGuard.Steps.LITERT, crumb = false) { interp.run(arrayOf(features), out) } }
         return out[0][0].toDouble().takeIf { it.isFinite() }
     }
 

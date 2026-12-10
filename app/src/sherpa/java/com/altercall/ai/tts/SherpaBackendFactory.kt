@@ -53,12 +53,10 @@ object SherpaBackendFactory {
             override val sampleRate = tts.sampleRate()
             override val numSpeakers = tts.numSpeakers()
             override fun generate(text: String, sid: Int, speed: Float, onChunk: (FloatArray) -> Boolean): Int {
-                var total = 0
-                tts.generateWithCallback(text = text, sid = sid.coerceIn(0, (numSpeakers - 1).coerceAtLeast(0)), speed = speed) { samples ->
-                    total += samples.size
-                    if (onChunk(samples)) 1 else 0   // 0 tells sherpa to stop generating
-                }
-                return total
+                // Never a lambda here: sherpa's JNI needs invoke([F)Ljava/lang/Integer; (see SherpaChunkCallback).
+                val callback = SherpaChunkCallback(onChunk)
+                tts.generateWithCallback(text = text, sid = sid.coerceIn(0, (numSpeakers - 1).coerceAtLeast(0)), speed = speed, callback = callback)
+                return callback.totalSamples
             }
             override fun release() = tts.release()
         }
