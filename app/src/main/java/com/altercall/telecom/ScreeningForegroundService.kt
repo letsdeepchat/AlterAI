@@ -20,7 +20,7 @@ class ScreeningForegroundService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val label = intent?.getStringExtra(EXTRA_LABEL) ?: "unknown caller"
-        val n = notifications.screening(label, "CallionAI is answering on your behalf")
+        val n = notifications.screening(label, "Callion is answering on your behalf")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(NOTIFICATION_ID, n,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)

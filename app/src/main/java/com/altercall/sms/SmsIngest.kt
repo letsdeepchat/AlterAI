@@ -48,7 +48,7 @@ class SmsIngest(
         val contactName = contacts.match(address)?.displayName
         val kb = ind.messageSize?.let { " · ${(it + 1023) / 1024} KB" }.orEmpty()
         val body = "📎 Picture / group message (MMS)$kb" + (ind.subject?.let { " — \"$it\"" } ?: "") +
-            "\nCallionAI can't download MMS yet. Open it in your previous messaging app."
+            "\nCallion can't download MMS yet. Open it in your previous messaging app."
         val verdict = verdict(key, address, ind.subject.orEmpty(), contactName != null)
         val id = repo.insert(SmsMessageEntity(
             threadKey = key, address = address, body = body, box = SmsBox.MMS_PLACEHOLDER, timestamp = System.currentTimeMillis(),

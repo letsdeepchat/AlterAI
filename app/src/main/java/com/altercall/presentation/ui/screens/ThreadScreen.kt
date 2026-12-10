@@ -220,7 +220,7 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
     val canSend = state.roleHeld && state.draft.isNotBlank() && (!state.isNew || state.recipient.isNotBlank())
     Column(Modifier.fillMaxWidth().background(AlterColors.Card).padding(horizontal = 10.dp, vertical = 8.dp)) {
         if (!state.roleHeld) {
-            Text("Set CallionAI as the default SMS app to send messages.", style = MaterialTheme.typography.bodySmall,
+            Text("Set Callion as the default SMS app to send messages.", style = MaterialTheme.typography.bodySmall,
                 color = AlterColors.Amber, modifier = Modifier.padding(bottom = 6.dp, start = 4.dp))
         }
         Row(verticalAlignment = Alignment.Bottom) {

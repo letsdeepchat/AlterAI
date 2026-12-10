@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- SMS: declared because ROLE_SMS can only grant permissions the app declares. They are
-         GRANTED BY THE ROLE when the user picks CallionAI as the default SMS app and revoked when
+         GRANTED BY THE ROLE when the user picks Callion as the default SMS app and revoked when
          they pick another app. The app never calls requestPermissions() for any of them. -->
     <uses-permission android:name="android.permission.READ_SMS" />       <!-- one-time import from Telephony.Sms -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />    <!-- SMS_DELIVER (receiver permission) -->

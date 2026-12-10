@@ -1,4 +1,4 @@
-# CallionAI
+# Callion
 
 A privacy-first phone app for Android that replaces the dialer and the SMS app and puts an
 on-device spam shield in front of both. Kotlin, Jetpack Compose (Material 3), Hilt, Coroutines/Flow,
@@ -93,7 +93,7 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
   per-install Keystore-wrapped key. They are not written to Android's shared SMS store, which is
   what makes "SMS remain encrypted locally" true. Trade-off: other SMS apps can't see them. Two
   explicit actions bridge that: **Import from Android SMS store** (copies history in, de-duplicated)
-  and **Copy to Android SMS store** (copies CallionAI's messages out before switching apps; those
+  and **Copy to Android SMS store** (copies Callion's messages out before switching apps; those
   copies are protected only by Android's file encryption).
 * **Spam.** Every incoming text gets an offline verdict: Clean, Bank · OTP, Suspicious or Spam.
   Bank, OTP and delivery alerts are labelled "transactional" and never auto-filed as spam unless
@@ -161,7 +161,7 @@ privileged system app. The code works within them and does not fake around them.
    caller audio from the modem, needs `CAPTURE_AUDIO_OUTPUT` or
    `AudioSource.VOICE_CALL`/`VOICE_DOWNLINK`. Those are signature|privileged permissions.
    Google's Pixel Call Screen uses privileged platform hooks. A Play-distributed app cannot.
-2. **What CallionAI does instead is an acoustic bridge** (`telecom/CallAudioRouter.kt`):
+2. **What Callion does instead is an acoustic bridge** (`telecom/CallAudioRouter.kt`):
    * The call is routed to the loudspeaker.
    * TTS plays as `USAGE_VOICE_COMMUNICATION`, and the device mic carries it to the caller.
    * Local STT hears the caller through the speaker and mic.
@@ -187,17 +187,17 @@ privileged system app. The code works within them and does not fake around them.
    OEM behaviour varies.
 6. **Call waiting is never auto-answered.** Answering would put the user's active call on hold.
    The second call rings normally.
-7. **Default SMS app duties.** As the SMS role holder CallionAI receives `SMS_DELIVER`, must handle
+7. **Default SMS app duties.** As the SMS role holder Callion receives `SMS_DELIVER`, must handle
    "respond via message" and `SENDTO`, and Android no longer writes our sent messages to its
-   shared store. CallionAI keeps all of them in its own encrypted database instead (see Messages).
+   shared store. Callion keeps all of them in its own encrypted database instead (see Messages).
 8. **MMS is not downloaded yet.** The `WAP_PUSH_DELIVER` notification is decoded and shown as a
    placeholder ("Picture / group message"), so nothing vanishes silently, but the picture or group
    text itself is not fetched. Downloading needs `SmsManager.downloadMultimediaMessage` plus an
-   M-Retrieve.conf parser; that is the next piece of work. Until then, don't make CallionAI the SMS
+   M-Retrieve.conf parser; that is the next piece of work. Until then, don't make Callion the SMS
    app on a phone that relies on group MMS.
 9. **SMS permissions come from the role, not a prompt.** `READ_SMS`/`RECEIVE_SMS`/`SEND_SMS`/
    `RECEIVE_MMS`/`RECEIVE_WAP_PUSH` must be *declared* (the role can only grant declared
-   permissions). They are granted when the user picks CallionAI as SMS app and revoked when they
+   permissions). They are granted when the user picks Callion as SMS app and revoked when they
    pick another. The app never calls `requestPermissions` for them.
 
 ## On-device model (placeholder)

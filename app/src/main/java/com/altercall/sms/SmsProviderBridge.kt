@@ -13,9 +13,9 @@ import com.altercall.data.repository.SmsRepository
  * and the default-app write access come with the role; nothing is requested at runtime).
  *
  *  - import: copy existing history INTO the encrypted store (re-runnable; providerId de-duplicates).
- *  - export: copy messages received while CallionAI was the SMS app BACK to the shared store, so
+ *  - export: copy messages received while Callion was the SMS app BACK to the shared store, so
  *    they aren't stranded if the user switches to another SMS app. Exported copies are NOT
- *    encrypted by CallionAI (they're protected by Android's file-based encryption only).
+ *    encrypted by Callion (they're protected by Android's file-based encryption only).
  */
 class SmsProviderBridge(
     private val context: Context,

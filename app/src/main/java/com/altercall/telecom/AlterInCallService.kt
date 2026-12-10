@@ -315,7 +315,7 @@ class AlterInCallService : InCallService() {
     private fun updateScreeningNotification(s: Session, phase: String) {
         if (!s.aiActive || s.escalated) return
         notifications.notify(ScreeningForegroundService.NOTIFICATION_ID,
-            notifications.screening(s.label, "CallionAI is talking to this caller · ${phase.lowercase()}"))
+            notifications.screening(s.label, "Callion is talking to this caller · ${phase.lowercase()}"))
     }
 
     private fun startForegroundServiceCompat(label: String) {

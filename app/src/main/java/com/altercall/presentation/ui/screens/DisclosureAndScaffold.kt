@@ -49,13 +49,13 @@ import com.altercall.presentation.ui.theme.AlterColors
 
 /** Exact prominent-disclosure sentence (Play User Data policy); shown before ROLE_DIALER / ROLE_SMS requests. */
 const val DISCLOSURE_TEXT =
-    "CallionAI processes calls and messages locally on-device for spam protection. " +
+    "Callion processes calls and messages locally on-device for spam protection. " +
         "Contacts, call logs, and SMS remain encrypted locally and are never uploaded."
 
 private val DISCLOSURE_POINTS = listOf(
     "Caller numbers and incoming texts are checked against your encrypted rules and on-device models.",
-    "When screening, CallionAI answers unknown callers with an on-device neural voice and transcribes the reply offline.",
-    "As your SMS app, CallionAI stores messages in an encrypted database on this phone. Bank and OTP texts are never sent anywhere.",
+    "When screening, Callion answers unknown callers with an on-device neural voice and transcribes the reply offline.",
+    "As your SMS app, Callion stores messages in an encrypted database on this phone. Bank and OTP texts are never sent anywhere.",
     "Contacts are read only to recognise known callers and senders; they're never copied or stored.",
     "The app has no internet permission and contains no ads or analytics.",
 )
@@ -73,7 +73,7 @@ fun ProminentDisclosure(onAccept: () -> Unit, onDecline: () -> Unit) {
             Icon(Icons.Filled.VerifiedUser, null, tint = AlterColors.Emerald, modifier = Modifier.size(36.dp))
         }
         Spacer(Modifier.height(20.dp))
-        Text("How CallionAI uses your calls and messages", style = MaterialTheme.typography.headlineSmall)
+        Text("How Callion uses your calls and messages", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(14.dp))
         Text(DISCLOSURE_TEXT, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(18.dp))
@@ -85,7 +85,7 @@ fun ProminentDisclosure(onAccept: () -> Unit, onDecline: () -> Unit) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("Next, Android will ask you to allow the microphone, contacts and notifications. You can then choose CallionAI as your phone app and SMS app from the Shield and Messages tabs.",
+        Text("Next, Android will ask you to allow the microphone, contacts and notifications. You can then choose Callion as your phone app and SMS app from the Shield and Messages tabs.",
             style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
         Spacer(Modifier.height(28.dp))
         Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("I understand, continue", fontWeight = FontWeight.SemiBold) }
