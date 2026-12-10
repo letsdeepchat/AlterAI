@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Alter AI</string>
-    <string name="disclosure_title">How Alter AI uses your calls and messages</string>
-    <string name="disclosure_body">Alter AI processes calls and messages locally on-device for spam protection. Contacts, call logs, and SMS remain encrypted locally and are never uploaded.</string>
-    <string name="disclosure_bullets">• Caller numbers are checked against your encrypted rules and an on-device model.\n• When screening, Alter AI answers unknown callers, speaks a greeting and transcribes the reply using on-device speech engines.\n• Contacts are read only to recognise known callers and are never copied or stored.\n• The app has no internet permission and contains no ads or analytics.</string>
+    <string name="app_name">CallionAI</string>
+    <string name="disclosure_title">How CallionAI uses your calls and messages</string>
+    <string name="disclosure_body">CallionAI processes calls and messages locally on-device for spam protection. Contacts, call logs, and SMS remain encrypted locally and are never uploaded.</string>
+    <string name="disclosure_bullets">• Caller numbers are checked against your encrypted rules and an on-device model.\n• When screening, CallionAI answers unknown callers, speaks a greeting and transcribes the reply using on-device speech engines.\n• Contacts are read only to recognise known callers and are never copied or stored.\n• The app has no internet permission and contains no ads or analytics.</string>
     <string name="disclosure_accept">I understand, continue</string>
     <string name="disclosure_decline">Not now</string>
     <string name="channel_screening">Live call screening</string>
-    <string name="channel_screening_desc">Shows while Alter AI is talking to an unknown caller.</string>
+    <string name="channel_screening_desc">Shows while CallionAI is talking to an unknown caller.</string>
     <string name="channel_incoming">Incoming calls</string>
     <string name="channel_incoming_desc">Ringing calls that passed screening.</string>
     <string name="channel_blocked">Blocked and screened summary</string>

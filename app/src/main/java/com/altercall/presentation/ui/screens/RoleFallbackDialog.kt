@@ -58,7 +58,7 @@ private fun slotOf(role: RoleKind) = when (role) {
     RoleKind.CALL_SCREENING -> "Caller ID & spam app"
 }
 
-fun roleFallbackTitle(role: RoleKind) = "Set Alter AI as ${slotOf(role)}"
+fun roleFallbackTitle(role: RoleKind) = "Set CallionAI as ${slotOf(role)}"
 
 @Composable
 fun RoleFallbackBody(role: RoleKind, reason: RoleFallbackReason) {
@@ -68,13 +68,13 @@ fun RoleFallbackBody(role: RoleKind, reason: RoleFallbackReason) {
             "Android didn't show its usual prompt. This is normal for sideloaded or test builds on some " +
                 "Android 14–16 phones, and after the prompt has been declined twice."
         RoleFallbackReason.UNAVAILABLE ->
-            "This phone doesn't offer the request prompt for this role, but you can still choose Alter AI manually."
+            "This phone doesn't offer the request prompt for this role, but you can still choose CallionAI manually."
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(why, style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary)
         Step(1, "Tap Open settings (Default apps)")
         Step(2, "Tap “$slot”")
-        Step(3, "Choose Alter AI, then come back")
+        Step(3, "Choose CallionAI, then come back")
         Text(
             "The Shield tab updates automatically when you return.",
             style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted,

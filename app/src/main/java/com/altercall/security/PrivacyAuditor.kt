@@ -20,7 +20,7 @@ class PrivacyAuditor(private val context: Context) {
         val rxBytes: Long?,
         val internetPermissionDeclared: Boolean,
         val internetPermissionGranted: Boolean,
-        /** SMS permissions are declared (ROLE_SMS needs that) but only GRANTED while Alter AI holds the role. */
+        /** SMS permissions are declared (ROLE_SMS needs that) but only GRANTED while CallionAI holds the role. */
         val smsRoleHeld: Boolean,
         val smsGranted: Boolean,
         val callLogPermissionDeclared: Boolean,

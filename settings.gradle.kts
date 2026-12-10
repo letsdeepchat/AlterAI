@@ -19,7 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AlterCallAI"
+rootProject.name = "CallionAI"
 include(":core")
 include(":app")
 // Play install-time asset pack with the Kokoro/Piper models; exists only after tools/fetch_tts_models.sh.

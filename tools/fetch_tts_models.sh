@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the sherpa-onnx Android engine + Kokoro/Piper models for Alter AI's neural voice.
+# Fetch the sherpa-onnx Android engine + Kokoro/Piper models for CallionAI's neural voice.
 # Run ONCE on a developer / CI machine. The app itself never downloads anything (no INTERNET).
 #
 #   tools/fetch_tts_models.sh            # engine + Kokoro (int8, multi-lang v1.0) + Piper (amy-low)
