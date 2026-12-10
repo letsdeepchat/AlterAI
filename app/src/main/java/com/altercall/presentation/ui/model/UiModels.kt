@@ -11,8 +11,8 @@ import com.altercall.domain.Speaker
 
 /** UI state models. Pure Kotlin so screens are previewable/renderable without Android. */
 
-/** Bottom navigation, in display order. DIALER is the start destination. */
-enum class Tab(val label: String) { DIALER("Dialer"), MESSAGES("Messages"), SHIELD("Shield"), RULES("Rules"), VAULT("Vault") }
+/** Bottom-bar order, left to right. Dialer sits in the centre and is the start destination (AppNavHost). */
+enum class Tab(val label: String) { MESSAGES("Messages"), SHIELD("Shield"), DIALER("Dialer"), RULES("Rules"), VAULT("Vault") }
 
 /** One entry of a header's three-dot menu. */
 data class HeaderAction(val label: String, val destructive: Boolean = false, val onClick: () -> Unit)

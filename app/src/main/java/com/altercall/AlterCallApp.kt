@@ -1,6 +1,7 @@
 package com.altercall
 
 import android.app.Application
+import com.altercall.diagnostics.CrashLog
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.altercall.ai.LiteRtSpamModel
@@ -35,6 +36,7 @@ class AlterCallApp : Application(), Configuration.Provider {
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
     override fun onCreate() {
+        CrashLog.install(this) // first, so a crash during Hilt/DB start-up is captured too (local file only)
         super.onCreate()
         notifications.createChannels()
         smsNotifications.createChannels()

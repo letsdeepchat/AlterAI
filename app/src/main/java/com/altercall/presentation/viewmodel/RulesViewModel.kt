@@ -2,6 +2,7 @@ package com.altercall.presentation.viewmodel
 
 import android.media.AudioAttributes
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.altercall.ai.ScreeningStateMachine
@@ -22,6 +23,7 @@ import com.altercall.presentation.ui.model.RulesUiState
 import com.altercall.presentation.ui.model.VoiceOptionUi
 import com.altercall.presentation.ui.model.VoiceUi
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -82,8 +84,20 @@ class RulesViewModel @Inject constructor(
 
     fun delete(r: RuleUi) = viewModelScope.launch { rules.remove(r.id) }
     fun setSensitivity(s: Sensitivity) = viewModelScope.launch { settings.setSensitivity(s) }
-    fun setUserName(v: String) = viewModelScope.launch { settings.setUserName(v) }
-    fun setGreeting(v: String) = viewModelScope.launch { settings.setGreeting(v) }
+    /** One coroutine, one atomic write, and a failure is reported instead of taking the app down. */
+    fun saveScript(name: String, greeting: String) {
+        viewModelScope.launch {
+            try {
+                settings.saveScript(name, greeting)
+                _events.trySend("Greeting script saved")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Saving the greeting script failed", e)
+                _events.trySend("Couldn't save the script (${e.javaClass.simpleName}). Try again.")
+            }
+        }
+    }
     fun setRetention(d: Int) = viewModelScope.launch { settings.setRetentionDays(d) }
     fun setBiometric(v: Boolean) = viewModelScope.launch { settings.setBiometricLock(v) }
 
@@ -121,6 +135,8 @@ class RulesViewModel @Inject constructor(
     }
 
     override fun onCleared() { previewOut?.stop(); super.onCleared() }
+
+    private companion object { const val TAG = "RulesViewModel" }
 
     private fun groupOf(v: VoiceStyle) = when {
         v.family == TtsTier.PIPER -> "Fast fallback · Piper"

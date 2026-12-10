@@ -65,9 +65,12 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
 
 ## Navigation and roles
 
-* `startDestination = DIALER`, and the selected-tab fallback is also DIALER, so the bottom bar
+* Bottom bar, left to right: Messages · Shield · **Dialer** (centre) · Rules · Vault.
+  `startDestination = DIALER`, and the selected-tab fallback is also DIALER, so the bottom bar
   highlights Dialer on the first frame (no Shield → Dialer flicker). All five tabs use
   `popUpTo(start){saveState}` + `restoreState`.
+* If the app crashes, the next launch shows the stack trace (or, on Android 11+, the native-crash /
+  ANR / low-memory exit reason) with a *Copy details* button. It is stored only on the phone.
 * The old Activity tab is now **Dialer › Recents**: same call history, AI verdicts and transcripts,
   behind the header pills. "Recordings" means AI-screened calls with an on-device transcript; no
   call audio is recorded (Android doesn't allow third-party apps to capture the call downlink).
