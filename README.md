@@ -258,6 +258,11 @@ text model.
 # With the neural voice (see "Getting the engine and models in")
 tools/fetch_tts_models.sh && ./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a
 
+# Signed Play bundle for internal testing (models in the install-time asset pack).
+# Upload key via ALTERCALL_KEYSTORE / _KEYSTORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD;
+# see docs/PLAY_CONSOLE.md › "Internal testing: first upload".
+./gradlew :app:bundleRelease -PversionCode=1 -PversionName=1.0.0
+
 # Verification builds that need only Maven Central
 gradle -p tools/verify-core :core:test
 gradle -p tools/verify-android-subset test

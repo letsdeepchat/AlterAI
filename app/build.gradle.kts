@@ -29,8 +29,9 @@ android {
         applicationId = "com.altercall.app"
         minSdk = 29          // RoleManager (ROLE_CALL_SCREENING / ROLE_DIALER) is API 29+
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        // Every Play upload needs a higher versionCode: ./gradlew :app:bundleRelease -PversionCode=2 -PversionName=1.0.1
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("versionName") as String?) ?: "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         if (abiList.isNotEmpty()) ndk { abiFilters += abiList }
