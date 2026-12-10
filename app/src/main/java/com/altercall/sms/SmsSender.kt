@@ -105,11 +105,15 @@ class SmsSender(
         }
     }
 
-    private fun manager(subId: Int): SmsManager {
-        val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getSystemService(SmsManager::class.java)
-        else @Suppress("DEPRECATION") SmsManager.getDefault()
-        return if (subId >= 0) base.createForSubscriptionId(subId) else base
-    }
+    private fun manager(subId: Int): SmsManager =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val base = context.getSystemService(SmsManager::class.java)
+            if (subId >= 0) base.createForSubscriptionId(subId) else base
+        } else {
+            // createForSubscriptionId is API 31+; on Android 10/11 use the (now deprecated) static factories.
+            @Suppress("DEPRECATION")
+            if (subId >= 0) SmsManager.getSmsManagerForSubscriptionId(subId) else SmsManager.getDefault()
+        }
 
     private fun statusPI(action: String, id: Long, part: Int, parts: Int): PendingIntent {
         val i = Intent(context, SmsStatusReceiver::class.java).setAction(action)

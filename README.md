@@ -137,10 +137,19 @@ tools/fetch_tts_models.sh   # on a dev/CI machine: sherpa-onnx AAR + Kokoro int8
 | Test phone, small APK | `./gradlew :app:assembleDebug`, then Rules › *Import voice model (.zip)* with `build/tts-import/kokoro.zip` | copied into app-private storage after SHA-256 verification |
 | No models | plain build | stub backend; the app speaks with the system voice |
 
-**Size impact (approximate; the build log prints exact numbers):** sherpa-onnx + ONNX Runtime
-native libraries add roughly 15–20 MB per ABI. Kokoro int8 multi-language v1.0 is on the order of
-150 MB with its espeak-ng data and dictionaries; Piper `amy-low` is roughly 60 MB. A Play asset
-pack keeps this out of the base APK; for sideloading, `-Pabis=arm64-v8a` keeps only one ABI.
+**Size impact (measured with sherpa-onnx 1.12.40):** sherpa-onnx + ONNX Runtime native libraries
+add about 35 MB for arm64-v8a (25–41 MB per ABI). Kokoro int8 multi-language v1.0 is about 190 MB
+with its espeak-ng data, lexicons and jieba dictionary; Piper `amy-low` is about 81 MB with its
+espeak-ng data. A Play asset pack keeps this out of the base APK; for sideloading,
+`-Pabis=arm64-v8a` keeps only one ABI.
+
+| Debug APK | Size |
+|---|---|
+| `./gradlew :app:assembleDebug` (all four ABIs, no models) | 251 MB |
+| `./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a` | 349 MB |
+
+Debug APKs are not minified, so about 65 MB of each is dex (mostly `material-icons-extended`);
+a release build with R8 drops most of that.
 
 ## Platform constraints
 
@@ -243,7 +252,7 @@ text model.
 
 ```bash
 # Android build (needs Android SDK 36 + Google Maven)
-./gradlew :core:test :app:assembleDebug :app:testDebugUnitTest
+./gradlew :core:test :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 # APK -> app/build/outputs/apk/debug/app-debug.apk
 
 # With the neural voice (see "Getting the engine and models in")
