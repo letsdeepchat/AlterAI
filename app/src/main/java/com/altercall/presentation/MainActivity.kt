@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
@@ -21,6 +22,7 @@ import com.altercall.data.prefs.SettingsRepository
 import com.altercall.presentation.ui.screens.ProminentDisclosure
 import com.altercall.presentation.ui.theme.AlterTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -55,7 +57,8 @@ class MainActivity : FragmentActivity() {
         handleIntent(intent)
         setContent {
             AlterTheme {
-                val accepted by settings.settings.map<AppSettings, Boolean?> { it.disclosureAccepted }.collectAsState(initial = null)
+                val acceptedFlow = remember { settings.settings.map<AppSettings, Boolean?> { it.disclosureAccepted }.distinctUntilChanged() }
+                val accepted by acceptedFlow.collectAsState(initial = null)
                 val scope = rememberCoroutineScope()
                 val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resumeTick++ }
                 when (accepted) {
