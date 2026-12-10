@@ -2,6 +2,7 @@ package com.altercall.ai.tts
 
 import android.content.Context
 import android.util.Log
+import com.altercall.diagnostics.NativeGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -121,8 +122,8 @@ class NeuralTtsEngine(
             }
             val kLoc = store.locate(TtsTier.KOKORO)
             val pLoc = store.locate(TtsTier.PIPER)
-            val kHealth = health(kLoc, TtsTier.KOKORO)
-            val pHealth = health(pLoc, TtsTier.PIPER)
+            val kHealth = tripped(TtsTier.KOKORO) ?: health(kLoc, TtsTier.KOKORO)
+            val pHealth = tripped(TtsTier.PIPER) ?: health(pLoc, TtsTier.PIPER)
             _status.update { it.copy(kokoro = kHealth, piper = pHealth) }
 
             var tier = policy.choose(kHealth.toState(), pHealth.toState(), preferred, lowMemory)
@@ -150,6 +151,16 @@ class NeuralTtsEngine(
         }
     }
 
+    /**
+     * A tier whose native code crashed the app on this version is not loaded again (NativeGuard):
+     * the call assistant uses the other neural voice or the system voice instead of crash-looping.
+     */
+    private fun tripped(tier: TtsTier): ModelHealth? {
+        val trip = NativeGuard.trip(NativeGuard.Steps.tts(tier.name)) ?: return null
+        Log.w(TAG, "$tier skipped: it crashed the app on this version (${trip.reason})")
+        return ModelHealth(installed = true, intact = false, detail = "Turned off after it crashed on this phone (${trip.reason}). Using another voice.")
+    }
+
     private fun health(loc: TtsModelStore.Located?, tier: TtsTier): ModelHealth {
         if (loc == null) return ModelHealth(detail = "Not installed")
         val integrity = runCatching { store.verify(loc) }.getOrElse { TtsModelStore.Integrity.Corrupt("?", it.message ?: "error") }
@@ -168,7 +179,7 @@ class NeuralTtsEngine(
         unloadLocked()
         runCatching {
             val spec = store.resolve(loc)
-            backend = SherpaBackendFactory.create(spec)
+            backend = NativeGuard.guard(NativeGuard.Steps.tts(loc.manifest.family.name)) { SherpaBackendFactory.create(spec) }
             loaded = loc
             backend != null
         }.onFailure { Log.e(TAG, "load ${loc.manifest.name} failed", it) }.getOrDefault(false)
@@ -179,10 +190,12 @@ class NeuralTtsEngine(
         prefs.getFloat(key, -1f).takeIf { it > 0 }?.let { return it.toDouble() }
         val b = backend ?: return Double.POSITIVE_INFINITY
         val rtf = withContext(sherpaThread) {
-            b.generate("Warming up.", 0, 1f) { true } // first run pays graph-init cost; exclude it
-            val t0 = System.nanoTime()
-            val n = b.generate(BENCHMARK_TEXT, 0, 1f) { true }
-            TtsTierPolicy.rtf((System.nanoTime() - t0) / 1_000_000, n, b.sampleRate)
+            NativeGuard.guard(NativeGuard.Steps.tts(loc.manifest.family.name)) {
+                b.generate("Warming up.", 0, 1f) { true } // first run pays graph-init cost; exclude it
+                val t0 = System.nanoTime()
+                val n = b.generate(BENCHMARK_TEXT, 0, 1f) { true }
+                TtsTierPolicy.rtf((System.nanoTime() - t0) / 1_000_000, n, b.sampleRate)
+            }
         }
         prefs.edit().putFloat(key, rtf.toFloat()).apply()
         Log.i(TAG, "${loc.manifest.name} RTF=${"%.3f".format(rtf)}")
@@ -208,12 +221,14 @@ class NeuralTtsEngine(
                 val pcm = Channel<FloatArray>(Channel.UNLIMITED)
                 val producer = launch(sherpaThread) {
                     try {
-                        chunks.forEachIndexed { i, c ->
-                            b.generate(c, sid, VoiceCatalog.clampSpeed(speed)) { samples ->
-                                pcm.trySend(samples)
-                                isActive // false after stop()/cancel → sherpa aborts generation
+                        NativeGuard.guard(NativeGuard.Steps.tts(loc.manifest.family.name), crumb = false) {
+                            chunks.forEachIndexed { i, c ->
+                                b.generate(c, sid, VoiceCatalog.clampSpeed(speed)) { samples ->
+                                    pcm.trySend(samples)
+                                    isActive // false after stop()/cancel → sherpa aborts generation
+                                }
+                                if (i < chunks.lastIndex) pcm.send(FloatArray(b.sampleRate * INTER_SENTENCE_PAUSE_MS / 1000))
                             }
-                            if (i < chunks.lastIndex) pcm.send(FloatArray(b.sampleRate * INTER_SENTENCE_PAUSE_MS / 1000))
                         }
                     } finally { pcm.close() }
                 }
@@ -245,8 +260,11 @@ class NeuralTtsEngine(
         unloadJob = scope.launch { loadMutex.withLock { unload() } }
     }
 
-    /** Forces re-verification + reload, e.g. after importing a model. */
-    fun reload() { release(); prewarm() }
+    /** Forces re-verification + reload, e.g. after importing a model. Also gives a crashed tier another try. */
+    fun reload() {
+        TtsTier.entries.forEach { NativeGuard.clearTrip(NativeGuard.Steps.tts(it.name)) }
+        release(); prewarm()
+    }
 
     private suspend fun unload() = withContext(sherpaThread) { unloadLocked() }
     private fun unloadLocked() { runCatching { backend?.release() }; backend = null; loaded = null }

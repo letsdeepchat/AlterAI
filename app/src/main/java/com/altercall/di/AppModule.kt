@@ -59,7 +59,13 @@ private val Context.keyStore by preferencesDataStore(name = "key_envelopes")
 object AppModule {
 
     @Provides @Singleton @ApplicationScope
-    fun appScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    fun appScope(): CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+            // A failed background job (warm-up, SMS ingest, purge...) is logged, not a reason to kill the dialer.
+            android.util.Log.e("AppScope", "Background job failed", t)
+            com.altercall.diagnostics.CrashLog.breadcrumb("background job failed: ${t.javaClass.name}: ${t.message}")
+        },
+    )
 
     @Provides @Singleton @SettingsStore
     fun settingsStore(@ApplicationContext c: Context): DataStore<Preferences> = c.settingsStore

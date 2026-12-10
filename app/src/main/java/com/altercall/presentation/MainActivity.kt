@@ -55,6 +55,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.breadcrumb("MainActivity.onCreate (restored=${savedInstanceState != null})")
         enableEdgeToEdge()
         handleIntent(intent)
         val lastCrash = if (savedInstanceState == null) CrashLog.consume(this) else null
