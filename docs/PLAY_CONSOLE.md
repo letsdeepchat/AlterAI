@@ -42,7 +42,7 @@ with a Google-held app signing key, so testers never see the upload key.
 ### Play Console steps
 
 1. **Create app:** Home › Create app. Name "CallionAI", default language English, App, Free. Accept
-   the declarations. The package name `com.callionai.app` is set by the first upload and can never change.
+   the declarations. The package name `com.callion.app` is set by the first upload and can never change.
 2. **Testers:** Test and release › Testing › Internal testing › Testers tab › Create email list.
    Add up to 100 Google accounts, including the one signed in to your phone. Save.
 3. **Release:** Internal testing › Create new release. Keep "Google-generated app signing key" when

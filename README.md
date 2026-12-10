@@ -14,7 +14,7 @@ No `INTERNET` permission: the app cannot open a socket.
 * **Rules:** allow/block lists, number series, AI greeting script, voice style and speed.
 * **Vault:** live privacy audit, offline AI call simulator, cryptographic wipe.
 
-> **Package names.** The Play package (application id) is `com.callionai.app`. The Kotlin code keeps
+> **Package names.** The Play package (application id) is `com.callion.app`. The Kotlin code keeps
 > its internal `com.altercall` namespace, which users never see. The app was called "Alter AI"
 > before it was renamed for Play; nothing was published under the old id.
 
