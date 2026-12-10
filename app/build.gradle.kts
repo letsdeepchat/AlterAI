@@ -26,11 +26,12 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.altercall.app"
+        applicationId = "com.callion.app"   // Play package name; the Kotlin code keeps the internal com.altercall namespace
         minSdk = 29          // RoleManager (ROLE_CALL_SCREENING / ROLE_DIALER) is API 29+
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        // Every Play upload needs a higher versionCode: ./gradlew :app:bundleRelease -PversionCode=2 -PversionName=1.0.1
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("versionName") as String?) ?: "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         if (abiList.isNotEmpty()) ndk { abiFilters += abiList }
@@ -90,6 +91,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true   // Robolectric
     }
     lint {
         // Fail the build if anyone ever adds INTERNET or an SMS permission.
@@ -147,6 +149,12 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Robolectric + Compose UI tests run on the JVM (no emulator needed): see presentation/ tests.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.truth)

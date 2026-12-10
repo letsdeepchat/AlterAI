@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.altercall.ai.GreetingScriptInput
 import com.altercall.ai.ScreeningStateMachine
 import com.altercall.domain.Sensitivity
 import kotlinx.coroutines.flow.Flow
@@ -50,8 +51,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     suspend fun setAiEnabled(v: Boolean) = store.edit { it[AI_ENABLED] = v }
     suspend fun setSensitivity(v: Sensitivity) = store.edit { it[SENSITIVITY] = v.name }
-    suspend fun setUserName(v: String) = store.edit { it[USER_NAME] = v.trim().take(40) }
-    suspend fun setGreeting(v: String) = store.edit { it[GREETING] = v.trim().take(400) }
+    suspend fun setUserName(v: String) = store.edit { it[USER_NAME] = GreetingScriptInput.name(v) }
+    suspend fun setGreeting(v: String) = store.edit { it[GREETING] = GreetingScriptInput.greeting(v) }
+
+    /** Rules › Save script: name and greeting in ONE edit, so a save is never half-applied or raced. */
+    suspend fun saveScript(userName: String, greeting: String) = store.edit {
+        it[USER_NAME] = GreetingScriptInput.name(userName)
+        it[GREETING] = GreetingScriptInput.greeting(greeting)
+    }
     suspend fun setRetentionDays(v: Int) = store.edit { it[RETENTION] = v.coerceIn(1, 365) }
     suspend fun setBiometricLock(v: Boolean) = store.edit { it[BIOMETRIC] = v }
     suspend fun setDisclosureAccepted(v: Boolean) = store.edit { it[DISCLOSURE] = v }

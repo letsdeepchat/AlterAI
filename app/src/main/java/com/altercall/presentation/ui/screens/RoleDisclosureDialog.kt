@@ -33,17 +33,17 @@ fun RoleDisclosureDialog(role: RoleKind, onContinue: () -> Unit, onCancel: () ->
 }
 
 fun roleDisclosureTitle(role: RoleKind) = when (role) {
-    RoleKind.DIALER -> "Use Alter AI as your phone app"
-    RoleKind.SMS -> "Use Alter AI as your SMS app"
-    RoleKind.CALL_SCREENING -> "Use Alter AI for caller ID & spam"
+    RoleKind.DIALER -> "Use Callion as your phone app"
+    RoleKind.SMS -> "Use Callion as your SMS app"
+    RoleKind.CALL_SCREENING -> "Use Callion for caller ID & spam"
 }
 
 @Composable
 fun RoleDisclosureBody(role: RoleKind) {
     val what = when (role) {
-        RoleKind.DIALER -> "Android will ask you to make Alter AI the default phone app so the AI can answer and screen unknown callers."
-        RoleKind.SMS -> "Android will ask you to make Alter AI the default SMS app. SMS access comes only from this role; the app never asks for SMS permissions separately."
-        RoleKind.CALL_SCREENING -> "Android will ask you to let Alter AI screen calls before they ring."
+        RoleKind.DIALER -> "Android will ask you to make Callion the default phone app so the AI can answer and screen unknown callers."
+        RoleKind.SMS -> "Android will ask you to make Callion the default SMS app. SMS access comes only from this role; the app never asks for SMS permissions separately."
+        RoleKind.CALL_SCREENING -> "Android will ask you to let Callion screen calls before they ring."
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(DISCLOSURE_TEXT, style = MaterialTheme.typography.bodyLarge, color = AlterColors.TextPrimary)

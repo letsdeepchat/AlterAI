@@ -89,10 +89,10 @@ fun rememberRoleFlow(activity: Activity, helper: RoleHelper, snackbar: SnackbarH
         val outcome = helper.classify(role, res.resultCode, SystemClock.elapsedRealtime() - launchedAt)
         onChanged()
         when (outcome) {
-            RoleRequestOutcome.GRANTED -> scope.launch { snackbar.showSnackbar("Alter AI is now your ${role.slot()}") }
+            RoleRequestOutcome.GRANTED -> scope.launch { snackbar.showSnackbar("Callion is now your ${role.slot()}") }
             RoleRequestOutcome.DECLINED -> scope.launch {
                 val r = snackbar.showSnackbar(
-                    "Alter AI isn't your ${role.slot()} yet", actionLabel = "Settings",
+                    "Callion isn't your ${role.slot()} yet", actionLabel = "Settings",
                     withDismissAction = true, duration = SnackbarDuration.Long,
                 )
                 if (r == SnackbarResult.ActionPerformed) helper.openDefaultAppsSettings(activity)
@@ -124,7 +124,7 @@ fun rememberRoleFlow(activity: Activity, helper: RoleHelper, snackbar: SnackbarH
     }
 
     return { role ->
-        if (helper.isHeld(role)) scope.launch { snackbar.showSnackbar("Alter AI is already your ${role.slot()}") }
+        if (helper.isHeld(role)) scope.launch { snackbar.showSnackbar("Callion is already your ${role.slot()}") }
         else disclosureFor = role
     }
 }

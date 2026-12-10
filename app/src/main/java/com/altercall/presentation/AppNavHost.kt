@@ -68,7 +68,7 @@ private fun threadRoute(key: String? = null, to: String? = null, body: String? =
 }
 
 /**
- * Five state-preserving tabs: Dialer (start) · Messages · Shield · Rules · Vault.
+ * Five state-preserving tabs, left to right: Messages · Shield · Dialer (centre, start) · Rules · Vault.
  * startDestination is DIALER and the selected-tab fallback is DIALER, so on cold launch the
  * bottom bar highlights Dialer on the very first frame (no Shield → Dialer flicker).
  */
@@ -247,7 +247,7 @@ fun AppNavHost(activity: MainActivity) {
                 LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
                 RulesScreen(
                     state, { t, p, l -> vm.add(t, p, l) }, { vm.delete(it) },
-                    { vm.setUserName(it) }, { vm.setGreeting(it) }, { vm.setRetention(it) }, { vm.setBiometric(it) }, padding,
+                    { n, g -> vm.saveScript(n, g) }, { vm.setRetention(it) }, { vm.setBiometric(it) }, padding,
                     voiceActions = VoiceActions(
                         onVoice = { vm.setVoice(it) }, onSpeed = { vm.setSpeed(it) }, onPreview = vm::togglePreview,
                         onTestInSimulator = { go(Tab.VAULT) },

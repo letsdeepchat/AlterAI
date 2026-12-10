@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -30,6 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.altercall.domain.RuleType
 import com.altercall.presentation.ui.components.Pill
@@ -47,8 +52,8 @@ fun RulesScreen(
     state: RulesUiState,
     onAddRule: (RuleType, String, String?) -> Unit,
     onDeleteRule: (RuleUi) -> Unit,
-    onUserName: (String) -> Unit,
-    onGreeting: (String) -> Unit,
+    /** Saves name + greeting together (see SettingsRepository.saveScript). */
+    onSaveScript: (name: String, greeting: String) -> Unit,
     onRetention: (Int) -> Unit,
     onBiometric: (Boolean) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
@@ -107,13 +112,24 @@ fun RulesScreen(
         }
         item {
             SectionCard(title = "AI greeting script") {
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
+                val changed = name != state.userName || greeting != state.greeting
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your name (spoken by the AI)") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = greeting, onValueChange = { greeting = it }, label = { Text("Greeting · [User Name] is replaced") },
                     minLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { onUserName(name); onGreeting(greeting) }, modifier = Modifier.align(Alignment.End)) { Text("Save script") }
+                Button(
+                    onClick = {
+                        // Close the keyboard and release focus first, so the fields aren't mid-edit when the saved values come back.
+                        focus.clearFocus(); keyboard?.hide()
+                        onSaveScript(name, greeting)
+                    },
+                    enabled = changed, modifier = Modifier.align(Alignment.End),
+                ) { Text("Save script") }
             }
         }
         item { VoiceStyleSection(state.voice, voiceActions) }

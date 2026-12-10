@@ -229,7 +229,7 @@ private fun shots(): List<Pair<String, @Composable () -> Unit>> = listOf(
                 sensitivity = Sensitivity.BALANCED, userName = "Deep",
                 greeting = ScreeningStateMachine.Script.DEFAULT_GREETING, retentionDays = 30, biometricLock = true,
                 voice = VoiceUi(voiceOptions, "kokoro:af_heart", 1.05f, "Kokoro-82M · ready", "SHA-256 verified · bundled · 152 MB · RTF 0.31", Check.OK),
-            ), { _, _, _ -> }, {}, {}, {}, {}, {}, p)
+            ), { _, _, _ -> }, {}, { _, _ -> }, {}, {}, p)
         }
     },
     "11_vault_simulator" to {

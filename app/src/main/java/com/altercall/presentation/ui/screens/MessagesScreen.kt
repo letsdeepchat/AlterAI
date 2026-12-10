@@ -117,7 +117,7 @@ private fun SetupCard(available: Boolean, onSetDefault: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Make Alter AI your SMS app", style = MaterialTheme.typography.titleMedium)
+                Text("Make Callion your SMS app", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (available) "Texts are filtered for spam on-device and stored encrypted. Android grants SMS access through this role only."
                     else "This device doesn't offer the SMS role (no telephony).",

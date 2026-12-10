@@ -1,13 +1,74 @@
-# Google Play Console: submission answers for Alter AI
+# Google Play Console: submission answers for Callion
 
 These answers match the code in this repository as of v1.0.0. If you add `INTERNET`, any SDK,
 or any off-device processing, they stop being true. Re-check them before every release.
+
+## 0. Internal testing: first upload
+
+Sideloaded APKs that declare SMS permissions are blocked by Play Protect ("App blocked to protect
+your device") when they are opened from Drive, a browser, a chat app or a file manager. Installing
+through a Play testing track avoids that. (For a quick check on your own phone, `adb install` from
+a computer is not blocked either.)
+
+### Build the signed bundle
+
+```bash
+tools/fetch_tts_models.sh                       # once: sherpa-onnx AAR + Kokoro/Piper into tts_assets/
+export ALTERCALL_KEYSTORE=/path/to/alter-ai-upload.jks
+export ALTERCALL_KEY_ALIAS=upload
+export ALTERCALL_KEYSTORE_PASSWORD='…'  ALTERCALL_KEY_PASSWORD='…'   # same value for a PKCS12 keystore
+./gradlew :app:bundleRelease -PversionCode=1 -PversionName=1.0.0
+# -> app/build/outputs/bundle/release/app-release.aab
+```
+
+* R8 is on. The models go in the `tts_assets` **install-time** asset pack, which Play installs
+  together with the app. The app itself never downloads anything and has no `INTERNET` permission.
+* Play splits the bundle per ABI, screen density and language. For a typical arm64 phone the
+  download is about 220 MB: the voice pack is about 270 MB installed, the arm64 code split about 45 MB.
+  Limits are 200 MB for the base module and 1.5 GB per asset pack, counted as compressed download.
+* Every later upload needs a higher `-PversionCode`.
+* All native libraries are 16 KB page-aligned, which Play requires for apps targeting Android 15+.
+
+### Upload key
+
+The keystore is your **upload key**. Play App Signing (on by default for new apps) re-signs the app
+with a Google-held app signing key, so testers never see the upload key.
+
+* Keep the `.jks` and its password out of git (`*.jks` and `*.keystore` are in `.gitignore`).
+* Back up both in a password manager or another safe place. If the upload key is lost, the account
+  owner can ask for an upload key reset in Play Console › Test and release › App integrity, using
+  `upload_certificate.pem` from a new key. It is slow, so a backup is better.
+
+### Play Console steps
+
+1. **Create app:** Home › Create app. Name "Callion", default language English, App, Free. Accept
+   the declarations. The package name `com.callion.app` is set by the first upload and can never change.
+2. **Testers:** Test and release › Testing › Internal testing › Testers tab › Create email list.
+   Add up to 100 Google accounts, including the one signed in to your phone. Save.
+3. **Release:** Internal testing › Create new release. Keep "Google-generated app signing key" when
+   asked. Upload `app-release.aab`. Release name `1.0.0 (1)`, short release notes. Next.
+4. **Fix what the review page lists.** For this app expect:
+   * *Sensitive permissions*: the SMS **Permissions Declaration Form** (section 2a below).
+   * *Foreground service permissions*: phoneCall and microphone (section 2 text, with a video).
+   * *Full-screen intent*: choose "Calling".
+   * *App content*: privacy policy URL, ads (No), app access, target audience, data safety
+     (section 1). Play does not ask for a store listing before an internal test.
+5. **Roll out** to internal testing. Play can review the SMS declaration before testers get the
+   build; allow a few days for the first one.
+6. **Install:** Testers tab › "Copy link". Open it on the phone, signed in to a tester account,
+   tap *Accept invite*, then *Download it on Google Play*. Play installs the app and the voice pack together.
+7. **After install:** open Callion, tap *I understand, continue*, then on Shield tap *Set up* next
+   to "Default Phone app" and "Default SMS app". The Offline readiness card's "Neural voice engine
+   (Kokoro/Piper)" row shows "Kokoro-82M · ready" once the pack has been verified.
+
+Internal testing has no minimum tester count or test period. Those (12 testers for 14 days on a
+closed track) only apply before the first production release on new personal developer accounts.
 
 ## 1. Data safety form
 
 Play's definition: data that is only processed on the device and never sent off it is **not
 "collected"** (Play Console Help, *Provide information for Google Play's Data safety section*,
-"Data that doesn't need to be disclosed: ... processed only on device"). Alter AI has no
+"Data that doesn't need to be disclosed: ... processed only on device"). Callion has no
 `INTERNET` permission, so nothing can leave the device by construction.
 
 | Question | Answer |
@@ -45,21 +106,46 @@ You still need these elsewhere in App content:
 
 Core functionality: **Default SMS handler**.
 
-> Alter AI is a complete replacement for the phone's messaging app. When the user chooses it as
+> Callion is a complete replacement for the phone's messaging app. When the user chooses it as
 > the default SMS app, it receives, displays, stores, sends and schedules text messages, shows
 > delivery status, and replies from notifications. Every incoming message is checked on the
 > device by an offline spam classifier, and messages judged as spam or phishing are filed in a
 > separate Spam view. Messages are stored only on the device in an encrypted database; the app
 > has no internet permission, so no message content can leave the device. The SMS permissions
-> are used only while Alter AI holds the default SMS role and are never requested otherwise.
+> are used only while Callion holds the default SMS role and are never requested otherwise.
 
 Record a 30 to 60 second video: Shield › Default SMS app › disclosure → Android role sheet →
 Messages list with unread counts → open a thread and send → a spam text arriving in the Spam pill.
 Play reviewers reject SMS declarations whose video does not show the app *as* the default handler.
 
+### 2a. Permissions Declaration Form: answers
+
+Play Console › App content › **Sensitive app permissions** › SMS and Call Log permissions. The field
+labels in Play Console can differ slightly from these; the answers stay the same.
+
+| Form question | Answer |
+|---|---|
+| Permissions your app uses | SMS: `READ_SMS`, `RECEIVE_SMS`, `SEND_SMS`, `RECEIVE_MMS`, `RECEIVE_WAP_PUSH`. Call Log: **none** |
+| Core functionality | **Default SMS handler** |
+| Does the app become the default SMS handler before using these permissions? | **Yes.** They are granted by `ROLE_SMS` and never requested at runtime |
+| Describe how the app uses the permissions | The "SMS permissions declaration text" above |
+| Video | Link to the 30 to 60 second video above (YouTube unlisted or a Drive link anyone can view) |
+| Instructions for reviewers | "Open the app, tap *I understand, continue*, then on the Shield tab tap *Set up* next to Default SMS app and pick Callion in the Android dialog. Messages then lists, sends and receives texts. No login is needed." |
+
+**Why there is no Call Log declaration, even though Callion is a dialer:** the default Phone role
+does not need `READ_CALL_LOG` or `WRITE_CALL_LOG`. Callion keeps its own encrypted call history
+(Dialer › Recents) from the calls it handles, and the manifest strips both Call Log permissions and
+`PROCESS_OUTGOING_CALLS`. So the Call Log part of the form stays empty. If a future version reads
+the system call log, add `READ_CALL_LOG`, declare it here as **Default Phone handler**, and update
+this file.
+
+`ROLE_DIALER` and `ROLE_CALL_SCREENING` themselves need no declaration form. The dialer role only
+needs the app to be a real dialer (it handles `ACTION_DIAL` and has a full in-call UI), which the
+reviewer sees in the video.
+
 ### Foreground service declaration text
 
-> **phoneCall:** While Alter AI is the user's default phone app, it answers an unknown or
+> **phoneCall:** While Callion is the user's default phone app, it answers an unknown or
 > suspected-spam caller on the user's behalf, speaks a greeting, and decides whether to ring the
 > user. The phoneCall foreground service runs only for the duration of that live call, and
 > shows an ongoing CallStyle notification with "Take over" and "Hang up" actions. It stops when
@@ -81,14 +167,14 @@ button. It is shown **before** any runtime permission prompt. In addition,
 `RoleManager.createRequestRoleIntent` (Dialer, Call screening and SMS), so the disclosure is
 adjacent to the request, as Play's prominent-disclosure policy asks. Text, verbatim:
 
-> Alter AI processes calls and messages locally on-device for spam protection. Contacts, call
+> Callion processes calls and messages locally on-device for spam protection. Contacts, call
 > logs, and SMS remain encrypted locally and are never uploaded.
 
 ## 4. Privacy policy: required statements
 
 1. What is processed: incoming caller number, caller-ID presentation, carrier verification
    status, contact display names (looked up in memory), caller speech during AI screening, and
-   the sender, text and time of SMS/MMS messages while Alter AI is the default SMS app.
+   the sender, text and time of SMS/MMS messages while Callion is the default SMS app.
 2. Where: only on the device. The app has no internet permission.
 3. Storage: call records, transcripts, rules and messages are stored in SQLCipher AES-256
    databases. Their key is wrapped by a non-exportable Android Keystore key. Messages are copied
@@ -101,7 +187,8 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
 
 ## 5. Pre-submission checklist
 
-- [ ] `./gradlew :app:assembleRelease` with R8 enabled; install the release build and run it once.
+- [ ] `./gradlew :app:bundleRelease` signed with the upload key; install it from the internal
+      testing link and run it once (R8 is on, so test the Play build, not a debug APK).
 - [ ] CI's merged-manifest check passes (no `INTERNET`/call-log permission; SMS permissions only
       alongside the default-SMS components).
 - [ ] Data safety form says **No collection**, and the privacy policy URL is live.

@@ -2,7 +2,7 @@ package com.altercall.ai.sms
 
 /**
  * Minimal decoder for the M-Notification.ind PDU carried by WAP_PUSH_DELIVER (OMA-TS-MMS_ENC).
- * It reads only the headers needed to tell the user "you got an MMS from X" — Alter AI does not
+ * It reads only the headers needed to tell the user "you got an MMS from X" — Callion does not
  * download MMS bodies yet, so nothing is silently dropped.
  */
 data class MmsNotificationInd(

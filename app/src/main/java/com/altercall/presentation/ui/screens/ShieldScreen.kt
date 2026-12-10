@@ -73,7 +73,7 @@ fun ShieldScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            ScreenHeader("Alter AI", "On-device call & SMS shield") {
+            ScreenHeader("Callion", "On-device call & SMS shield") {
                 Pill("Offline", AlterColors.Emerald, icon = Icons.Filled.WifiOff)
             }
         }

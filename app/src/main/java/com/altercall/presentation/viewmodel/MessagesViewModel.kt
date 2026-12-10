@@ -89,7 +89,7 @@ class MessagesViewModel @Inject constructor(
     fun deleteSpam() = viewModelScope.launch { val n = repo.deleteSpamThreads(); _events.send("Deleted $n spam messages") }
 
     fun importExisting() = viewModelScope.launch {
-        if (!roles.isHeld(AppRole.SMS)) { _events.send("Set Alter AI as your SMS app first"); return@launch }
+        if (!roles.isHeld(AppRole.SMS)) { _events.send("Set Callion as your SMS app first"); return@launch }
         ui.update { it.copy(busy = "Importing from Android's SMS store…") }
         val r = runCatching { withContext(Dispatchers.IO) { bridge.importAll() } }
         ui.update { it.copy(busy = null) }
@@ -101,7 +101,7 @@ class MessagesViewModel @Inject constructor(
         ui.update { it.copy(busy = "Copying to Android's SMS store…") }
         val r = runCatching { withContext(Dispatchers.IO) { bridge.exportAll() } }
         ui.update { it.copy(busy = null) }
-        _events.send(r.fold({ "Copied $it messages (those copies aren't encrypted by Alter AI)" }, { "Export failed: ${it.message}" }))
+        _events.send(r.fold({ "Copied $it messages (those copies aren't encrypted by Callion)" }, { "Export failed: ${it.message}" }))
     }
 
     private fun readRole() = Role(roles.isHeld(AppRole.SMS), roles.isAvailable(AppRole.SMS))

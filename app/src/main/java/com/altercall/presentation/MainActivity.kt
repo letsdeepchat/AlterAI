@@ -14,6 +14,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import com.altercall.diagnostics.CrashLog
+import com.altercall.presentation.ui.screens.CrashReportDialog
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
@@ -55,8 +57,11 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIntent(intent)
+        val lastCrash = if (savedInstanceState == null) CrashLog.consume(this) else null
         setContent {
             AlterTheme {
+                var crashReport by remember { mutableStateOf(lastCrash) }
+                crashReport?.let { report -> CrashReportDialog(report) { crashReport = null } }
                 val acceptedFlow = remember { settings.settings.map<AppSettings, Boolean?> { it.disclosureAccepted }.distinctUntilChanged() }
                 val accepted by acceptedFlow.collectAsState(initial = null)
                 val scope = rememberCoroutineScope()

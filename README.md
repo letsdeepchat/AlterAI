@@ -1,4 +1,4 @@
-# Alter AI
+# Callion
 
 A privacy-first phone app for Android that replaces the dialer and the SMS app and puts an
 on-device spam shield in front of both. Kotlin, Jetpack Compose (Material 3), Hilt, Coroutines/Flow,
@@ -14,8 +14,9 @@ No `INTERNET` permission: the app cannot open a socket.
 * **Rules:** allow/block lists, number series, AI greeting script, voice style and speed.
 * **Vault:** live privacy audit, offline AI call simulator, cryptographic wipe.
 
-> **Package names.** The code keeps the `com.altercall` namespace and `com.altercall.app` id so
-> existing installs upgrade in place; only the user-facing name changed to "Alter AI".
+> **Package names.** The Play package (application id) is `com.callion.app`. The Kotlin code keeps
+> its internal `com.altercall` namespace, which users never see. The app was called "Alter AI"
+> before it was renamed for Play; nothing was published under the old id.
 
 ## Screens
 
@@ -64,9 +65,12 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
 
 ## Navigation and roles
 
-* `startDestination = DIALER`, and the selected-tab fallback is also DIALER, so the bottom bar
+* Bottom bar, left to right: Messages · Shield · **Dialer** (centre) · Rules · Vault.
+  `startDestination = DIALER`, and the selected-tab fallback is also DIALER, so the bottom bar
   highlights Dialer on the first frame (no Shield → Dialer flicker). All five tabs use
   `popUpTo(start){saveState}` + `restoreState`.
+* If the app crashes, the next launch shows the stack trace (or, on Android 11+, the native-crash /
+  ANR / low-memory exit reason) with a *Copy details* button. It is stored only on the phone.
 * The old Activity tab is now **Dialer › Recents**: same call history, AI verdicts and transcripts,
   behind the header pills. "Recordings" means AI-screened calls with an on-device transcript; no
   call audio is recorded (Android doesn't allow third-party apps to capture the call downlink).
@@ -92,7 +96,7 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
   per-install Keystore-wrapped key. They are not written to Android's shared SMS store, which is
   what makes "SMS remain encrypted locally" true. Trade-off: other SMS apps can't see them. Two
   explicit actions bridge that: **Import from Android SMS store** (copies history in, de-duplicated)
-  and **Copy to Android SMS store** (copies Alter AI's messages out before switching apps; those
+  and **Copy to Android SMS store** (copies Callion's messages out before switching apps; those
   copies are protected only by Android's file encryption).
 * **Spam.** Every incoming text gets an offline verdict: Clean, Bank · OTP, Suspicious or Spam.
   Bank, OTP and delivery alerts are labelled "transactional" and never auto-filed as spam unless
@@ -160,7 +164,7 @@ privileged system app. The code works within them and does not fake around them.
    caller audio from the modem, needs `CAPTURE_AUDIO_OUTPUT` or
    `AudioSource.VOICE_CALL`/`VOICE_DOWNLINK`. Those are signature|privileged permissions.
    Google's Pixel Call Screen uses privileged platform hooks. A Play-distributed app cannot.
-2. **What Alter AI does instead is an acoustic bridge** (`telecom/CallAudioRouter.kt`):
+2. **What Callion does instead is an acoustic bridge** (`telecom/CallAudioRouter.kt`):
    * The call is routed to the loudspeaker.
    * TTS plays as `USAGE_VOICE_COMMUNICATION`, and the device mic carries it to the caller.
    * Local STT hears the caller through the speaker and mic.
@@ -186,17 +190,17 @@ privileged system app. The code works within them and does not fake around them.
    OEM behaviour varies.
 6. **Call waiting is never auto-answered.** Answering would put the user's active call on hold.
    The second call rings normally.
-7. **Default SMS app duties.** As the SMS role holder Alter AI receives `SMS_DELIVER`, must handle
+7. **Default SMS app duties.** As the SMS role holder Callion receives `SMS_DELIVER`, must handle
    "respond via message" and `SENDTO`, and Android no longer writes our sent messages to its
-   shared store. Alter AI keeps all of them in its own encrypted database instead (see Messages).
+   shared store. Callion keeps all of them in its own encrypted database instead (see Messages).
 8. **MMS is not downloaded yet.** The `WAP_PUSH_DELIVER` notification is decoded and shown as a
    placeholder ("Picture / group message"), so nothing vanishes silently, but the picture or group
    text itself is not fetched. Downloading needs `SmsManager.downloadMultimediaMessage` plus an
-   M-Retrieve.conf parser; that is the next piece of work. Until then, don't make Alter AI the SMS
+   M-Retrieve.conf parser; that is the next piece of work. Until then, don't make Callion the SMS
    app on a phone that relies on group MMS.
 9. **SMS permissions come from the role, not a prompt.** `READ_SMS`/`RECEIVE_SMS`/`SEND_SMS`/
    `RECEIVE_MMS`/`RECEIVE_WAP_PUSH` must be *declared* (the role can only grant declared
-   permissions). They are granted when the user picks Alter AI as SMS app and revoked when they
+   permissions). They are granted when the user picks Callion as SMS app and revoked when they
    pick another. The app never calls `requestPermissions` for them.
 
 ## On-device model (placeholder)
@@ -257,6 +261,11 @@ text model.
 
 # With the neural voice (see "Getting the engine and models in")
 tools/fetch_tts_models.sh && ./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a
+
+# Signed Play bundle for internal testing (models in the install-time asset pack).
+# Upload key via ALTERCALL_KEYSTORE / _KEYSTORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD;
+# see docs/PLAY_CONSOLE.md › "Internal testing: first upload".
+./gradlew :app:bundleRelease -PversionCode=1 -PversionName=1.0.0
 
 # Verification builds that need only Maven Central
 gradle -p tools/verify-core :core:test
