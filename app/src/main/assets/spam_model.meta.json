@@ -1,0 +1,30 @@
+{
+  "feature_version": 1,
+  "features": [
+    "is_contact",
+    "presentation_hidden",
+    "stir_failed",
+    "stir_passed",
+    "stir_none",
+    "short_code",
+    "same_number_burst",
+    "sequential_prefix_burst",
+    "hour_sin",
+    "hour_cos",
+    "digit_entropy",
+    "max_digit_run_ratio",
+    "length_norm",
+    "foreign_cc"
+  ],
+  "input_shape": [
+    1,
+    14
+  ],
+  "output": "p_spam float32 [1,1]",
+  "training_data": "SYNTHETIC placeholder (tools/train_spam_model.py)",
+  "size_bytes": 2620,
+  "synthetic_test_auc": 0.9262,
+  "synthetic_test_logloss": 0.3012,
+  "tflite_vs_keras_max_abs_diff": 0.0,
+  "quantization": "dynamic_range_int8"
+}

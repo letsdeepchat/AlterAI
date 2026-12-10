@@ -1,0 +1,268 @@
+# Alter AI
+
+A privacy-first phone app for Android that replaces the dialer and the SMS app and puts an
+on-device spam shield in front of both. Kotlin, Jetpack Compose (Material 3), Hilt, Coroutines/Flow,
+Telecom + Telephony APIs, LiteRT, sherpa-onnx (Kokoro/Piper neural voice), SQLCipher + Android Keystore.
+No `INTERNET` permission: the app cannot open a socket.
+
+* **Dialer** (start tab): T9 keypad with contact search, Recents with AI verdicts and transcripts,
+  filter pills *All · Non-spam · Spam · Recordings*, search and a bulk-action menu.
+* **Messages:** full default-SMS app. Threads, unread counts, conversation view, scheduled send,
+  delivery reports, notification reply, offline smishing filter, encrypted storage.
+* **Shield:** master toggle, sensitivity, the three Android roles, today's stats, offline readiness
+  (including the neural voice integrity check).
+* **Rules:** allow/block lists, number series, AI greeting script, voice style and speed.
+* **Vault:** live privacy audit, offline AI call simulator, cryptographic wipe.
+
+> **Package names.** The code keeps the `com.altercall` namespace and `com.altercall.app` id so
+> existing installs upgrade in place; only the user-facing name changed to "Alter AI".
+
+## Screens
+
+Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`.
+
+| Dialer (start) | Recents | Messages | Conversation | Spam thread |
+|---|---|---|---|---|
+| ![](docs/screenshots/01_dialer.png) | ![](docs/screenshots/02_recents.png) | ![](docs/screenshots/03_messages.png) | ![](docs/screenshots/04_thread.png) | ![](docs/screenshots/05_thread_spam.png) |
+
+| Shield | Role disclosure | Role fallback | Rules (voice) | Vault and simulator |
+|---|---|---|---|---|
+| ![](docs/screenshots/07_shield.png) | ![](docs/screenshots/08_role_disclosure.png) | ![](docs/screenshots/09_role_fallback.png) | ![](docs/screenshots/10_rules_full.png) | ![](docs/screenshots/11_vault_simulator.png) |
+
+| Disclosure | SMS setup | Live AI screening | Take over | Incoming |
+|---|---|---|---|---|
+| ![](docs/screenshots/00_disclosure.png) | ![](docs/screenshots/06_messages_setup.png) | ![](docs/screenshots/12_live_screening.png) | ![](docs/screenshots/13_takeover.png) | ![](docs/screenshots/14_incoming.png) |
+
+## Architecture
+
+```
+:core  (pure Kotlin, JVM-tested)              :app  (Android)
+ ├─ domain/   models, E.164, RuleSnapshot,      ├─ security/   KeystoreManager, SqlCipherKeyProvider, SecureScreen,
+ │            RoleRequestClassifier             │              BiometricGate, PrivacyAuditor
+ ├─ ai/       SpamRiskEngine (calls)            ├─ data/local  calls DB + messages DB (two SQLCipher files, one key)
+ │            IntentClassifier                  ├─ data/…      repositories, DataStore settings, purge Worker, wipe
+ │            ScreeningStateMachine             ├─ ai/         LiteRtSpamModel, OfflineVoiceScreener, STT, VAD
+ ├─ ai/sms/   SmsSpamClassifier, SmsSegments,   ├─ ai/tts/     NeuralTtsEngine, TtsModelStore, HybridVoiceOutput,
+ │            MmsNotificationInd                │              PcmStreamPlayer, SherpaBackend (+ sherpa / stub source sets)
+ ├─ ai/tts/   TtsTierPolicy, SentenceChunker,   ├─ telecom/    CallScreeningService, InCallService, RoleHelper, …
+ │            VoiceCatalog                      ├─ sms/        SMS/MMS receivers, SmsSender, ScheduledSmsWorker,
+ └─ security/crypto  AesGcmEnvelope             │              HeadlessSmsSendService, notifications, provider bridge
+                                                └─ presentation/ ui/** (pure Compose) + ViewModels, NavHost, role flow
+```
+
+* **Decision cores are pure.** `SpamRiskEngine`, `SmsSpamClassifier`, `ScreeningStateMachine`,
+  `TtsTierPolicy` and `RoleRequestClassifier` are deterministic functions of their inputs, so every
+  decision is unit-tested and replayable.
+* **Risk fusion runs in log-odds space** with a human-readable reason per contribution (calls:
+  `prior + Σ signals + 0.8·logit(p_model)`; texts: links, shorteners, raw-IP links, risky TLDs,
+  lure wording, sender type, contact, "you replied before"). Contacts and allow rules are hard
+  allows; block rules are hard blocks.
+* **Hot path has no DB I/O.** Rules come from an in-memory snapshot. Mode A has a 3.5 s budget
+  inside Telecom's 5 s window and fails open.
+* **One dialogue engine, two hosts.** The same `OfflineVoiceScreener` drives real calls and the
+  simulator, and both speak through the same `HybridVoiceOutput`.
+
+## Navigation and roles
+
+* `startDestination = DIALER`, and the selected-tab fallback is also DIALER, so the bottom bar
+  highlights Dialer on the first frame (no Shield → Dialer flicker). All five tabs use
+  `popUpTo(start){saveState}` + `restoreState`.
+* The old Activity tab is now **Dialer › Recents**: same call history, AI verdicts and transcripts,
+  behind the header pills. "Recordings" means AI-screened calls with an on-device transcript; no
+  call audio is recorded (Android doesn't allow third-party apps to capture the call downlink).
+* **Role flow** (`presentation/RoleFlow.kt`, used by Shield and Messages):
+  1. `RoleDisclosureDialog` with the exact prominent-disclosure sentence, then "Continue".
+  2. `RoleManager.createRequestRoleIntent` through an `ActivityResultLauncher`, timed.
+  3. `RoleHelper.classify()`: held → granted; `RESULT_CANCELED` in under 700 ms → the system
+     ignored the request (sideloaded/closed-test builds on some Android 14–16 skins, or two prior
+     denials); slower cancel → the user declined.
+  4. Declined → snackbar with a "Settings" action. Ignored or role unavailable →
+     `RoleFallbackDialog` with steps → `Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS` (falls back
+     to app details, then Settings).
+  5. `LifecycleEventEffect(ON_RESUME)` re-reads `RoleManager.isRoleHeld` so "Set up" flips to
+     "Active" when the user comes back from the role sheet or Settings.
+* Manifest: `InCallService` with `IN_CALL_SERVICE_UI`/`RINGING` metadata, `CallScreeningService`,
+  DIAL (with and without `tel:`) and VIEW `tel:`; for SMS: `SMS_DELIVER` receiver
+  (`BROADCAST_SMS`), `WAP_PUSH_DELIVER` receiver (`BROADCAST_WAP_PUSH`), `RESPOND_VIA_MESSAGE`
+  service (`SEND_RESPOND_VIA_MESSAGE`) and SENDTO/VIEW for `sms:`/`smsto:`/`mms:`/`mmsto:`.
+
+## Messages
+
+* **Storage.** Messages live only in `messages.db`, a second SQLCipher file that uses the same
+  per-install Keystore-wrapped key. They are not written to Android's shared SMS store, which is
+  what makes "SMS remain encrypted locally" true. Trade-off: other SMS apps can't see them. Two
+  explicit actions bridge that: **Import from Android SMS store** (copies history in, de-duplicated)
+  and **Copy to Android SMS store** (copies Alter AI's messages out before switching apps; those
+  copies are protected only by Android's file encryption).
+* **Spam.** Every incoming text gets an offline verdict: Clean, Bank · OTP, Suspicious or Spam.
+  Bank, OTP and delivery alerts are labelled "transactional" and never auto-filed as spam unless
+  they also carry a strong phishing signal; their content is hidden on the lock screen. Spam is
+  filed silently (one low-priority summary). Links are never auto-linked. "Mark as spam" also adds
+  a block rule for the number, so calls from it are blocked too.
+* **Sending.** `SmsManager` multipart with per-part sent/delivered callbacks, a "Sending… / Sent /
+  Delivered ✓✓ / Not sent · tap to retry" status, and a GSM-7 / Unicode segment counter.
+* **Scheduled send** uses WorkManager (survives reboot, no extra permission). It can run a few
+  minutes late in Doze; exact timing would need `SCHEDULE_EXACT_ALARM`, which Play restricts to
+  alarm and calendar apps.
+* **Notifications** use `MessagingStyle` with inline reply and mark-as-read.
+
+## Neural voice (Kokoro / Piper via sherpa-onnx)
+
+* `NeuralTtsEngine` wraps sherpa-onnx `OfflineTts` on one dedicated thread. It is pre-warmed on
+  `Dispatchers.Default/IO` at app start and again when Telecom binds `AlterInCallService`, so the
+  first word of a screened call doesn't pay the model load.
+* **Tier policy:** Kokoro-82M (int8) if it is installed, passes SHA-256 verification and its
+  measured real-time factor is ≤ 0.8; otherwise Piper VITS (`en_US-amy-low`); otherwise the Android
+  system voice as a **silent** fallback. Low-RAM phones (< 3 GB) prefer Piper. RTF is benchmarked
+  once per model and app version.
+* **Streaming:** text is split into sentences (the first one short), each chunk is synthesised
+  while the previous one plays, and float PCM streams into an `AudioTrack` with
+  `USAGE_VOICE_COMMUNICATION` on calls and `USAGE_ASSISTANT` in the simulator and preview.
+* **Voices:** Rules › Voice style & speed offers Kokoro Heart (default), Bella, Nicole, Sarah,
+  Michael, Adam, Emma, Isabella, George, Lewis and the Piper fallback; speed 0.75–1.35×; "Preview"
+  plays the greeting, "Simulator" opens it in the Vault call simulator. The robotic system voice is not selectable.
+* **Integrity:** each model directory carries a `manifest.json` with the size and SHA-256 of every
+  file. A missing or modified file marks the model corrupt and the Shield readiness row turns red.
+
+### Getting the engine and models in (never at runtime)
+
+```bash
+tools/fetch_tts_models.sh   # on a dev/CI machine: sherpa-onnx AAR + Kokoro int8 + Piper amy-low
+```
+
+| Build | Command | Where the models go |
+|---|---|---|
+| Play (AAB) | `./gradlew :app:bundleRelease` | `tts_assets` **install-time asset pack**, installed with the app by Play; no runtime download, no INTERNET |
+| Sideload APK | `./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a` | inside the APK's assets |
+| Test phone, small APK | `./gradlew :app:assembleDebug`, then Rules › *Import voice model (.zip)* with `build/tts-import/kokoro.zip` | copied into app-private storage after SHA-256 verification |
+| No models | plain build | stub backend; the app speaks with the system voice |
+
+**Size impact (approximate; the build log prints exact numbers):** sherpa-onnx + ONNX Runtime
+native libraries add roughly 15–20 MB per ABI. Kokoro int8 multi-language v1.0 is on the order of
+150 MB with its espeak-ng data and dictionaries; Piper `amy-low` is roughly 60 MB. A Play asset
+pack keeps this out of the base APK; for sideloading, `-Pabis=arm64-v8a` keeps only one ABI.
+
+## Platform constraints
+
+These are Android platform limits on stock, non-rooted devices for any app that is not a
+privileged system app. The code works within them and does not fake around them.
+
+1. **No call-uplink injection or downlink capture.** Writing TTS into the uplink, or reading
+   caller audio from the modem, needs `CAPTURE_AUDIO_OUTPUT` or
+   `AudioSource.VOICE_CALL`/`VOICE_DOWNLINK`. Those are signature|privileged permissions.
+   Google's Pixel Call Screen uses privileged platform hooks. A Play-distributed app cannot.
+2. **What Alter AI does instead is an acoustic bridge** (`telecom/CallAudioRouter.kt`):
+   * The call is routed to the loudspeaker.
+   * TTS plays as `USAGE_VOICE_COMMUNICATION`, and the device mic carries it to the caller.
+   * Local STT hears the caller through the speaker and mic.
+   * Consequence: **the uplink mic must be open while the AI speaks and listens**, so room
+     sound can reach the caller during those turns. The spec's "mute the mic so the caller
+     can't hear the room" is applied at every other moment: answer, thinking, and holding for
+     the user.
+   * `InCallService.setMuted(true)` is a global mic mute on most devices. It would also
+     silence our own recogniser, so the mic cannot be muted *while* listening.
+   * Platform AEC/NS on the voice path can attenuate TTS on some OEM builds. Test on your
+     target devices.
+3. **`SpeechRecognizer` cannot consume call audio directly.** It records from the mic.
+   * On API 31+ the app uses `createOnDeviceSpeechRecognizer` when available, otherwise
+     `EXTRA_PREFER_OFFLINE`.
+   * With no offline language pack, it falls back to an energy-based VAD. Dead-air and
+     "a human spoke" are still detected, but there is no transcript, and the call escalates
+     instead of being judged on its content.
+4. **Mode A cannot hold a conversation.** `CallScreeningService` can only allow, silence,
+   reject or skip notification. AI conversation requires Mode B (`ROLE_DIALER`).
+5. **Background mic access** is covered by the `phoneCall|microphone` foreground service,
+   which Android permits only for the default dialer, and by InCallService's
+   background-activity-start exemption. Validate this on Android 14 to 16 devices, because
+   OEM behaviour varies.
+6. **Call waiting is never auto-answered.** Answering would put the user's active call on hold.
+   The second call rings normally.
+7. **Default SMS app duties.** As the SMS role holder Alter AI receives `SMS_DELIVER`, must handle
+   "respond via message" and `SENDTO`, and Android no longer writes our sent messages to its
+   shared store. Alter AI keeps all of them in its own encrypted database instead (see Messages).
+8. **MMS is not downloaded yet.** The `WAP_PUSH_DELIVER` notification is decoded and shown as a
+   placeholder ("Picture / group message"), so nothing vanishes silently, but the picture or group
+   text itself is not fetched. Downloading needs `SmsManager.downloadMultimediaMessage` plus an
+   M-Retrieve.conf parser; that is the next piece of work. Until then, don't make Alter AI the SMS
+   app on a phone that relies on group MMS.
+9. **SMS permissions come from the role, not a prompt.** `READ_SMS`/`RECEIVE_SMS`/`SEND_SMS`/
+   `RECEIVE_MMS`/`RECEIVE_WAP_PUSH` must be *declared* (the role can only grant declared
+   permissions). They are granted when the user picks Alter AI as SMS app and revoked when they
+   pick another. The app never calls `requestPermissions` for them.
+
+## On-device model (placeholder)
+
+`app/src/main/assets/spam_model.tflite` is a 2.6 KB LiteRT MLP with 14 metadata features
+(`core/.../FeatureExtractor.kt`). **It was trained on synthetic data** by
+`tools/train_spam_model.py`: AUC 0.926 on a synthetic holdout, with exact TFLite/Keras parity.
+It encodes the same priors as the rules. It is a wiring and shape placeholder, not a production
+classifier.
+
+To replace it:
+1. Swap `simulate()` for real labelled features.
+2. Keep `FEATURE_NAMES` and `FEATURE_VERSION` in sync with `FeatureExtractor`.
+3. Retrain.
+
+The app refuses to load a model whose feature contract mismatches (`LiteRtSpamModel.Status.CONTRACT_MISMATCH`)
+and scores with rules only.
+
+The transcript intent classifier (`IntentClassifier`) is a weighted, word-boundary-aware
+lexicon with a softmax and a rejection class. It has a `TextIntentModel` hook for a learned
+text model.
+
+## Security
+
+* **SQLCipher key:**
+  * A 256-bit `SecureRandom` key is generated on first launch.
+  * It is sealed with AES-256-GCM by a non-exportable AndroidKeyStore key (StrongBox, falling
+    back to TEE).
+  * The envelope is versioned with a fresh IV and purpose-bound AAD, and stored in a
+    dedicated DataStore file. `EncryptedSharedPreferences` is not used.
+  * The key is passed in raw-key form `x'…'`, which skips SQLCipher's 256k-iteration PBKDF2.
+    The PBKDF2 adds nothing for a full-entropy key and would cost hundreds of ms inside
+    Telecom's deadline.
+  * Intermediate key copies are zeroed. SQLCipher keeps one copy for connection-pool reopen.
+* **Lock-screen access:** `setUserAuthenticationRequired(false)` and
+  `setUnlockedDeviceRequired(false)` are set so screening works on a locked, ringing phone.
+  Viewing transcripts can be gated by `BiometricPrompt`.
+* **Screen protection:** `FLAG_SECURE` (ref-counted) is applied on Messages, every conversation,
+  Dialer › Recents (transcripts), Vault and the in-call screens.
+* **Cryptographic wipe:** destroys the Keystore key **first**, which makes both databases (calls
+  and messages), their WAL files and any flash-remapped blocks unrecoverable. It then deletes the files.
+* **Network isolation:**
+  * No `INTERNET` permission, so `socket()` is denied for the UID.
+  * Library-merged network permissions are stripped with `tools:node="remove"`.
+  * Cleartext is disabled and system CAs are the only trust anchors.
+  * The Vault shows the kernel's per-UID `TrafficStats` counters, a measured "0 bytes", not a
+    hard-coded one.
+  * CI fails if `INTERNET` or call-log permissions appear in the merged manifest, or if SMS
+    permissions appear without the ROLE_SMS components.
+* **Backups:** `allowBackup=false`, and the data-extraction rules exclude everything.
+
+## Build
+
+```bash
+# Android build (needs Android SDK 36 + Google Maven)
+./gradlew :core:test :app:assembleDebug :app:testDebugUnitTest
+# APK -> app/build/outputs/apk/debug/app-debug.apk
+
+# With the neural voice (see "Getting the engine and models in")
+tools/fetch_tts_models.sh && ./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a
+
+# Verification builds that need only Maven Central
+gradle -p tools/verify-core :core:test
+gradle -p tools/verify-android-subset test
+gradle -p tools/ui-preview run            # re-renders docs/screenshots
+
+# Retrain the placeholder call-spam model
+python -m venv .venv && .venv/bin/pip install tensorflow-cpu numpy
+.venv/bin/python tools/train_spam_model.py
+```
+
+## Play Store
+
+Data safety answers, the SMS and Phone permission declarations, the foreground-service text and a
+release checklist are in [`docs/PLAY_CONSOLE.md`](docs/PLAY_CONSOLE.md). Short version: nothing is
+collected as Play defines it (everything stays on the device); SMS permissions are used only as the
+default SMS handler; call-log permissions are not declared; a prominent disclosure precedes every
+permission and role request.

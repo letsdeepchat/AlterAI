@@ -1,0 +1,74 @@
+package com.altercall.data.prefs
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.altercall.ai.ScreeningStateMachine
+import com.altercall.domain.Sensitivity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+data class AppSettings(
+    val aiEnabled: Boolean = true,
+    val sensitivity: Sensitivity = Sensitivity.BALANCED,
+    val userName: String = "the owner",
+    val greeting: String = ScreeningStateMachine.Script.DEFAULT_GREETING,
+    val retentionDays: Int = 30,
+    val biometricLock: Boolean = false,
+    val disclosureAccepted: Boolean = false,
+    val countryCodeOverride: String? = null,
+    val voiceId: String = com.altercall.ai.tts.VoiceCatalog.DEFAULT_ID,
+    val speechRate: Float = 1.0f,
+) {
+    companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
+}
+
+/** Non-secret preferences. Secrets never go here (the DB key envelope lives in a separate store). */
+class SettingsRepository(private val store: DataStore<Preferences>) {
+
+    val settings: Flow<AppSettings> = store.data.map { p ->
+        AppSettings(
+            aiEnabled = p[AI_ENABLED] ?: true,
+            sensitivity = p[SENSITIVITY]?.let { runCatching { Sensitivity.valueOf(it) }.getOrNull() } ?: Sensitivity.BALANCED,
+            userName = p[USER_NAME] ?: "the owner",
+            greeting = p[GREETING] ?: ScreeningStateMachine.Script.DEFAULT_GREETING,
+            retentionDays = p[RETENTION] ?: 30,
+            biometricLock = p[BIOMETRIC] ?: false,
+            disclosureAccepted = p[DISCLOSURE] ?: false,
+            countryCodeOverride = p[CC],
+            voiceId = p[VOICE] ?: com.altercall.ai.tts.VoiceCatalog.DEFAULT_ID,
+            speechRate = p[RATE] ?: 1.0f,
+        )
+    }
+
+    suspend fun current(): AppSettings = settings.first()
+
+    suspend fun setAiEnabled(v: Boolean) = store.edit { it[AI_ENABLED] = v }
+    suspend fun setSensitivity(v: Sensitivity) = store.edit { it[SENSITIVITY] = v.name }
+    suspend fun setUserName(v: String) = store.edit { it[USER_NAME] = v.trim().take(40) }
+    suspend fun setGreeting(v: String) = store.edit { it[GREETING] = v.trim().take(400) }
+    suspend fun setRetentionDays(v: Int) = store.edit { it[RETENTION] = v.coerceIn(1, 365) }
+    suspend fun setBiometricLock(v: Boolean) = store.edit { it[BIOMETRIC] = v }
+    suspend fun setDisclosureAccepted(v: Boolean) = store.edit { it[DISCLOSURE] = v }
+    suspend fun setVoice(id: String) = store.edit { it[VOICE] = id }
+    suspend fun setSpeechRate(v: Float) = store.edit { it[RATE] = com.altercall.ai.tts.VoiceCatalog.clampSpeed(v) }
+    suspend fun clear() = store.edit { it.clear() }
+
+    private companion object {
+        val AI_ENABLED = booleanPreferencesKey("ai_enabled")
+        val SENSITIVITY = stringPreferencesKey("sensitivity")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val GREETING = stringPreferencesKey("greeting")
+        val RETENTION = intPreferencesKey("retention_days")
+        val BIOMETRIC = booleanPreferencesKey("biometric_lock")
+        val DISCLOSURE = booleanPreferencesKey("disclosure_accepted_v1")
+        val CC = stringPreferencesKey("country_code_override")
+        val VOICE = stringPreferencesKey("voice_id")
+        val RATE = floatPreferencesKey("speech_rate")
+    }
+}

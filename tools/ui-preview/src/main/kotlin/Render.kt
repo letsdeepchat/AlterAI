@@ -1,0 +1,271 @@
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.use
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import com.altercall.ai.LiveScreeningState
+import com.altercall.ai.sms.SmsLabel
+import com.altercall.ai.ScreeningStateMachine
+import com.altercall.domain.CallOutcome
+import com.altercall.domain.CallerIntent
+import com.altercall.domain.IntentResult
+import com.altercall.domain.RuleType
+import com.altercall.domain.ScreeningDecision
+import com.altercall.domain.Sensitivity
+import com.altercall.domain.Speaker
+import com.altercall.presentation.ui.model.*
+import com.altercall.presentation.ui.screens.*
+import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.theme.AlterTheme
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+
+private const val W_DP = 412
+private const val H_DP = 915
+private const val DENSITY = 2.5f
+
+fun main(args: Array<String>) {
+    val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
+    val tall = mapOf("07_shield" to 1680, "10_rules" to 1730, "11_vault_simulator" to 1400)
+    val jobs = shots().map { Triple(it.first, it.second, H_DP) } +
+        shots().filter { it.first in tall }.map { Triple(it.first + "_full", it.second, tall.getValue(it.first)) }
+    jobs.forEach { (name, content, hDp) ->
+        ImageComposeScene(
+            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(), density = Density(DENSITY),
+        ) {
+            AlterTheme { Box(Modifier.fillMaxSize().androidStatusBarPadding()) { content() } }
+        }.use { scene ->
+            // Step the frame clock at 60 fps for 1.5 s so enter/selection animations settle.
+            var t = 0L
+            while (t < 1_500_000_000L) { scene.render(t); t += 16_666_667L }
+            val img = scene.render(t)
+            val png = img.encodeToData(EncodedImageFormat.PNG)!!.bytes
+            File(out, "$name.png").writeBytes(png)
+            println("wrote $name.png")
+        }
+    }
+}
+
+private fun Modifier.androidStatusBarPadding() = this.padding(top = 0.dp)
+
+private val sampleCalls = listOf(
+    CallItemUi(1, "Ravi (Amazon delivery)", "+91 98201 44120", "Today 2:41 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_ESCALATED, 0.41, CallerIntent.DELIVERY, "Caller ID not verified", "Ravi · Delivery — \"this is ravi from amazon, I have your parcel at the gate\"", "1m 12s"),
+    CallItemUi(2, "+91 140 999 0004", "+91 140 999 0004", "Today 1:05 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_REJECTED, 0.78, CallerIntent.SCAM_URGENCY, "4 calls from sequential numbers in 10 min", "Unknown caller · Possible scam — \"your KYC is pending, account will be blocked\"", "0m 24s"),
+    CallItemUi(3, "+1 415 555 0199", "+1 415 555 0199", "Today 11:30 AM", ScreeningDecision.BLOCK, CallOutcome.BLOCKED, 0.97, null, "Carrier verification FAILED (likely spoofed)", null),
+    CallItemUi(4, "Mom", "+91 98765 43210", "Today 9:12 AM", ScreeningDecision.ALLOW, CallOutcome.ALLOWED, 0.0, null, "Saved contact", null, "6m 40s"),
+    CallItemUi(5, "Hidden number", null, "Yesterday 7:48 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_REJECTED, 0.52, CallerIntent.SILENCE, "Caller ID hidden (restricted)", "Dead air for 6 s — robocall pattern", "0m 15s"),
+    CallItemUi(6, "+91 140 222 3344", "+91 140 222 3344", "Yesterday 4:02 PM", ScreeningDecision.BLOCK, CallOutcome.BLOCKED, 1.0, null, "Blocked series +91140", null),
+)
+
+private val transcript = listOf(
+    TurnUi(Speaker.AI, "Hi, you've reached the AI call assistant for Deep. Please state your name and the reason for your call.", "2:41:03"),
+    TurnUi(Speaker.CALLER, "Hi, this is Ravi from Amazon, I have your parcel at the gate.", "2:41:09", CallerIntent.DELIVERY),
+    TurnUi(Speaker.AI, "Thank you. Please hold while I connect you.", "2:41:11"),
+)
+
+private val liveTurns = listOf(
+    LiveScreeningState.Turn(Speaker.AI, "Hi, you've reached the AI call assistant for Deep. Please state your name and the reason for your call.", 0),
+    LiveScreeningState.Turn(Speaker.CALLER, "Hello, I'm calling from the clinic about your appointment tomorrow.", 0, CallerIntent.BANK_VERIFIED),
+)
+
+private val now = System.currentTimeMillis()
+
+private val sampleThreads = listOf(
+    ThreadItemUi("+919876543210", "Mom", "+91 98765 43210", "Reached home safe. Call me after your meeting 🙂", "9:41 AM", 2, SmsLabel.CLEAN, 0, false, false),
+    ThreadItemUi("VM-HDFCBK", "VM-HDFCBK", null, "Rs 1,200.00 debited from A/c XX1234 on 09-Dec. Avl Bal Rs 8,400. Not you? Call 1800…", "9:02 AM", 1, SmsLabel.TRANSACTIONAL, 0, true, false),
+    ThreadItemUi("+919820144120", "Arjun Mehta", "+91 98201 44120", "Scheduled: Happy birthday Arjun! 🎂 Dinner on me this weekend?", "Dec 12 9:00 AM", 0, SmsLabel.CLEAN, 1, false, false),
+    ThreadItemUi("+14155550123", "+1 415 555 0123", null, "URGENT: your account will be suspended. Verify your details at bit.ly/3xYz now", "8:15 AM", 1, SmsLabel.SPAM, 0, false, false),
+    ThreadItemUi("AX-AMAZON", "AX-AMAZON", null, "Your order #402-118 is out for delivery. Track: amzn.in/d/xyz", "Yesterday", 0, SmsLabel.TRANSACTIONAL, 0, true, false),
+    ThreadItemUi("+12025550199", "+1 202 555 0199", null, "Unpaid toll of $3.75 due. Final notice: pay at http://ezdrive-pay.xyz/a to avoid fees", "Tue", 0, SmsLabel.SPAM, 0, false, false),
+    ThreadItemUi("+919811122233", "Priya (Clinic)", "+91 98111 22233", "Confirmed for Thursday 4 PM, thanks!", "Mon", 0, SmsLabel.CLEAN, 0, false, true),
+)
+
+private val threadMessages = listOf(
+    MessageUi(1, "Hey! Are we still on for dinner this weekend?", "7:58 PM", false, MessageStatusUi.RECEIVED, "Monday, Dec 8"),
+    MessageUi(2, "Yes! Saturday 8 PM at the usual place?", "8:03 PM", true, MessageStatusUi.DELIVERED),
+    MessageUi(3, "Perfect. I'll book a table 🙌", "8:04 PM", false, MessageStatusUi.RECEIVED),
+    MessageUi(4, "Can you send me the address again?", "10:12 AM", false, MessageStatusUi.RECEIVED, "Today"),
+    MessageUi(5, "12th Main, Indiranagar. Near the metro.", "10:15 AM", true, MessageStatusUi.FAILED),
+    MessageUi(6, "12th Main, Indiranagar. Near the metro.", "10:16 AM", true, MessageStatusUi.SENT),
+    MessageUi(7, "Happy birthday Arjun! 🎂 Dinner on me this weekend?", "Fri Dec 12, 9:00 AM", true, MessageStatusUi.SCHEDULED),
+)
+
+private val voiceOptions = listOf(
+    VoiceOptionUi("kokoro:af_heart", "Heart", "US · warm, expressive (default)", "American English · Kokoro"),
+    VoiceOptionUi("kokoro:af_bella", "Bella", "US · bright, friendly", "American English · Kokoro"),
+    VoiceOptionUi("kokoro:af_nicole", "Nicole", "US · soft, calm", "American English · Kokoro"),
+    VoiceOptionUi("kokoro:af_sarah", "Sarah", "US · neutral, professional", "American English · Kokoro"),
+    VoiceOptionUi("kokoro:am_michael", "Michael", "US · male, steady", "American English · Kokoro"),
+    VoiceOptionUi("kokoro:am_adam", "Adam", "US · male, deep", "American English · Kokoro"),
+    VoiceOptionUi("kokoro:bf_emma", "Emma", "UK · clear, polished", "British English · Kokoro"),
+    VoiceOptionUi("kokoro:bf_isabella", "Isabella", "UK · gentle", "British English · Kokoro"),
+    VoiceOptionUi("kokoro:bm_george", "George", "UK · male, formal", "British English · Kokoro"),
+    VoiceOptionUi("kokoro:bm_lewis", "Lewis", "UK · male, relaxed", "British English · Kokoro"),
+    VoiceOptionUi("piper:default", "Piper", "Fast fallback voice", "Fast fallback · Piper"),
+)
+
+private val readiness = ReadinessUi(
+    Check.OK, Check.WARN, Check.OK, Check.OK,
+    "Offline Android voice available (used only if the neural voice can't run)", "No on-device pack — VAD fallback active",
+    "LiteRT · 14 features · ready", "SQLCipher AES-256 · key in TEE",
+    neural = Check.OK, neuralDetail = "Kokoro-82M · ready · SHA-256 verified · bundled · 152 MB · RTF 0.31",
+)
+
+private val menu = listOf(HeaderAction("Manage rules") {}, HeaderAction("Privacy audit") {})
+
+/** A dialog drawn in-scene (desktop Dialog would open a separate window): scrim + the real dialog body. */
+@Composable
+private fun DialogFrame(behind: @Composable () -> Unit, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, confirm: String, body: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        behind()
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+            Surface(shape = RoundedCornerShape(28.dp), color = AlterColors.Card, contentColor = AlterColors.TextPrimary, modifier = Modifier.padding(28.dp)) {
+                Column(Modifier.padding(24.dp)) {
+                    Icon(icon, null, tint = AlterColors.Emerald, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Spacer(Modifier.height(14.dp))
+                    Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Spacer(Modifier.height(14.dp))
+                    body()
+                    Spacer(Modifier.height(20.dp))
+                    Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {}) { Text("Not now") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = {}) { Text(confirm) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val shieldState = ShieldUiState(
+    aiEnabled = true, screeningRoleHeld = true, dialerRoleHeld = true, smsRoleHeld = false, sensitivity = Sensitivity.BALANCED,
+    readiness = readiness, blockedToday = 7, screenedToday = 3, totalToday = 15, spamTextsToday = 4,
+)
+
+private fun shots(): List<Pair<String, @Composable () -> Unit>> = listOf(
+    "00_disclosure" to { ProminentDisclosure({}, {}) },
+    "01_dialer" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            DialerHomeScreen(
+                DialerMode.KEYPAD, {}, false, {},
+                DialerUiState(input = "98765 4", query = "", contacts = listOf(
+                    ContactUi(1, "Mom", "+91 98765 43210"), ContactUi(2, "Arjun Mehta", "+91 98765 40021"),
+                )), KeypadActions(),
+                ActivityUiState(), RecentsActions(), menu, p,
+            )
+        }
+    },
+    "02_recents" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            DialerHomeScreen(
+                DialerMode.RECENTS, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, expandedId = 1, transcript = transcript), RecentsActions(), menu, p,
+            )
+        }
+    },
+    "03_messages" to {
+        MainScaffold(Tab.MESSAGES, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            MessagesScreen(MessagesUiState(threads = sampleThreads, roleHeld = true, totalUnread = 4, spamCount = 2, scheduledCount = 1), MessagesActions(), menu, p)
+        }
+    },
+    "04_thread" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            ThreadScreen(ThreadUiState(key = "+919820144120", title = "Arjun Mehta", subtitle = "+91 98201 44120", messages = threadMessages,
+                label = SmsLabel.CLEAN, draft = "See you at 8! I'll grab the table near the window."), ThreadActions(), p)
+        }
+    },
+    "05_thread_spam" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            ThreadScreen(ThreadUiState(key = "+14155550123", title = "+1 415 555 0123", subtitle = "Spam",
+                messages = listOf(MessageUi(1, "URGENT: your account will be suspended. Verify your details at bit.ly/3xYz now", "8:15 AM", false, MessageStatusUi.RECEIVED, "Today")),
+                label = SmsLabel.SPAM, labelReason = "Shortened link hides the destination"), ThreadActions(), p)
+        }
+    },
+    "06_messages_setup" to {
+        MainScaffold(Tab.MESSAGES, {}) { p -> MessagesScreen(MessagesUiState(roleHeld = false), MessagesActions(), menu, p) }
+    },
+    "07_shield" to {
+        MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p -> ShieldScreen(shieldState, {}, {}, {}, {}, p) }
+    },
+    "08_role_disclosure" to {
+        DialogFrame({ MainScaffold(Tab.SHIELD, {}) { p -> ShieldScreen(shieldState, {}, {}, {}, {}, p) } },
+            Icons.Filled.VerifiedUser, roleDisclosureTitle(RoleKind.SMS), "Continue") { RoleDisclosureBody(RoleKind.SMS) }
+    },
+    "09_role_fallback" to {
+        DialogFrame({ MainScaffold(Tab.SHIELD, {}) { p -> ShieldScreen(shieldState, {}, {}, {}, {}, p) } },
+            Icons.Filled.Settings, roleFallbackTitle(RoleKind.DIALER), "Open settings") { RoleFallbackBody(RoleKind.DIALER, RoleFallbackReason.IGNORED) }
+    },
+    "10_rules" to {
+        MainScaffold(Tab.RULES, {}) { p ->
+            RulesScreen(RulesUiState(
+                rules = listOf(
+                    RuleUi(1, RuleType.PREFIX_BLOCK, "+91140", "Telemarketing series (TRAI 140)"),
+                    RuleUi(2, RuleType.BLOCK, "+14155550199", "Spoofed IRS caller"),
+                    RuleUi(3, RuleType.ALLOW, "+919820144120", "Building security"),
+                ),
+                sensitivity = Sensitivity.BALANCED, userName = "Deep",
+                greeting = ScreeningStateMachine.Script.DEFAULT_GREETING, retentionDays = 30, biometricLock = true,
+                voice = VoiceUi(voiceOptions, "kokoro:af_heart", 1.05f, "Kokoro-82M · ready", "SHA-256 verified · bundled · 152 MB · RTF 0.31", Check.OK),
+            ), { _, _, _ -> }, {}, {}, {}, {}, {}, p)
+        }
+    },
+    "11_vault_simulator" to {
+        MainScaffold(Tab.VAULT, {}) { p ->
+            VaultScreen(VaultUiState(
+                privacy = PrivacyUi(0, 0, false, smsAccess = "Via SMS role only · encrypted", smsOk = true, callLogDeclared = false,
+                    cipher = "SQLCipher AES-256 · calls + messages", keyStorage = "Android Keystore (StrongBox)", retentionDays = 30),
+                simulator = SimulatorUiState(running = true, live = LiveScreeningState(
+                    phase = LiveScreeningState.Phase.THINKING, turns = liveTurns,
+                    intent = IntentResult(CallerIntent.BANK_VERIFIED, 0.83, listOf("clinic", "appointment")),
+                    sttMode = LiveScreeningState.SttMode.ON_DEVICE, voiceLabel = "Kokoro · Heart",
+                )),
+            ), {}, {}, {}, {}, p)
+        }
+    },
+    "12_live_screening" to {
+        InCallScreen(InCallUiState(
+            label = "+91 98201 77310", number = null, phase = InCallPhase.AI_SCREENING, elapsedLabel = "00:14",
+            riskScore = 0.46, live = LiveScreeningState(
+                phase = LiveScreeningState.Phase.LISTENING, turns = liveTurns.take(1),
+                partial = "Hello, I'm calling from the clinic about", level = 0.6f,
+            ),
+        ), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "13_takeover" to {
+        InCallScreen(InCallUiState(
+            label = "Clinic (Dr. Rao)", number = "+91 98201 77310", phase = InCallPhase.AI_ESCALATED, elapsedLabel = "00:21",
+            riskScore = 0.22, summary = "Unknown caller · Bank / institution — \"calling from the clinic about your appointment tomorrow\"",
+            live = LiveScreeningState(phase = LiveScreeningState.Phase.ESCALATED, turns = liveTurns + LiveScreeningState.Turn(Speaker.AI, "Thank you. Please hold while I connect you.", 0),
+                intent = IntentResult(CallerIntent.BANK_VERIFIED, 0.83)),
+        ), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "14_incoming" to {
+        InCallScreen(InCallUiState(label = "Arjun Mehta", number = "+91 98765 40021", phase = InCallPhase.RINGING), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "15_ongoing" to {
+        InCallScreen(InCallUiState(label = "Mom", number = "+91 98765 43210", phase = InCallPhase.ACTIVE, elapsedLabel = "04:32", speaker = true), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+)

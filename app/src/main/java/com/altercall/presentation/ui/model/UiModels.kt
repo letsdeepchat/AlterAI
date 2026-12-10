@@ -1,0 +1,227 @@
+package com.altercall.presentation.ui.model
+
+import com.altercall.ai.LiveScreeningState
+import com.altercall.ai.sms.SmsLabel
+import com.altercall.domain.CallOutcome
+import com.altercall.domain.CallerIntent
+import com.altercall.domain.RuleType
+import com.altercall.domain.ScreeningDecision
+import com.altercall.domain.Sensitivity
+import com.altercall.domain.Speaker
+
+/** UI state models. Pure Kotlin so screens are previewable/renderable without Android. */
+
+/** Bottom navigation, in display order. DIALER is the start destination. */
+enum class Tab(val label: String) { DIALER("Dialer"), MESSAGES("Messages"), SHIELD("Shield"), RULES("Rules"), VAULT("Vault") }
+
+/** One entry of a header's three-dot menu. */
+data class HeaderAction(val label: String, val destructive: Boolean = false, val onClick: () -> Unit)
+
+enum class Check { OK, WARN, FAIL, PENDING }
+
+data class ReadinessUi(
+    val tts: Check = Check.PENDING,
+    val stt: Check = Check.PENDING,
+    val model: Check = Check.PENDING,
+    val database: Check = Check.PENDING,
+    val ttsDetail: String = "Checking…",
+    val sttDetail: String = "Checking…",
+    val modelDetail: String = "Checking…",
+    val databaseDetail: String = "Checking…",
+    val neural: Check = Check.PENDING,
+    val neuralDetail: String = "Verifying model integrity…",
+)
+
+data class ShieldUiState(
+    val aiEnabled: Boolean = true,
+    val screeningRoleHeld: Boolean = false,
+    val dialerRoleHeld: Boolean = false,
+    val screeningRoleAvailable: Boolean = true,
+    val dialerRoleAvailable: Boolean = true,
+    val sensitivity: Sensitivity = Sensitivity.BALANCED,
+    val readiness: ReadinessUi = ReadinessUi(),
+    val blockedToday: Int = 0,
+    val screenedToday: Int = 0,
+    val totalToday: Int = 0,
+    val micGranted: Boolean = true,
+    val contactsGranted: Boolean = true,
+    val smsRoleHeld: Boolean = false,
+    val smsRoleAvailable: Boolean = true,
+    val spamTextsToday: Int = 0,
+) {
+    val protectionLevel: String get() = when {
+        !aiEnabled -> "Paused"
+        dialerRoleHeld -> "Full AI handler"
+        screeningRoleHeld -> "Screening only"
+        else -> "Setup needed"
+    }
+}
+
+data class CallItemUi(
+    val id: Long,
+    val title: String,
+    val number: String?,
+    val timeLabel: String,
+    val decision: ScreeningDecision,
+    val outcome: CallOutcome,
+    val riskScore: Double,
+    val intent: CallerIntent?,
+    val reason: String,
+    val summary: String?,
+    val durationLabel: String? = null,
+)
+
+data class TurnUi(val speaker: Speaker, val text: String, val timeLabel: String, val intent: CallerIntent? = null)
+
+/**
+ * Call-history pills. "Recordings" = calls the AI screened, with their on-device transcript.
+ * (No call audio is ever recorded: Android doesn't let third-party apps capture the downlink.)
+ */
+enum class ActivityFilterUi(val label: String) { ALL("All"), NON_SPAM("Non-spam"), SPAM("Spam"), RECORDINGS("Recordings") }
+
+enum class DialerMode(val label: String) { KEYPAD("Keypad"), RECENTS("Recents") }
+
+data class ActivityUiState(
+    val filter: ActivityFilterUi = ActivityFilterUi.ALL,
+    val items: List<CallItemUi> = emptyList(),
+    val expandedId: Long? = null,
+    val transcript: List<TurnUi> = emptyList(),
+    val vaultLocked: Boolean = false,
+    val query: String = "",
+)
+
+data class ContactUi(val id: Long, val name: String, val number: String)
+
+data class DialerUiState(
+    val input: String = "",
+    val query: String = "",
+    val contacts: List<ContactUi> = emptyList(),
+    val contactsPermission: Boolean = true,
+    val isEmergency: Boolean = false,
+)
+
+data class RuleUi(val id: Long, val type: RuleType, val pattern: String, val label: String?)
+
+data class RulesUiState(
+    val rules: List<RuleUi> = emptyList(),
+    val sensitivity: Sensitivity = Sensitivity.BALANCED,
+    val userName: String = "",
+    val greeting: String = "",
+    val retentionDays: Int = 30,
+    val biometricLock: Boolean = false,
+    val voice: VoiceUi = VoiceUi(),
+)
+
+data class VoiceOptionUi(val id: String, val label: String, val description: String, val group: String)
+
+data class VoiceUi(
+    val options: List<VoiceOptionUi> = emptyList(),
+    val selectedId: String = "kokoro:af_heart",
+    val speed: Float = 1.0f,
+    /** e.g. "Kokoro-82M · ready" / "Piper VITS · fast fallback" / "System voice (fallback)". */
+    val engineLabel: String = "Checking voice engine…",
+    val engineDetail: String = "",
+    val engineCheck: Check = Check.PENDING,
+    val previewing: Boolean = false,
+    val importing: Boolean = false,
+)
+
+data class PrivacyUi(
+    val txBytes: Long? = 0,
+    val rxBytes: Long? = 0,
+    val internetDeclared: Boolean = false,
+    /** "Via SMS role only" / "None (not the SMS app)"; smsOk = false only if SMS access exists WITHOUT the role. */
+    val smsAccess: String = "None (not the SMS app)",
+    val smsOk: Boolean = true,
+    val callLogDeclared: Boolean = false,
+    val cipher: String = "SQLCipher AES-256",
+    val keyStorage: String = "Android Keystore (TEE)",
+    val retentionDays: Int = 30,
+)
+
+data class SimulatorUiState(
+    val running: Boolean = false,
+    val live: LiveScreeningState = LiveScreeningState(),
+    val micGranted: Boolean = true,
+)
+
+data class VaultUiState(
+    val privacy: PrivacyUi = PrivacyUi(),
+    val simulator: SimulatorUiState = SimulatorUiState(),
+    val wiping: Boolean = false,
+)
+
+enum class InCallPhase { RINGING, DIALING, ACTIVE, HOLDING, AI_SCREENING, AI_ESCALATED, ENDED }
+
+data class InCallUiState(
+    val label: String = "",
+    val number: String? = null,
+    val phase: InCallPhase = InCallPhase.ENDED,
+    val elapsedLabel: String = "",
+    val muted: Boolean = false,
+    val speaker: Boolean = false,
+    val riskScore: Double? = null,
+    val reason: String? = null,
+    val summary: String? = null,
+    val live: LiveScreeningState? = null,
+)
+
+// ───────────────────────────── Messages ─────────────────────────────
+
+enum class MessagesFilterUi(val label: String) { ALL("All"), NON_SPAM("Non-spam"), SPAM("Spam"), SCHEDULED("Scheduled") }
+
+data class ThreadItemUi(
+    val key: String,
+    val title: String,
+    val subtitle: String?,
+    val snippet: String,
+    val timeLabel: String,
+    val unread: Int,
+    val label: SmsLabel?,
+    val scheduled: Int,
+    val isBusiness: Boolean,
+    val outgoingLast: Boolean,
+)
+
+data class MessagesUiState(
+    val filter: MessagesFilterUi = MessagesFilterUi.ALL,
+    val query: String = "",
+    val searching: Boolean = false,
+    val threads: List<ThreadItemUi> = emptyList(),
+    val roleHeld: Boolean = false,
+    val roleAvailable: Boolean = true,
+    val totalUnread: Int = 0,
+    val spamCount: Int = 0,
+    val scheduledCount: Int = 0,
+    val busy: String? = null,
+)
+
+enum class MessageStatusUi { RECEIVED, SENDING, SENT, DELIVERED, FAILED, SCHEDULED, MMS }
+
+data class MessageUi(
+    val id: Long,
+    val body: String,
+    val timeLabel: String,
+    val outgoing: Boolean,
+    val status: MessageStatusUi,
+    val dayLabel: String? = null,
+)
+
+enum class ScheduleOption(val label: String) { IN_1_HOUR("In 1 hour"), TONIGHT("Tonight, 8:00 PM"), TOMORROW_MORNING("Tomorrow, 9:00 AM"), CUSTOM("Pick date & time…") }
+
+data class ThreadUiState(
+    val key: String? = null,
+    val title: String = "",
+    val subtitle: String? = null,
+    val messages: List<MessageUi> = emptyList(),
+    val label: SmsLabel? = null,
+    val labelReason: String? = null,
+    val roleHeld: Boolean = true,
+    val isBusiness: Boolean = false,
+    val canCall: Boolean = true,
+    /** New conversation: recipient being typed + live contact suggestions. */
+    val isNew: Boolean = false,
+    val recipient: String = "",
+    val suggestions: List<ContactUi> = emptyList(),
+    val draft: String = "",
+)

@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+*.keystore
+*.jks
+# Neural TTS engine + models (fetched by tools/fetch_tts_models.sh; 100–300 MB, never committed)
+/third_party/sherpa-onnx/
+/tts_assets/src/
+/build/tts-import/

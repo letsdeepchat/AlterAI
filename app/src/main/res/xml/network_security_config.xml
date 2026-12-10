@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Defence in depth. The app declares NO INTERNET permission, so the kernel denies socket()
+  for our UID regardless. If INTERNET is ever added (e.g. opt-in model download), this
+  config still forbids cleartext and user-installed CAs (no MITM via user certs).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,270 @@
+package com.altercall.ai.tts
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.Executors
+
+/**
+ * On-device neural TTS (sherpa-onnx): Kokoro-82M primary, Piper VITS fallback.
+ *
+ *  - prewarm(): verify model integrity → pick tier → load → benchmark RTF (cached per app
+ *    version). Called from Application.onCreate and InCallService.onCreate so the first word of a
+ *    screened call doesn't pay the 1–3 s model-load cost.
+ *  - speak(): sentence-chunked streaming. Chunk n+1 is synthesised on the dedicated sherpa
+ *    thread while chunk n plays on the AudioTrack, so first-audio latency ≈ synth(chunk 0).
+ *  - Exactly one backend is resident at a time (Kokoro int8 ≈ 150–250 MB RSS); release() on
+ *    memory pressure when no call is active.
+ *  - Nothing here touches the network; model files come from TtsModelStore only.
+ */
+class NeuralTtsEngine(
+    private val context: Context,
+    private val store: TtsModelStore,
+    private val scope: CoroutineScope,
+    private val policy: TtsTierPolicy = TtsTierPolicy(),
+) {
+    data class ModelHealth(
+        val installed: Boolean = false,
+        val intact: Boolean = false,
+        val rtf: Double? = null,
+        val source: TtsModelStore.Source? = null,
+        val name: String? = null,
+        val sizeBytes: Long = 0,
+        val detail: String = "Not checked",
+    )
+
+    data class Status(
+        val tier: TtsTier = TtsTier.SYSTEM,
+        val ready: Boolean = false,
+        val loading: Boolean = false,
+        val kokoro: ModelHealth = ModelHealth(),
+        val piper: ModelHealth = ModelHealth(),
+        val sherpaAvailable: Boolean = SherpaBackendFactory.AVAILABLE,
+        val error: String? = null,
+        /** True once a load attempt has finished (successfully or not). */
+        val checked: Boolean = false,
+    ) {
+        val label: String get() = when (tier) {
+            TtsTier.KOKORO -> "Kokoro-82M"
+            TtsTier.PIPER -> "Piper VITS"
+            TtsTier.SYSTEM -> "System voice"
+        }
+    }
+
+    private val _status = MutableStateFlow(Status())
+    val status: StateFlow<Status> = _status
+
+    /** sherpa OfflineTts is not thread-safe: every native call goes through this single thread. */
+    private val sherpaThread = Executors.newSingleThreadExecutor { r -> Thread(r, "sherpa-tts").apply { priority = Thread.NORM_PRIORITY + 1 } }
+        .asCoroutineDispatcher()
+    private val loadMutex = Mutex()
+    private var backend: SherpaBackend? = null
+    private var loaded: TtsModelStore.Located? = null
+    private var preferred: TtsTier = TtsTier.KOKORO
+    @Volatile private var player: PcmStreamPlayer? = null
+    private var prewarmJob: Job? = null
+    private var unloadJob: Job? = null
+    private val prefs = context.getSharedPreferences("neural_tts", Context.MODE_PRIVATE)
+
+    /** Low-RAM devices (or < 3 GB) get Piper whenever it is installed: ~50 MB resident vs ~200 MB for Kokoro. */
+    val lowMemory: Boolean by lazy {
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
+        val mi = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        am?.isLowRamDevice == true || (mi.totalMem in 1 until 3L * 1024 * 1024 * 1024)
+    }
+
+    /** Idempotent; safe to call from Application, InCallService and the Rules screen. */
+    @Synchronized
+    fun prewarm(preferredTier: TtsTier = preferred): Job {
+        val changed = preferredTier != preferred
+        if (!changed) prewarmJob?.let { return it }   // one attempt per cycle; reload()/release() start a new one
+        preferred = preferredTier
+        prewarmJob?.cancel()
+        _status.update { it.copy(checked = false) }
+        val pendingUnload = unloadJob
+        return scope.launch {
+            pendingUnload?.join()   // a release() issued just before must not unload what we load now
+            if (changed) loadMutex.withLock { unload() }
+            ensureLoaded()
+        }.also { prewarmJob = it }
+    }
+
+    /** Waits for the current load attempt; true only if a neural voice is ready. */
+    suspend fun awaitReady(timeoutMs: Long): Boolean {
+        prewarm()
+        return withTimeoutOrNull(timeoutMs) { status.first { it.checked && !it.loading } }?.ready == true
+    }
+
+    val isReady get() = _status.value.ready && backend != null
+
+    private suspend fun ensureLoaded() = loadMutex.withLock {
+        if (backend != null) { _status.update { it.copy(checked = true, loading = false) }; return@withLock }
+        _status.update { it.copy(loading = true, error = null) }
+        try {
+            if (!SherpaBackendFactory.AVAILABLE) {
+                _status.update { it.copy(tier = TtsTier.SYSTEM, ready = false, loading = false, checked = true, error = "sherpa-onnx not bundled in this build") }
+                return@withLock
+            }
+            val kLoc = store.locate(TtsTier.KOKORO)
+            val pLoc = store.locate(TtsTier.PIPER)
+            val kHealth = health(kLoc, TtsTier.KOKORO)
+            val pHealth = health(pLoc, TtsTier.PIPER)
+            _status.update { it.copy(kokoro = kHealth, piper = pHealth) }
+
+            var tier = policy.choose(kHealth.toState(), pHealth.toState(), preferred, lowMemory)
+            while (tier != TtsTier.SYSTEM) {
+                val loc = if (tier == TtsTier.KOKORO) kLoc!! else pLoc!!
+                val ok = load(loc)
+                if (ok) {
+                    val rtf = benchmarkIfNeeded(loc)
+                    updateHealth(tier) { it.copy(rtf = rtf) }
+                    val s = _status.value
+                    val next = policy.choose(s.kokoro.toState(), s.piper.toState(), preferred, lowMemory)
+                    if (next == tier) break
+                    Log.i(TAG, "$tier RTF ${"%.2f".format(rtf)} too slow → $next")
+                    unload(); tier = next; continue
+                }
+                updateHealth(tier) { it.copy(intact = false, detail = "Failed to load") }
+                val s = _status.value
+                tier = policy.choose(s.kokoro.toState(), s.piper.toState(), preferred, lowMemory)
+            }
+            _status.update { it.copy(tier = tier, ready = tier != TtsTier.SYSTEM && backend != null, loading = false, checked = true) }
+        } catch (t: Throwable) {
+            Log.e(TAG, "neural TTS init failed", t)
+            unload()
+            _status.update { it.copy(tier = TtsTier.SYSTEM, ready = false, loading = false, checked = true, error = t.message) }
+        }
+    }
+
+    private fun health(loc: TtsModelStore.Located?, tier: TtsTier): ModelHealth {
+        if (loc == null) return ModelHealth(detail = "Not installed")
+        val integrity = runCatching { store.verify(loc) }.getOrElse { TtsModelStore.Integrity.Corrupt("?", it.message ?: "error") }
+        val cachedRtf = prefs.getFloat(rtfKey(loc), -1f).takeIf { it > 0 }?.toDouble()
+        return ModelHealth(
+            installed = true, intact = integrity is TtsModelStore.Integrity.Ok, rtf = cachedRtf, source = loc.source,
+            name = loc.manifest.name, sizeBytes = loc.manifest.totalBytes,
+            detail = when (integrity) {
+                TtsModelStore.Integrity.Ok -> "Verified (SHA-256)"
+                is TtsModelStore.Integrity.Corrupt -> "Integrity failed: ${integrity.file} ${integrity.reason}"
+            },
+        ).also { if (integrity !is TtsModelStore.Integrity.Ok) Log.w(TAG, "$tier model corrupt: $integrity") }
+    }
+
+    private suspend fun load(loc: TtsModelStore.Located): Boolean = withContext(sherpaThread) {
+        unloadLocked()
+        runCatching {
+            val spec = store.resolve(loc)
+            backend = SherpaBackendFactory.create(spec)
+            loaded = loc
+            backend != null
+        }.onFailure { Log.e(TAG, "load ${loc.manifest.name} failed", it) }.getOrDefault(false)
+    }
+
+    private suspend fun benchmarkIfNeeded(loc: TtsModelStore.Located): Double {
+        val key = rtfKey(loc)
+        prefs.getFloat(key, -1f).takeIf { it > 0 }?.let { return it.toDouble() }
+        val b = backend ?: return Double.POSITIVE_INFINITY
+        val rtf = withContext(sherpaThread) {
+            b.generate("Warming up.", 0, 1f) { true } // first run pays graph-init cost; exclude it
+            val t0 = System.nanoTime()
+            val n = b.generate(BENCHMARK_TEXT, 0, 1f) { true }
+            TtsTierPolicy.rtf((System.nanoTime() - t0) / 1_000_000, n, b.sampleRate)
+        }
+        prefs.edit().putFloat(key, rtf.toFloat()).apply()
+        Log.i(TAG, "${loc.manifest.name} RTF=${"%.3f".format(rtf)}")
+        return rtf
+    }
+
+    /**
+     * Streams [text] in the given voice to an AudioTrack with [usage]. Returns true when the whole
+     * line was played; false if the engine isn't ready or synthesis/playback failed (caller falls back).
+     */
+    suspend fun speak(text: String, voice: VoiceStyle, speed: Float, usage: Int): Boolean {
+        if (!isReady) return false
+        val b = backend ?: return false
+        val loc = loaded ?: return false
+        val sid = if (voice.family == loc.manifest.family) loc.manifest.speakers[voice.speaker] ?: 0 else 0
+        val chunks = SentenceChunker.chunk(text).ifEmpty { return true }
+        val out = PcmStreamPlayer(b.sampleRate, usage)
+        player = out
+        return try {
+            coroutineScope {
+                // Unbounded: a sentence of float PCM is ~100–400 KB, and a blocking/bounded send would
+                // either stall the sherpa thread or (with trySend) silently truncate audio.
+                val pcm = Channel<FloatArray>(Channel.UNLIMITED)
+                val producer = launch(sherpaThread) {
+                    try {
+                        chunks.forEachIndexed { i, c ->
+                            b.generate(c, sid, VoiceCatalog.clampSpeed(speed)) { samples ->
+                                pcm.trySend(samples)
+                                isActive // false after stop()/cancel → sherpa aborts generation
+                            }
+                            if (i < chunks.lastIndex) pcm.send(FloatArray(b.sampleRate * INTER_SENTENCE_PAUSE_MS / 1000))
+                        }
+                    } finally { pcm.close() }
+                }
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    out.start()
+                    for (samples in pcm) if (!out.write(samples)) { producer.cancel(); break }
+                    out.drain()
+                }
+                isActive && !out.wasStopped
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            Log.e(TAG, "neural speak failed", t); false
+        } finally {
+            out.release()
+            if (player === out) player = null
+        }
+    }
+
+    fun stop() { player?.stop() }
+
+    /** Frees the native model (≈150–250 MB). Next speak()/prewarm() reloads it. */
+    @Synchronized
+    fun release() {
+        stop()
+        prewarmJob?.cancel()
+        prewarmJob = null
+        _status.update { it.copy(ready = false, checked = false) }
+        unloadJob = scope.launch { loadMutex.withLock { unload() } }
+    }
+
+    /** Forces re-verification + reload, e.g. after importing a model. */
+    fun reload() { release(); prewarm() }
+
+    private suspend fun unload() = withContext(sherpaThread) { unloadLocked() }
+    private fun unloadLocked() { runCatching { backend?.release() }; backend = null; loaded = null }
+
+    private fun updateHealth(t: TtsTier, f: (ModelHealth) -> ModelHealth) = _status.update {
+        if (t == TtsTier.KOKORO) it.copy(kokoro = f(it.kokoro)) else it.copy(piper = f(it.piper))
+    }
+
+    private fun ModelHealth.toState() = TtsTierPolicy.ModelState(installed, intact, rtf)
+
+    private fun rtfKey(loc: TtsModelStore.Located): String {
+        val v = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+        return "rtf_${loc.manifest.name}_${loc.source}_$v"
+    }
+
+    private companion object {
+        const val TAG = "NeuralTtsEngine"
+        const val INTER_SENTENCE_PAUSE_MS = 140
+        const val BENCHMARK_TEXT = "Hi, you've reached the call assistant. Please tell me your name and why you're calling."
+    }
+}

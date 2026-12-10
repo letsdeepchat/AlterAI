@@ -1,0 +1,69 @@
+package com.altercall.data.local
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.altercall.domain.CallOutcome
+import com.altercall.domain.CallerIntent
+import com.altercall.domain.RuleType
+import com.altercall.domain.ScreeningDecision
+import com.altercall.domain.Speaker
+
+enum class HandlingMode { SCREENING_ROLE, DIALER_ROLE, SIMULATOR }
+
+@Entity(
+    tableName = "call_records",
+    indices = [Index("startedAt"), Index("decision"), Index("e164")],
+)
+data class CallRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val e164: String?,
+    /** Contact display name resolved at call time from the in-memory lookup; never the contact row itself. */
+    val displayName: String?,
+    val startedAt: Long,
+    val durationMs: Long = 0,
+    val mode: HandlingMode,
+    val decision: ScreeningDecision,
+    val outcome: CallOutcome,
+    val riskScore: Double,
+    val modelScore: Double?,
+    val topReason: String,
+    val verification: String,
+    val presentation: String,
+    val intent: CallerIntent? = null,
+    val intentConfidence: Double? = null,
+    val callerStatedName: String? = null,
+    val summary: String? = null,
+)
+
+@Entity(
+    tableName = "screening_rules",
+    indices = [Index(value = ["type", "pattern"], unique = true)],
+)
+data class ScreeningRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: RuleType,
+    val pattern: String,
+    val label: String?,
+    val createdAt: Long,
+)
+
+@Entity(
+    tableName = "transcript_turns",
+    foreignKeys = [ForeignKey(
+        entity = CallRecordEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["callId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("callId")],
+)
+data class TranscriptTurnEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val callId: Long,
+    val speaker: Speaker,
+    val text: String,
+    val atMs: Long,
+    val intent: CallerIntent? = null,
+)

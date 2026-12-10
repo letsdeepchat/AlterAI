@@ -1,0 +1,114 @@
+package com.altercall.data.local
+
+import android.content.Context
+import android.util.Log
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import com.altercall.security.SqlCipherKeyProvider
+import com.altercall.security.crypto.wipe
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+
+@Database(
+    entities = [CallRecordEntity::class, ScreeningRuleEntity::class, TranscriptTurnEntity::class],
+    version = 1,
+    exportSchema = true,
+)
+abstract class AlterCallDatabase : RoomDatabase() {
+    abstract fun calls(): CallRecordDao
+    abstract fun rules(): ScreeningRuleDao
+    abstract fun transcripts(): TranscriptDao
+
+    companion object { const val NAME = "altercall.db" }
+}
+
+/**
+ * Lazily opens the SQLCipher-encrypted Room DB. Opening needs the passphrase, which needs
+ * a suspend DataStore read + Keystore unwrap, so the DB can't be a plain @Provides.
+ *
+ * Memory hygiene: every intermediate copy of the key is wiped. SQLCipher keeps the one array
+ * handed to SupportOpenHelperFactory because its connection pool may reopen connections;
+ * SQLCipher itself memsets its native key copy on close.
+ */
+class DatabaseHolder(
+    private val context: Context,
+    private val keyProvider: SqlCipherKeyProvider,
+) {
+    private val mutex = Mutex()
+    private val msgMutex = Mutex()
+    @Volatile private var instance: AlterCallDatabase? = null
+    @Volatile private var msgInstance: MessagesDatabase? = null
+
+    val isOpen get() = instance?.isOpen == true
+
+    suspend fun db(): AlterCallDatabase = instance ?: mutex.withLock {
+        instance ?: open().also { instance = it }
+    }
+
+    /**
+     * Messages live in their own SQLCipher file (same per-install key) so SMS storage can evolve
+     * without migrating the call history. db() runs first so key-loss recovery happens in one place.
+     */
+    suspend fun messages(): MessagesDatabase = msgInstance ?: run {
+        db() // outside msgMutex: lock order is always mutex → msgMutex (closeAndDelete), never the reverse
+        msgMutex.withLock { msgInstance ?: openMessages() }
+    }
+
+    private suspend fun openMessages(): MessagesDatabase {
+        val passphrase = (keyProvider.obtain() as? SqlCipherKeyProvider.Result.Key)?.sqlcipherPassphrase
+            ?: error("SQLCipher key unavailable")
+        val factoryKey = passphrase.copyOf()
+        passphrase.wipe()
+        val db = Room.databaseBuilder(context, MessagesDatabase::class.java, MessagesDatabase.NAME)
+            .openHelperFactory(SupportOpenHelperFactory(factoryKey))
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .build()
+        db.openHelper.writableDatabase
+        msgInstance = db
+        return db
+    }
+
+    private suspend fun open(): AlterCallDatabase {
+        System.loadLibrary("sqlcipher")
+        val passphrase = when (val r = keyProvider.obtain()) {
+            is SqlCipherKeyProvider.Result.Key -> r.sqlcipherPassphrase
+            is SqlCipherKeyProvider.Result.Lost -> {
+                // Master key destroyed (user wipe / Keystore reset): ciphertext is unrecoverable by design.
+                Log.w(TAG, "DB key lost, recreating empty encrypted DB", r.cause)
+                deleteFiles()
+                keyProvider.reset()
+                (keyProvider.obtain() as SqlCipherKeyProvider.Result.Key).sqlcipherPassphrase
+            }
+        }
+        val factoryKey = passphrase.copyOf()
+        passphrase.wipe()
+        val db = Room.databaseBuilder(context, AlterCallDatabase::class.java, AlterCallDatabase.NAME)
+            .openHelperFactory(SupportOpenHelperFactory(factoryKey))
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .build()
+        db.openHelper.writableDatabase // force open now: fail fast here, not on the 5 s screening path
+        return db
+    }
+
+    suspend fun closeAndDelete() = mutex.withLock {
+        msgMutex.withLock {
+            msgInstance?.close()
+            msgInstance = null
+        }
+        instance?.close()
+        instance = null
+        deleteFiles()
+    }
+
+    private fun deleteFiles() {
+        // Both files share one key: if it is lost, both are unreadable and both go.
+        msgInstance?.close()
+        msgInstance = null
+        context.deleteDatabase(AlterCallDatabase.NAME)
+        context.deleteDatabase(MessagesDatabase.NAME)
+    }
+
+    private companion object { const val TAG = "DatabaseHolder" }
+}
