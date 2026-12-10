@@ -48,6 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.TextAutoSize
 import com.altercall.presentation.ui.model.Tab
 import com.altercall.presentation.ui.theme.AlterColors
 
@@ -137,7 +141,18 @@ fun MainScaffold(
                                 }, t.label)
                             }
                         },
-                        label = { Text(t.label) },
+                        // One line that shrinks to fit: with a large system font or display size
+                        // "Messages" was wider than its fifth of the bar and lost its first letter.
+                        // The floor is divided by the font scale so the label can always shrink
+                        // to fit rather than wrap, clip or ellipsize.
+                        label = {
+                            val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                            Text(
+                                t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                                autoSize = TextAutoSize.StepBased(minFontSize = (7f / scale).sp, maxFontSize = 12.sp, stepSize = 0.25.sp),
+                            )
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = AlterColors.Background, selectedTextColor = AlterColors.Emerald,
                             indicatorColor = AlterColors.Emerald,
