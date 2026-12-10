@@ -8,10 +8,13 @@ import com.altercall.telecom.CallManager
 import com.altercall.telecom.CallUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
@@ -38,6 +41,16 @@ class InCallViewModel @Inject constructor(private val calls: CallManager) : View
             live = live?.takeIf { c.state == CallUiState.AI_SCREENING || c.state == CallUiState.AI_ESCALATED },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), InCallUiState())
+
+    /**
+     * True once there is no call to show: CallManager published null (onCallRemoved) or a
+     * DISCONNECTED call. Read straight from CallManager's StateFlow, so a conflated update or a
+     * screen that was off when the call ended still sees it the moment it resumes collecting.
+     */
+    val callGone: Flow<Boolean> = calls.call.map { it == null || it.state == CallUiState.DISCONNECTED }.distinctUntilChanged()
+
+    /** No InCallService call at all (e.g. opened from a stale notification after a restart). */
+    fun noLiveCall() = !calls.hasLiveCall()
 
     fun answer() = calls.answer()
     fun decline() = calls.decline()

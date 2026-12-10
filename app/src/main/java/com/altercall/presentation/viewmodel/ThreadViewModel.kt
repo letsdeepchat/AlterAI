@@ -13,7 +13,9 @@ import com.altercall.data.repository.CountryCodeProvider
 import com.altercall.data.repository.RuleRepository
 import com.altercall.data.repository.SmsRepository
 import com.altercall.domain.RuleType
+import com.altercall.presentation.ui.model.ContactPickerUi
 import com.altercall.presentation.ui.model.ContactUi
+import com.altercall.presentation.ui.model.filterContacts
 import com.altercall.presentation.ui.model.MessageStatusUi
 import com.altercall.presentation.ui.model.MessageUi
 import com.altercall.presentation.ui.model.ScheduleOption
@@ -123,7 +125,44 @@ class ThreadViewModel @Inject constructor(
 
     fun setDraft(v: String) { draft.value = v }
     fun setRecipient(v: String) { recipient.value = v }
-    fun pickRecipient(c: ContactUi) { recipient.value = c.number }
+    fun pickRecipient(c: ContactUi) { recipient.value = c.number; closePicker() }
+
+    // ── Contacts picker (To: field › contacts button) ────────────────────────────────────────
+    // Contacts are read on demand into this ViewModel's memory only, never stored.
+    private val pickerOpen = MutableStateFlow(false)
+    private val pickerQuery = MutableStateFlow("")
+    private val allContacts = MutableStateFlow<List<ContactUi>?>(null)
+
+    /** Null while the sheet is closed. */
+    val picker: StateFlow<ContactPickerUi?> = combine(pickerOpen, pickerQuery, allContacts) { open, q, all ->
+        if (!open) null
+        else if (!contacts.hasPermission()) ContactPickerUi(query = q, loading = false, needsPermission = true)
+        else ContactPickerUi(query = q, contacts = filterContacts(all.orEmpty(), q), total = all?.size ?: 0, loading = all == null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun openPicker() {
+        pickerQuery.value = ""
+        pickerOpen.value = true
+        loadContacts()
+    }
+
+    fun closePicker() { pickerOpen.value = false }
+    fun setPickerQuery(q: String) { pickerQuery.value = q }
+
+    /** After the READ_CONTACTS prompt: load (or show the permission state again). */
+    fun onContactsPermission(granted: Boolean) {
+        allContacts.value = null
+        if (granted) loadContacts()
+    }
+
+    private fun loadContacts() {
+        if (!contacts.hasPermission()) return
+        viewModelScope.launch {
+            allContacts.value = withContext(Dispatchers.IO) { contacts.search("", PICKER_LIMIT) }
+                .filter { it.number.isNotBlank() }
+                .map { ContactUi(it.id, it.name.ifBlank { it.number }, it.number) }
+        }
+    }
 
     fun send() = viewModelScope.launch {
         val text = draft.value.trim().ifEmpty { return@launch }
@@ -213,6 +252,7 @@ class ThreadViewModel @Inject constructor(
     }
 
     companion object {
+        private const val PICKER_LIMIT = 5_000
         private val TIME = SimpleDateFormat("h:mm a", Locale.getDefault())
         private val DAY = SimpleDateFormat("EEEE, MMM d", Locale.getDefault())
         private val WHEN = SimpleDateFormat("EEE MMM d, h:mm a", Locale.getDefault())

@@ -30,7 +30,7 @@ data class ScreeningRule(
 )
 
 enum class Sensitivity {
-    /** Screen everything not in contacts/allowlist; low threshold. */
+    /** Screen (or block) anything even slightly risky: unknown numbers are screened unless the carrier verified them and the model rates them clean. */
     STRICT,
     /** Default; ML + signals decide. */
     BALANCED,

@@ -64,28 +64,53 @@ class SmsIngest(
         replied: Boolean? = null, sticky: Boolean = true,
     ): SmsVerdict {
         val s = settings.current()
-        val rule = ruleFor(key, address, sticky)
-        val v = classifier.classify(SmsSignals(address, body, isContact, replied ?: repo.hasReplied(key), rule), s.sensitivity)
+        val (rule, userLabel) = ruleFor(key, address, sticky)
+        var v = classifier.classify(SmsSignals(address, body, isContact, replied ?: repo.hasReplied(key), rule), s.sensitivity)
+        // Keep the user's thread label as the reason, so it still applies to the message after this one.
+        if (userLabel != null) v = v.copy(reasons = listOf(userLabel))
         // Master toggle off: only the user's own block rules still apply.
         return if (!s.aiEnabled && v.label == SmsLabel.SPAM && rule != SmsRuleVerdict.BLOCK) v.copy(label = SmsLabel.CLEAN) else v
     }
 
-    private suspend fun ruleFor(key: String, address: String, sticky: Boolean): SmsRuleVerdict {
+    /**
+     * Re-sorts stored inbound SMS with the current rules (run once per [SmsSpamClassifier.VERSION]),
+     * so messages imported before a classifier update move to the right tab. Messages the user (or a
+     * rule) labelled keep their label. Returns how many changed tab/label.
+     */
+    suspend fun reclassifyAll(): Int {
+        val contactCache = HashMap<String, Boolean>()
+        val repliedCache = HashMap<String, Boolean>()
+        var changed = 0
+        for (r in repo.inboundForReclassify()) {
+            if (SmsRepository.isDecision(r.spamReason)) continue
+            val isContact = contactCache.getOrPut(r.address) { contacts.match(r.address) != null }
+            val replied = repliedCache.getOrPut(r.threadKey) { repo.hasReplied(r.threadKey) }
+            val v = verdict(r.threadKey, r.address, r.body, isContact, replied, sticky = true)
+            if (v.label != r.label || v.topReason != r.spamReason) {
+                repo.setVerdict(r.id, v.label, v.score, v.topReason)
+                if (v.label != r.label) changed++
+            }
+        }
+        return changed
+    }
+
+    /** The rule that applies to this sender, and the user's own thread label if that is where it came from. */
+    private suspend fun ruleFor(key: String, address: String, sticky: Boolean): Pair<SmsRuleVerdict, String?> {
         val e164 = cc.normalize(address)
         if (e164 != null) {
             val snap = rules.snapshot()
             when {
-                snap.isAllowed(e164) -> return SmsRuleVerdict.ALLOW
-                snap.isBlocked(e164) || snap.blockedPrefix(e164) != null -> return SmsRuleVerdict.BLOCK
-                snap.allowedPrefix(e164) != null -> return SmsRuleVerdict.ALLOW
+                snap.isAllowed(e164) -> return SmsRuleVerdict.ALLOW to null
+                snap.isBlocked(e164) || snap.blockedPrefix(e164) != null -> return SmsRuleVerdict.BLOCK to null
+                snap.allowedPrefix(e164) != null -> return SmsRuleVerdict.ALLOW to null
             }
         }
         // Sticky per-thread label (works for alphanumeric sender IDs, which rules can't express).
-        if (!sticky) return SmsRuleVerdict.NONE
-        return when (repo.latestInbound(key)?.spamReason) {
-            SmsRepository.USER_SPAM -> SmsRuleVerdict.BLOCK
-            SmsRepository.USER_NOT_SPAM -> SmsRuleVerdict.ALLOW
-            else -> SmsRuleVerdict.NONE
+        if (!sticky) return SmsRuleVerdict.NONE to null
+        return when (val r = repo.latestInbound(key)?.spamReason) {
+            SmsRepository.USER_SPAM -> SmsRuleVerdict.BLOCK to r
+            SmsRepository.USER_NOT_SPAM -> SmsRuleVerdict.ALLOW to r
+            else -> SmsRuleVerdict.NONE to null
         }
     }
 

@@ -65,6 +65,7 @@ class RulesViewModel @Inject constructor(
             voice = VoiceUi(
                 options = options, selectedId = VoiceCatalog.byId(s.voiceId).id, speed = s.speechRate,
                 engineLabel = nu.title, engineDetail = nu.detail, engineCheck = nu.check,
+                playsAs = neural.describe(VoiceCatalog.byId(s.voiceId), s.speechRate)?.description,
                 previewing = p, importing = i,
             ),
         )
@@ -101,9 +102,18 @@ class RulesViewModel @Inject constructor(
     fun setRetention(d: Int) = viewModelScope.launch { settings.setRetentionDays(d) }
     fun setBiometric(v: Boolean) = viewModelScope.launch { settings.setBiometricLock(v) }
 
+    /** Selecting a chip while a preview plays restarts the preview in the new voice. */
     fun setVoice(id: String) = viewModelScope.launch {
+        val wasPreviewing = previewing.value
+        if (wasPreviewing) stopPreview()
         settings.setVoice(id)
         neural.prewarm(VoiceCatalog.byId(id).family) // Piper voice → load Piper; Kokoro voice → load Kokoro
+        if (wasPreviewing) togglePreview()
+    }
+
+    private suspend fun stopPreview() {
+        previewOut?.stop()
+        previewJob?.let { it.cancel(); it.join() }
     }
 
     fun setSpeed(v: Float) = viewModelScope.launch { settings.setSpeechRate(v) }
@@ -139,8 +149,7 @@ class RulesViewModel @Inject constructor(
     private companion object { const val TAG = "RulesViewModel" }
 
     private fun groupOf(v: VoiceStyle) = when {
-        v.family == TtsTier.PIPER -> "Fast fallback · Piper"
-        v.speaker.startsWith("b") -> "British English · Kokoro"
-        else -> "American English · Kokoro"
+        v.family == TtsTier.PIPER -> "Fast voice · Piper"
+        else -> "${v.accent.label} · Kokoro"
     }
 }

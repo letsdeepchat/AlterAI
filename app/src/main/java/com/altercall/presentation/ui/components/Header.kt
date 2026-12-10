@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.altercall.presentation.ui.model.HeaderAction
 import com.altercall.presentation.ui.theme.AlterColors
@@ -64,9 +65,17 @@ fun AppHeader(
                 colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.Card, focusedContainerColor = AlterColors.Card),
             )
         } else {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.headlineMedium)
-                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary, maxLines = 1)
+            // Start inset + one line: OEM system fonts (e.g. ColorOS) can draw a bold capital slightly
+            // left of its box, and a large font size used to wrap/clip the title at the screen edge.
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(
+                    title, style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) Text(
+                    subtitle, style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
             IconButton(onClick = onSearchToggle) { Icon(Icons.Filled.Search, "Search", tint = AlterColors.TextPrimary) }
         }

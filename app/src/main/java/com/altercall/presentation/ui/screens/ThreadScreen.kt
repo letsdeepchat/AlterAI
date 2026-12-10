@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -25,13 +26,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.ai.sms.SmsSegments
 import com.altercall.presentation.ui.components.Pill
+import com.altercall.presentation.ui.model.ContactPickerUi
 import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.MessageStatusUi
 import com.altercall.presentation.ui.model.MessageUi
@@ -76,11 +85,21 @@ class ThreadActions(
     val onDelete: () -> Unit = {},
     val onRecipient: (String) -> Unit = {},
     val onPickRecipient: (ContactUi) -> Unit = {},
+    val onOpenContacts: () -> Unit = {},
+    val onCloseContacts: () -> Unit = {},
+    val onContactsQuery: (String) -> Unit = {},
+    val onGrantContacts: () -> Unit = {},
 )
 
 /** One conversation. Links are never auto-linked: text is plain, so a smishing URL can't be tapped by accident. */
 @Composable
-fun ThreadScreen(state: ThreadUiState, actions: ThreadActions, contentPadding: PaddingValues = PaddingValues()) {
+fun ThreadScreen(
+    state: ThreadUiState,
+    actions: ThreadActions,
+    contentPadding: PaddingValues = PaddingValues(),
+    picker: ContactPickerUi? = null,
+) {
+    if (picker != null) ContactPickerSheet(picker, actions)
     Column(Modifier.fillMaxSize().padding(contentPadding).imePadding()) {
         TopBar(state, actions)
         if (state.isNew) Recipient(state, actions)
@@ -126,6 +145,11 @@ private fun Recipient(state: ThreadUiState, actions: ThreadActions) {
         OutlinedTextField(
             value = state.recipient, onValueChange = actions.onRecipient, singleLine = true,
             label = { Text("To: name or number") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+            trailingIcon = {
+                IconButton(onClick = actions.onOpenContacts) {
+                    Icon(Icons.Filled.Contacts, "Choose from contacts", tint = AlterColors.Emerald)
+                }
+            },
             colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.Card, focusedContainerColor = AlterColors.Card),
         )
         state.suggestions.take(5).forEach { c ->
@@ -257,5 +281,70 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
         }
         Spacer(Modifier.height(2.dp))
         if (state.label == SmsLabel.TRANSACTIONAL) Pill("Bank / OTP sender · kept on this phone only", AlterColors.Sky)
+    }
+}
+
+/**
+ * Searchable list of every phone number in the device's contacts. Tapping one fills the To: field.
+ * Contacts are read on demand and held only in memory (see ContactsLookup).
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ContactPickerSheet(p: ContactPickerUi, actions: ThreadActions) {
+    ModalBottomSheet(
+        onDismissRequest = actions.onCloseContacts,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = AlterColors.Card,
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Choose a contact", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (p.total > 0) Text("${p.total}", style = MaterialTheme.typography.labelSmall, color = AlterColors.TextMuted)
+                IconButton(onClick = actions.onCloseContacts) { Icon(Icons.Filled.Close, "Close") }
+            }
+            if (p.needsPermission) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Allow Callion to read your contacts to pick a recipient. They stay on this phone and are never stored by Callion.",
+                    style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = actions.onGrantContacts) { Text("Allow contacts") }
+                return@Column
+            }
+            OutlinedTextField(
+                value = p.query, onValueChange = actions.onContactsQuery, singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = { if (p.query.isNotEmpty()) IconButton(onClick = { actions.onContactsQuery("") }) { Icon(Icons.Filled.Close, "Clear") } },
+                placeholder = { Text("Search name or number") },
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.CardHigh, focusedContainerColor = AlterColors.CardHigh),
+            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                p.loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                p.contacts.isEmpty() -> Text(
+                    if (p.query.isBlank()) "No contacts with a phone number" else "No contact matches \"${p.query}\"",
+                    style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary, modifier = Modifier.padding(vertical = 16.dp),
+                )
+                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(p.contacts, key = { "${it.id}:${it.number}" }) { c ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { actions.onPickRecipient(c) }.padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).background(AlterColors.Emerald.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                                Text(c.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#", color = AlterColors.Emerald, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                Text(c.number, color = AlterColors.TextSecondary, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

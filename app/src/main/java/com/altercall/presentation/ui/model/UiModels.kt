@@ -92,6 +92,33 @@ data class ActivityUiState(
 
 data class ContactUi(val id: Long, val name: String, val number: String)
 
+/** New message › Contacts picker sheet. */
+data class ContactPickerUi(
+    val query: String = "",
+    val contacts: List<ContactUi> = emptyList(),
+    val total: Int = 0,
+    val loading: Boolean = true,
+    /** READ_CONTACTS isn't granted: the sheet offers to ask for it. */
+    val needsPermission: Boolean = false,
+)
+
+/**
+ * Picker search: by any part of the name (case-insensitive), or by digits anywhere in the number
+ * ignoring spaces, dashes, "+91" or a leading 0, so "98765", "+91 98765" and "098765" all match.
+ */
+fun filterContacts(all: List<ContactUi>, query: String): List<ContactUi> {
+    val q = query.trim()
+    if (q.isEmpty()) return all
+    val digits = q.filter(Char::isDigit)
+    val numeric = digits.isNotEmpty() && q.all { it.isDigit() || it in "+-() " }
+    return if (numeric) {
+        val needle = digits.removePrefix("91").takeIf { q.startsWith("+") && it.isNotEmpty() } ?: digits.trimStart('0').ifEmpty { digits }
+        all.filter { c -> c.number.filter(Char::isDigit).contains(needle) }
+    } else {
+        all.filter { c -> c.name.contains(q, ignoreCase = true) }
+    }
+}
+
 data class DialerUiState(
     val input: String = "",
     val query: String = "",
@@ -122,6 +149,8 @@ data class VoiceUi(
     val engineLabel: String = "Checking voice engine…",
     val engineDetail: String = "",
     val engineCheck: Check = Check.PENDING,
+    /** What the selected chip plays as on this phone, e.g. "Piper · VCTK p300 · American female". */
+    val playsAs: String? = null,
     val previewing: Boolean = false,
     val importing: Boolean = false,
 )

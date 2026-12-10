@@ -46,6 +46,9 @@ data class SmsMessageEntity(
     val providerId: Long? = null,
 )
 
+/** What re-sorting a stored inbound SMS needs. */
+data class InboundRow(val id: Long, val threadKey: String, val address: String, val body: String, val label: SmsLabel, val spamReason: String?)
+
 /** One row of the conversation list (latest message per thread + aggregates). */
 data class SmsThreadRow(
     val threadKey: String,
@@ -99,6 +102,10 @@ interface SmsDao {
     @Query("UPDATE sms_messages SET read = 1 WHERE read = 0") suspend fun markAllRead(): Int
     @Query("UPDATE sms_messages SET label = :label, spamReason = :reason WHERE threadKey = :key AND box IN ('INBOX','MMS_PLACEHOLDER')")
     suspend fun relabelThread(key: String, label: SmsLabel, reason: String)
+    @Query("SELECT id, threadKey, address, body, label, spamReason FROM sms_messages WHERE box = 'INBOX'")
+    suspend fun inboundForReclassify(): List<InboundRow>
+    @Query("UPDATE sms_messages SET label = :label, spamScore = :score, spamReason = :reason WHERE id = :id")
+    suspend fun setVerdict(id: Long, label: SmsLabel, score: Double, reason: String)
 
     @Query("DELETE FROM sms_messages WHERE id = :id") suspend fun delete(id: Long)
     @Query("DELETE FROM sms_messages WHERE threadKey = :key") suspend fun deleteThread(key: String)

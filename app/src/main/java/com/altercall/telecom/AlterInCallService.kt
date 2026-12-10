@@ -1,6 +1,7 @@
 package com.altercall.telecom
 
 import android.Manifest
+import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -48,6 +49,14 @@ import javax.inject.Inject
  * conversation, then reject / escalate / take a message. Every failure path converges on
  * [failOpen] -> ring the user. The service never disconnects a call except on an explicit
  * reject decision or a user action.
+ *
+ * Call lifecycle: onCallAdded → RINGING / DIALING → ACTIVE / HOLDING → DISCONNECTED → onCallRemoved.
+ * Cleanup runs on whichever of STATE_DISCONNECTED and onCallRemoved comes first ([endSession],
+ * idempotent): the callback is unregistered, async work for that call is cancelled and can no
+ * longer post anything, the ringer stops, the call notification is replaced by the next live call's
+ * or cancelled, the screening foreground service drops its notification (STOP_FOREGROUND_REMOVE),
+ * and CallManager publishes the next call or null so InCallActivity finishes itself.
+ * onDestroy repeats the global part in case Telecom unbinds without removing every call.
  */
 @AndroidEntryPoint
 class AlterInCallService : InCallService() {
@@ -69,8 +78,17 @@ class AlterInCallService : InCallService() {
     private var screener: OfflineVoiceScreener? = null
     private var liveJob: Job? = null
 
+    private var nextKey = 1L
+
     /** Per-call bookkeeping. */
     private inner class Session(val call: Call) {
+        /** Identifies this call in notification actions, so a stale button can't act on another call. */
+        val key: Long = nextKey++
+        /** Set once by [endSession]; every async path checks it before touching the call or the UI. */
+        var ended = false
+        var incomingJob: Job? = null
+        /** The ID_CALL notification last posted for this call, re-posted if another call's ends. */
+        var notification: Notification? = null
         var label: String = call.details.handle?.schemeSpecificPart ?: "Unknown"
         var number: String? = call.details.handle?.schemeSpecificPart
         var evaluated: ScreeningCoordinator.Evaluated? = null
@@ -85,9 +103,13 @@ class AlterInCallService : InCallService() {
 
     private val sessions = LinkedHashMap<Call, Session>()
 
+    /** Call whose notification currently occupies ID_CALL. */
+    private var shownKey: Long? = null
+
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             val s = sessions[call] ?: return
+            if (state == Call.STATE_DISCONNECTED) { endSession(s, "disconnected"); return }
             if (state == Call.STATE_ACTIVE) s.activeSignal.value = true
             if (state == Call.STATE_ACTIVE && !s.aiActive && !s.escalated) { ringer.stop(); showOngoing(s) }
             publish()
@@ -109,7 +131,8 @@ class AlterInCallService : InCallService() {
         val s = Session(call)
         sessions[call] = s
         call.registerCallback(callback)
-        if (stateOf(call) == Call.STATE_RINGING) handleIncoming(s) else {
+        if (stateOf(call) == Call.STATE_DISCONNECTED) { endSession(s, "added already disconnected"); return }
+        if (stateOf(call) == Call.STATE_RINGING) s.incomingJob = handleIncoming(s) else {
             // Outgoing (placed via TelecomManager.placeCall from our Dialer) — show the in-call UI.
             s.label = coordinator.contactName(s.number) ?: s.number ?: "Unknown"
             showOngoing(s)
@@ -119,17 +142,72 @@ class AlterInCallService : InCallService() {
     }
 
     override fun onCallRemoved(call: Call) {
-        call.unregisterCallback(callback)
-        val s = sessions.remove(call) ?: return
-        ringer.stop()
-        if (s.aiActive) screener?.callerHungUp()
-        finishSession(s, s.outcome ?: if (s.aiActive) CallOutcome.MISSED else null)
-        if (sessions.isEmpty()) {
-            notifications.cancel(CallNotifications.ID_CALL)
-            stopService(Intent(this, ScreeningForegroundService::class.java))
-            callManager.publishLive(null)
+        runCatching { call.unregisterCallback(callback) }
+        val s = sessions[call]
+        if (s != null) endSession(s, "removed")
+        else if (sessions.isEmpty()) teardownAll() // already ended on DISCONNECTED: make sure nothing is left behind
+    }
+
+    /**
+     * Idempotent per-call cleanup for STATE_DISCONNECTED and onCallRemoved (whichever comes first).
+     * After this, nothing for this call can ring, post a notification, start the screening service
+     * or show the in-call screen.
+     */
+    private fun endSession(s: Session, why: String) {
+        sessions.remove(s.call)
+        if (s.ended) return
+        s.ended = true
+        Log.i(TAG, "call ${s.key} ended ($why); ${sessions.size} other call(s)")
+        runCatching { s.call.unregisterCallback(callback) }
+        s.incomingJob?.cancel()
+        val outcome = s.outcome ?: if (s.aiActive) CallOutcome.MISSED else null
+        if (s.aiActive) {
+            screener?.callerHungUp() // records the resolution; the screener then idles
+            screener?.stop()
+            liveJob?.cancel(); liveJob = null
         }
+        s.aiActive = false; s.escalated = false
+        finishSession(s, outcome)
+
+        if (sessions.isEmpty()) { teardownAll(); return }
+        // Another call is still here (call waiting): keep its ringing / notification, drop ours.
+        if (sessions.values.none { it.escalated || (stateOf(it.call) == Call.STATE_RINGING && !it.aiActive) }) ringer.stop()
+        if (sessions.values.none { it.aiActive }) stopScreeningService()
+        if (shownKey == s.key || shownKey == null) refreshCallNotification()
         publish()
+    }
+
+    /** No calls left: every call notification, the ringer, the foreground service and the UI state go. */
+    private fun teardownAll() {
+        ringer.stop()
+        screener?.stop()
+        liveJob?.cancel(); liveJob = null
+        shownKey = null
+        notifications.cancel(CallNotifications.ID_CALL)
+        stopScreeningService()
+        callManager.publishLive(null)
+        callManager.publish(null)
+    }
+
+    private fun stopScreeningService() {
+        ScreeningForegroundService.stop(this)
+        notifications.cancel(ScreeningForegroundService.NOTIFICATION_ID)
+    }
+
+    /** Re-posts the focused live call's last notification, an ongoing one for an answered call, or nothing. */
+    private fun refreshCallNotification() {
+        val f = focused()
+        val n = f?.notification ?: f?.takeIf { stateOf(it.call) == Call.STATE_ACTIVE || stateOf(it.call) == Call.STATE_HOLDING }
+            ?.let { notifications.ongoing(it.label, it.key) }
+        if (f == null || n == null) { shownKey = null; notifications.cancel(CallNotifications.ID_CALL); return }
+        postCallNotification(f, n)
+    }
+
+    private fun postCallNotification(s: Session, n: Notification) {
+        if (s.ended) return
+        s.notification = n
+        shownKey = s.key
+        notifications.notify(CallNotifications.ID_CALL, n)
     }
 
     override fun onAvailableCallEndpointsChanged(availableEndpoints: MutableList<CallEndpoint>) {
@@ -137,6 +215,10 @@ class AlterInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        // Telecom unbinding normally follows onCallRemoved for every call; if it ever doesn't, no
+        // notification, ringer or "on call" screen may outlive the binding.
+        sessions.values.toList().forEach { endSession(it, "service destroyed") }
+        teardownAll()
         callManager.detach(this)
         screener?.release()
         ringer.stop()
@@ -153,6 +235,8 @@ class AlterInCallService : InCallService() {
         s.label = name ?: signals.e164 ?: if (signals.e164 == null && s.number.isNullOrBlank()) "Hidden number" else s.number!!
         val evaluated = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, name) }
         s.evaluated = evaluated
+        // The caller may have hung up while we were scoring: never ring or answer a call that is gone.
+        if (s.ended || stateOf(s.call) != Call.STATE_RINGING) return@launch
         if (evaluated == null) { ringNormally(s, "Couldn't score in time"); return@launch }
 
         when (evaluated.verdict.decision) {
@@ -180,28 +264,33 @@ class AlterInCallService : InCallService() {
     }
 
     private fun ringNormally(s: Session, fallbackReason: String?) {
+        if (s.ended) return
         s.outcome = CallOutcome.ALLOWED
         if (fallbackReason != null && s.evaluated?.verdict?.decision == ScreeningDecision.SCREEN_WITH_AI) s.outcome = CallOutcome.FAILED_OPEN
         val sub = s.evaluated?.let { e ->
             if (e.verdict.decision == ScreeningDecision.ALLOW) "Incoming call"
             else "⚠ ${(e.verdict.score * 100).toInt()}% risk · ${e.verdict.topReason}" + (fallbackReason?.let { " · $it" } ?: "")
         } ?: "Incoming call"
-        notifications.notify(CallNotifications.ID_CALL, notifications.incoming(s.label, sub, escalated = false))
-        ringer.start()
+        postCallNotification(s, notifications.incoming(s.label, sub, escalated = false, callKey = s.key))
+        if (stateOf(s.call) == Call.STATE_RINGING) ringer.start()
         publish()
     }
 
     private fun startAiScreening(s: Session) = scope.launch {
+        if (s.ended) return@launch
         s.aiActive = true
         val e = s.evaluated!!
         s.recordId = runCatching { coordinator.log(e, HandlingMode.DIALER_ROLE, CallOutcome.MISSED) }.getOrNull()
-        startForegroundServiceCompat(s.label)
+        if (s.ended) return@launch
+        startForegroundServiceCompat(s.label, s.key)
         publish()
 
         s.call.answer(VideoProfile.STATE_AUDIO_ONLY)
         if (withTimeoutOrNull(5_000) { s.activeSignal.first { it } } == null) {
-            failOpen(s, "Call didn't connect for screening"); return@launch
+            if (!s.ended) failOpen(s, "Call didn't connect for screening")
+            return@launch
         }
+        if (s.ended) return@launch
         router.prepareForAi()
         s.muted = true; s.speaker = true
 
@@ -253,11 +342,12 @@ class AlterInCallService : InCallService() {
 
     /** Legit caller: put them on hold (or keep muted), ring the user, full-screen takeover UI. */
     private fun escalateToUser(s: Session, intent: CallerIntent, summary: String) {
+        if (s.ended) return
         s.escalated = true
         router.apply(CallAudioRouter.AiPhase.AI_IDLE); s.muted = true
         if (s.call.details.can(Call.Details.CAPABILITY_HOLD)) s.call.hold()
         ringer.startEscalationAlert()
-        notifications.notify(CallNotifications.ID_CALL, notifications.incoming(s.label, "AI: $summary", escalated = true))
+        postCallNotification(s, notifications.incoming(s.label, "AI: $summary", escalated = true, callKey = s.key))
         // Default dialers are exempt from background-activity-start limits while bound; the
         // full-screen intent above covers the locked case.
         runCatching { startActivity(Intent(this, InCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -265,6 +355,7 @@ class AlterInCallService : InCallService() {
     }
 
     private fun failOpen(s: Session, reason: String) {
+        if (s.ended) return
         Log.w(TAG, "fail-open: $reason")
         screener?.stop()
         s.aiActive = false
@@ -277,17 +368,42 @@ class AlterInCallService : InCallService() {
 
     // ───────────────────────── user actions (via CallManager) ─────────────────────────
 
-    private fun focused(): Session? =
-        sessions.values.firstOrNull { it.escalated } ?: sessions.values.firstOrNull { stateOf(it.call) == Call.STATE_RINGING }
-        ?: sessions.values.firstOrNull { stateOf(it.call) == Call.STATE_ACTIVE } ?: sessions.values.firstOrNull()
+    private fun live(): List<Session> = sessions.values.filter { !it.ended && stateOf(it.call) != Call.STATE_DISCONNECTED }
 
-    internal fun answerFocused() { focused()?.let { ringer.stop(); it.call.answer(VideoProfile.STATE_AUDIO_ONLY) } }
-    internal fun declineFocused() { focused()?.let { ringer.stop(); it.call.reject(false, null) } }
-    internal fun hangUpFocused() { focused()?.call?.disconnect() }
+    private fun focused(): Session? {
+        val l = live()
+        return l.firstOrNull { it.escalated } ?: l.firstOrNull { stateOf(it.call) == Call.STATE_RINGING }
+            ?: l.firstOrNull { stateOf(it.call) == Call.STATE_ACTIVE } ?: l.firstOrNull()
+    }
+
+    internal val hasLiveCall get() = live().isNotEmpty()
+
+    // Each returns false when there is no live call to act on, so the caller can clear a stale UI.
+    internal fun answerFocused(): Boolean = focused()?.let { ringer.stop(); it.call.answer(VideoProfile.STATE_AUDIO_ONLY); true } ?: false
+    internal fun declineFocused(): Boolean = focused()?.let { ringer.stop(); it.call.reject(false, null); true } ?: false
+    internal fun hangUpFocused(): Boolean = focused()?.let { it.call.disconnect(); true } ?: false
+
+    /**
+     * A notification button for the call [key]. Returns false if that call is gone (the button was
+     * stale); the notification is then corrected here or, with no calls at all, by the receiver.
+     */
+    internal fun notificationAction(action: String, key: Long): Boolean {
+        val s = live().firstOrNull { it.key == key }
+        if (s == null) { refreshCallNotification(); return false }
+        when (action) {
+            CallActionReceiver.ACTION_ANSWER -> { ringer.stop(); s.call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+            CallActionReceiver.ACTION_DECLINE -> { ringer.stop(); s.call.reject(false, null) }
+            CallActionReceiver.ACTION_HANG_UP -> s.call.disconnect()
+            CallActionReceiver.ACTION_TAKE_OVER -> takeOver(s)
+            else -> return false
+        }
+        return true
+    }
 
     /** "Take Over Call": stop TTS/STT, unhold, unmute, earpiece — the user now owns the audio. */
-    internal fun takeOver() {
-        val s = focused() ?: return
+    internal fun takeOver(): Boolean = focused()?.let { takeOver(it); true } ?: false
+
+    private fun takeOver(s: Session) {
         screener?.userTakeOver()
         ringer.stop()
         s.aiActive = false; s.escalated = false
@@ -296,7 +412,7 @@ class AlterInCallService : InCallService() {
         router.apply(CallAudioRouter.AiPhase.HANDED_TO_USER)
         s.muted = false; s.speaker = false
         s.outcome = CallOutcome.USER_TOOK_OVER
-        stopService(Intent(this, ScreeningForegroundService::class.java))
+        stopScreeningService()
         showOngoing(s)
         publish()
     }
@@ -309,18 +425,18 @@ class AlterInCallService : InCallService() {
     // ───────────────────────── helpers ─────────────────────────
 
     private fun showOngoing(s: Session) {
-        notifications.notify(CallNotifications.ID_CALL, notifications.ongoing(s.label))
+        postCallNotification(s, notifications.ongoing(s.label, s.key))
     }
 
+    /** Only while the screening service is up: a late screener update must never re-post it after the call. */
     private fun updateScreeningNotification(s: Session, phase: String) {
-        if (!s.aiActive || s.escalated) return
+        if (s.ended || !s.aiActive || s.escalated || !ScreeningForegroundService.isRunning) return
         notifications.notify(ScreeningForegroundService.NOTIFICATION_ID,
-            notifications.screening(s.label, "Callion is talking to this caller · ${phase.lowercase()}"))
+            notifications.screening(s.label, "Callion is talking to this caller · ${phase.lowercase()}", s.key))
     }
 
-    private fun startForegroundServiceCompat(label: String) {
-        val i = Intent(this, ScreeningForegroundService::class.java).putExtra(ScreeningForegroundService.EXTRA_LABEL, label)
-        runCatching { startForegroundService(i) }.onFailure { Log.w(TAG, "FGS start refused", it) }
+    private fun startForegroundServiceCompat(label: String, key: Long) {
+        ScreeningForegroundService.start(this, label, key)
     }
 
     private fun finishSession(s: Session, outcome: CallOutcome?) {

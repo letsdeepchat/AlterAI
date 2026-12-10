@@ -8,6 +8,12 @@ enum class SmsLabel { CLEAN, TRANSACTIONAL, SUSPICIOUS, SPAM }
 
 enum class SenderKind { CONTACT, PHONE_NUMBER, SHORT_CODE, ALPHANUMERIC, EMAIL, UNKNOWN }
 
+/**
+ * India's DLT sender-ID category. Commercial SMS arrive from headers like "AD-HDFCBK-S": a 2-letter
+ * operator/circle prefix, the registered header, and (TRAI, 2025) a suffix for the message type.
+ */
+enum class DltCategory { PROMOTIONAL, SERVICE, TRANSACTIONAL, GOVERNMENT, UNSPECIFIED }
+
 /** User rule that matched the sender, if any (allow/block rules from the Rules tab). */
 enum class SmsRuleVerdict { NONE, ALLOW, BLOCK }
 
@@ -27,10 +33,19 @@ data class SmsVerdict(val label: SmsLabel, val score: Double, val reasons: List<
 /**
  * Offline SMS spam/smishing scorer. Deterministic log-odds evidence fusion over interpretable
  * features (same style as SpamRiskEngine for calls), so every verdict has human-readable reasons.
+ * Runs in microseconds; no model file, nothing leaves the phone.
  *
- * Financial / OTP messages are labelled TRANSACTIONAL and are never auto-filed as spam unless they
- * also carry a strong phishing signal (shortened or raw-IP link + lure). They stay on-device like
- * everything else; the notification layer hides their content on the lock screen.
+ * Spam covers both scams (smishing, lures) and unsolicited promotions: the user asked for marketing
+ * SMS to be filed away. Tuned for India first:
+ *  - DLT headers: "-P" (promotional) is strong spam evidence; "-S"/"-T"/"-G" are strong evidence
+ *    of a real service / transactional / government message.
+ *  - Promotional copy ("% off", "shop now", "T&C", "STOP to 1909", …) adds up per distinct cue.
+ *  - Lures: KYC/PAN blocks, electricity disconnection, lottery/KBC, part-time "task" jobs,
+ *    ₹ cashback/scratch-card rewards, UPI "collect request" and "enter your UPI PIN to receive".
+ *  - Brand impersonation: PhonePe / SBI / Income Tax … named next to a link that isn't theirs.
+ *
+ * Bank / UPI / OTP / delivery alerts are labelled TRANSACTIONAL and are never spam unless they also
+ * carry a scam signal; "credited" in a lure ("₹100 cashback credited, claim now") no longer counts.
  */
 class SmsSpamClassifier {
 
@@ -40,30 +55,63 @@ class SmsSpamClassifier {
             SmsRuleVerdict.ALLOW -> return SmsVerdict(SmsLabel.CLEAN, 0.0, listOf("Allowed by your rule"))
             SmsRuleVerdict.NONE -> Unit
         }
-        val text = s.body.lowercase()
+        val text = s.body.lowercase().replace('\n', ' ')
         val kind = senderKind(s.sender, s.isContact)
+        val dlt = if (kind == SenderKind.ALPHANUMERIC) dltCategory(s.sender) else null
+        val trustedSender = dlt == DltCategory.SERVICE || dlt == DltCategory.TRANSACTIONAL || dlt == DltCategory.GOVERNMENT
         val ev = mutableListOf<Pair<Double, String>>()
 
         val urls = URL.findAll(s.body).map { it.value.lowercase() }.toList()
+        val hosts = urls.mapNotNull { HOST.find(it)?.groupValues?.get(1) }
         val shortened = urls.any { u -> SHORTENERS.any { u.contains(it) } }
         val rawIp = urls.any { RAW_IP.containsMatchIn(it) }
-        val riskyTld = urls.any { u -> RISKY_TLDS.any { t -> HOST.find(u)?.groupValues?.get(1)?.endsWith(t) == true } }
+        val riskyTld = hosts.any { h -> RISKY_TLDS.any { h.endsWith(it) } }
         val lures = LURES.filter { text.contains(it) }
+        val promos = PROMO.filter { text.contains(it) }
+        val optOut = OPT_OUT.containsMatchIn(text)
         val money = MONEY.any { text.contains(it) }
-        val transactional = TRANSACTIONAL.count { text.contains(it) } >= 1 || OTP.containsMatchIn(text)
+        val upiPinScam = UPI_PIN_SCAM.containsMatchIn(text)
+        val collectScam = text.contains("collect request") && (text.contains("approve") || text.contains("accept"))
+        val taskScam = TASK_CHANNEL.any { text.contains(it) } && TASK_LURE.any { text.contains(it) }
+        val callBack = lures.isNotEmpty() && MOBILE_IN_BODY.containsMatchIn(s.body) && kind == SenderKind.PHONE_NUMBER
+        // A brand named next to a link that isn't the brand's own domain (and not sent from its header).
+        val impersonated = if (trustedSender || hosts.isEmpty()) null else BRANDS.entries.firstOrNull { (_, b) ->
+            b.mentions.any { text.contains(it) } &&
+                hosts.any { h -> b.domains.none { d -> h == d || h.endsWith(".$d") } } &&
+                !(kind == SenderKind.ALPHANUMERIC && s.sender.uppercase().contains(b.header))
+        }?.key
+        val transactional = TRANSACTIONAL.any { text.contains(it) } || OTP.containsMatchIn(text) || MASKED_ACCOUNT.containsMatchIn(text)
 
         if (urls.isNotEmpty()) ev += 0.9 to "Contains a link"
         if (shortened) ev += 1.6 to "Shortened link hides the destination"
         if (rawIp) ev += 2.2 to "Link points to a raw IP address"
         if (riskyTld) ev += 1.0 to "Link uses a domain type common in scams"
+        if (impersonated != null) ev += 1.5 to "Uses $impersonated's name but links to another site"
         if (lures.isNotEmpty()) ev += (0.9 * lures.size.coerceAtMost(3)) to "Pressure / lure wording (\"${lures.first()}\")"
         if (money && lures.isNotEmpty()) ev += 0.6 to "Money mentioned alongside pressure wording"
+        if (upiPinScam) ev += 4.0 to "Asks for your UPI PIN to receive money (a PIN is only ever needed to pay)"
+        if (collectScam) ev += 2.5 to "Asks you to approve a UPI collect request (that sends money out)"
+        if (taskScam) ev += 1.0 to "Work-from-home / task job pitched over WhatsApp or Telegram"
+        if (callBack) ev += 1.0 to "Urges you to call a mobile number"
+        if (promos.isNotEmpty()) ev += (0.7 * promos.size.coerceAtMost(4)) to "Promotional wording (\"${promos.first().trim()}\")"
+        if (promos.size >= 3) ev += 0.8 to "Reads like an advertisement (${promos.size} sales phrases)"
+        if (optOut) ev += 1.5 to "Marketing opt-out line (STOP / unsubscribe)"
         if (CAPS_RATIO(s.body) > 0.45 && s.body.length > 20) ev += 0.5 to "Shouting (mostly capitals)"
         when (kind) {
             SenderKind.CONTACT -> ev += -4.0 to "Sender is in your contacts"
             SenderKind.EMAIL -> ev += 1.2 to "Sent from an e-mail gateway"
-            SenderKind.PHONE_NUMBER -> if (urls.isNotEmpty()) ev += 0.6 to "Unknown number sending a link"
-            SenderKind.ALPHANUMERIC, SenderKind.SHORT_CODE -> ev += -0.6 to "Registered business sender ID"
+            SenderKind.PHONE_NUMBER -> {
+                if (urls.isNotEmpty()) ev += 0.6 to "Unknown number sending a link"
+                // Indian businesses must send from registered headers; ads from a mobile number aren't registered.
+                if (promos.size >= 2) ev += 0.8 to "Advertising from a personal number"
+            }
+            SenderKind.ALPHANUMERIC -> when (dlt) {
+                DltCategory.PROMOTIONAL -> ev += 3.5 to "Promotional sender (\"-P\" header)"
+                DltCategory.SERVICE, DltCategory.TRANSACTIONAL -> ev += -2.5 to "Registered service / transactional sender"
+                DltCategory.GOVERNMENT -> ev += -3.0 to "Registered government sender"
+                DltCategory.UNSPECIFIED, null -> ev += -0.3 to "Registered business sender ID"
+            }
+            SenderKind.SHORT_CODE -> ev += -0.3 to "Short code"
             SenderKind.UNKNOWN -> ev += 0.3 to "Hidden sender"
         }
         if (s.userHasReplied) ev += -3.0 to "You've replied in this conversation"
@@ -73,14 +121,20 @@ class SmsSpamClassifier {
         val reasons = ev.filter { it.first > 0 }.sortedByDescending { it.first }.map { it.second }
             .ifEmpty { ev.sortedBy { it.first }.map { it.second } }
 
-        val strongPhish = (shortened || rawIp) && lures.isNotEmpty()
+        // A scam signal disqualifies the "Bank · OTP" label, whatever banking words the message uses.
+        val scam = upiPinScam || collectScam || impersonated != null || ((shortened || rawIp) && lures.isNotEmpty()) ||
+            (lures.isNotEmpty() && !trustedSender && (urls.isNotEmpty() || kind == SenderKind.PHONE_NUMBER || kind == SenderKind.EMAIL || kind == SenderKind.UNKNOWN))
+        val promotional = dlt == DltCategory.PROMOTIONAL || optOut || promos.size >= 2
         val (spamAt, suspiciousAt) = when (sensitivity) {
             Sensitivity.STRICT -> 0.55 to 0.35
             Sensitivity.BALANCED -> 0.75 to 0.5
             Sensitivity.CONTACTS_ONLY -> if (kind == SenderKind.CONTACT) 0.9 to 0.75 else 0.5 to 0.3
         }
         val label = when {
-            transactional && !strongPhish && kind != SenderKind.CONTACT -> SmsLabel.TRANSACTIONAL
+            transactional && !scam && !promotional && kind != SenderKind.CONTACT -> SmsLabel.TRANSACTIONAL
+            // Service / transactional / government headers carry real alerts: never auto-filed as spam
+            // without a hard scam signal (an impersonation or a PIN request).
+            trustedSender && !scam -> if (score >= suspiciousAt) SmsLabel.SUSPICIOUS else SmsLabel.CLEAN
             score >= spamAt -> SmsLabel.SPAM
             score >= suspiciousAt -> SmsLabel.SUSPICIOUS
             else -> SmsLabel.CLEAN
@@ -89,8 +143,12 @@ class SmsSpamClassifier {
         return SmsVerdict(label, score, finalReasons)
     }
 
+    private data class Brand(val mentions: List<String>, val domains: List<String>, val header: String)
+
     companion object {
         private const val PRIOR = -2.0
+        /** Bump when the rules change: stored messages are re-sorted once with the new rules. */
+        const val VERSION = 2
 
         fun senderKind(sender: String, isContact: Boolean): SenderKind {
             val t = sender.trim()
@@ -104,25 +162,75 @@ class SmsSpamClassifier {
             }
         }
 
-        private val URL = Regex("""(?i)\b((?:https?://|www\.)[^\s<>"]+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|in|io|co|ly|gl|me|xyz|top|click|link|info|live|shop|online|site|icu|vip|cc|tk|ru|cn)(?:/[^\s<>"]*)?)""")
+        /** "AD-HDFCBK-S" → SERVICE, "VM-HDFCBK" → UNSPECIFIED, anything that isn't a DLT header → null. */
+        fun dltCategory(sender: String): DltCategory? {
+            val m = DLT.matchEntire(sender.trim().uppercase()) ?: return null
+            return when (m.groupValues[1]) {
+                "P" -> DltCategory.PROMOTIONAL
+                "S" -> DltCategory.SERVICE
+                "T" -> DltCategory.TRANSACTIONAL
+                "G" -> DltCategory.GOVERNMENT
+                else -> DltCategory.UNSPECIFIED
+            }
+        }
+
+        private val DLT = Regex("""^[A-Z]{2}-[A-Z0-9]{3,9}(?:-([PSTG]))?$""")
+        private val URL = Regex("""(?i)\b((?:https?://|www\.)[^\s<>"]+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|in|io|co|ly|gl|me|gy|it|to|xyz|top|click|link|info|live|shop|online|site|icu|vip|cc|tk|ru|cn)(?:/[^\s<>"]*)?)""")
         private val HOST = Regex("""^(?:https?://)?(?:www\.)?([^/:?#\s]+)""")
         private val RAW_IP = Regex("""^(?:https?://)?\d{1,3}(?:\.\d{1,3}){3}""")
         private val SHORTENERS = listOf("bit.ly", "tinyurl.", "t.co/", "goo.gl", "is.gd", "cutt.ly", "rb.gy", "shorturl.", "ow.ly", "rebrand.ly", "s.id/", "t.ly/")
         private val RISKY_TLDS = listOf(".xyz", ".top", ".click", ".link", ".live", ".shop", ".online", ".site", ".icu", ".vip", ".tk")
         private val LURES = listOf(
-            "verify your", "account suspended", "account will be", "suspended", "blocked", "kyc", "update your pan",
-            "you have won", "you've won", "winner", "prize", "lottery", "claim", "free gift", "gift card", "urgent",
-            "act now", "final notice", "last chance", "limited time", "click", "tap the link", "loan approved",
-            "pre-approved", "refund", "delivery failed", "redelivery", "customs fee", "unpaid toll", "outstanding toll",
-            "reward points", "expire today", "confirm your", "unusual activity", "electricity will be disconnected",
+            "verify your", "account suspended", "account will be", "suspended", "will be blocked", "blocked today", "kyc",
+            "update your pan", "pan card", "aadhaar", "deactivated", "you have won", "you've won", "you won", "winner", "prize",
+            "lottery", "kbc", "claim", "free gift", "gift card", "scratch card", "redeem", "reward", "urgent", "act now",
+            "final notice", "last chance", "click", "tap the link", "loan approved", "pre-approved", "refund", "delivery failed",
+            "redelivery", "customs", "clearance fee", "unpaid toll", "outstanding toll", "expire today", "expiring today",
+            "confirm your", "unusual activity", "will be disconnected", "power will be", "bill was not updated", "electricity officer",
+            "job offer", "part time", "part-time", "work from home", "earn rs", "earn ₹", "daily income", "per day",
+            "investment", "stock tips", "guaranteed return", "double your money",
         )
-        private val MONEY = listOf("$", "₹", "rs.", "rs ", "inr", "usd", "bitcoin", "crypto", "usdt", "investment", "earn ", "profit")
+        private val PROMO = listOf(
+            "% off", "flat ", "sale", "offer", "discount", "cashback", "shop now", "buy now", "order now", "book now", "coupon",
+            "use code", "promo code", "deal", "hurry", "valid till", "t&c", "tnc", "download the app", "install now", "best price",
+            "lowest price", "exclusive", "up to ", "upto ", "free ", "bonus", "recharge now", "recharge with", "unlimited",
+            "apply now", "personal loan", "instant loan", "lifetime free", "limited period", "limited time", "ends tonight",
+            "ends today", "today only", "last day", "grab ", "festive", "mega ", "big billion", "new collection",
+            "nearest store", "visit our store", "buy 1 get 1", "buy one get one", "play now", "deposit",
+        )
+        private val OPT_OUT = Regex("""\b(unsubscribe|opt[ -]?out|optout|sms stop|stop to \d{3,6}|to stop (receiving|these)|reply stop)\b""")
+        private val MONEY = listOf("$", "₹", "rs.", "rs ", "inr", "usd", "bitcoin", "crypto", "usdt", "investment", "earn ", "profit", "lakh", "crore")
         private val TRANSACTIONAL = listOf(
             "otp", "one time password", "one-time password", "verification code", "security code", "is your code",
-            "debited", "credited", "a/c", "acct", "txn", "avl bal", "available balance", "upi", "neft", "imps",
-            "out for delivery", "has been delivered", "order #", "appointment",
+            "debited", "credited", "a/c", "acct", "txn", "avl bal", "available balance", "upi", "neft", "imps", "rtgs",
+            "ref no", "refno", "out for delivery", "has been delivered", "order #", "appointment", "received from",
+            "successful", "is due on", "has been processed",
         )
+        /** Masked account / card numbers as banks print them: "XX1234", "**1234", "A/C X1234". */
+        private val MASKED_ACCOUNT = Regex("""(?i)(?:\b[x]{1,4}|\*{2,4})\d{3,4}\b""")
         private val OTP = Regex("""\b(code|otp|pin)\b[^0-9]{0,20}\b\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,20}\b(code|otp)\b""")
+        /** "enter your UPI PIN to receive …" / "to receive the money, enter PIN": receiving never needs a PIN. */
+        private val UPI_PIN_SCAM = Regex("""(enter|share|type|use|input)\b.{0,25}\bpin\b.{0,50}\b(receive|get|accept|credit|claim)|\b(receive|get|accept|claim)\b.{0,50}\b(enter|share|type|input)\b.{0,25}\bpin\b""")
+        private val TASK_CHANNEL = listOf("whatsapp", "telegram", "t.me/")
+        private val TASK_LURE = listOf("job", "earn", "task", "income", "salary", "part time", "part-time", "like videos", "liking")
+        /** An Indian mobile number written in the message body. */
+        private val MOBILE_IN_BODY = Regex("""(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)""")
+        private val BRANDS = mapOf(
+            "PhonePe" to Brand(listOf("phonepe", "phone pe"), listOf("phonepe.com"), "PHONPE"),
+            "Paytm" to Brand(listOf("paytm"), listOf("paytm.com", "paytm.in", "paytm.me"), "PAYTM"),
+            "Google Pay" to Brand(listOf("google pay", "gpay"), listOf("google.com", "pay.google.com", "g.co"), "GPAY"),
+            "SBI" to Brand(listOf("sbi ", "sbi.", "state bank"), listOf("sbi.co.in", "onlinesbi.sbi", "sbi.bank.in", "sbicard.com"), "SBI"),
+            "HDFC Bank" to Brand(listOf("hdfc"), listOf("hdfcbank.com", "hdfc.bank.in", "hdfcbk.io"), "HDFC"),
+            "ICICI Bank" to Brand(listOf("icici"), listOf("icicibank.com", "icici.bank.in"), "ICICI"),
+            "Axis Bank" to Brand(listOf("axis bank"), listOf("axisbank.com", "axis.bank.in"), "AXIS"),
+            "Income Tax" to Brand(listOf("income tax", "incometax", "itr "), listOf("incometax.gov.in", "gov.in"), "CBDT"),
+            "India Post" to Brand(listOf("india post", "indiapost", "speed post"), listOf("indiapost.gov.in", "gov.in"), "INPOST"),
+            "Amazon" to Brand(listOf("amazon"), listOf("amazon.in", "amazon.com", "amzn.in", "amzn.to", "amzn.eu"), "AMAZON"),
+            "Flipkart" to Brand(listOf("flipkart"), listOf("flipkart.com", "fkrt.it", "fkrt.co", "fkrt.cc"), "FLPKRT"),
+            "Airtel" to Brand(listOf("airtel"), listOf("airtel.in", "i.airtel.in"), "AIRTEL"),
+            "Jio" to Brand(listOf("jio "), listOf("jio.com", "jio.in"), "JIO"),
+            "electricity board" to Brand(listOf("electricity"), listOf("gov.in", "nic.in"), "EB"),
+        )
         private val CAPS_RATIO: (String) -> Double = { b ->
             val letters = b.filter { it.isLetter() }
             if (letters.isEmpty()) 0.0 else letters.count { it.isUpperCase() }.toDouble() / letters.length

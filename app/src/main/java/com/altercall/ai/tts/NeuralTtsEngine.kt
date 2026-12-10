@@ -73,8 +73,8 @@ class NeuralTtsEngine(
     private val sherpaThread = Executors.newSingleThreadExecutor { r -> Thread(r, "sherpa-tts").apply { priority = Thread.NORM_PRIORITY + 1 } }
         .asCoroutineDispatcher()
     private val loadMutex = Mutex()
-    private var backend: SherpaBackend? = null
-    private var loaded: TtsModelStore.Located? = null
+    @Volatile private var backend: SherpaBackend? = null
+    @Volatile private var loaded: TtsModelStore.Located? = null
     private var preferred: TtsTier = TtsTier.KOKORO
     @Volatile private var player: PcmStreamPlayer? = null
     private var prewarmJob: Job? = null
@@ -191,9 +191,9 @@ class NeuralTtsEngine(
         val b = backend ?: return Double.POSITIVE_INFINITY
         val rtf = withContext(sherpaThread) {
             NativeGuard.guard(NativeGuard.Steps.tts(loc.manifest.family.name)) {
-                b.generate("Warming up.", 0, 1f) { true } // first run pays graph-init cost; exclude it
+                b.generate("Warming up.", 0, 1f, null) { true } // first run pays graph-init cost; exclude it
                 val t0 = System.nanoTime()
-                val n = b.generate(BENCHMARK_TEXT, 0, 1f) { true }
+                val n = b.generate(BENCHMARK_TEXT, 0, 1f, null) { true }
                 TtsTierPolicy.rtf((System.nanoTime() - t0) / 1_000_000, n, b.sampleRate)
             }
         }
@@ -210,7 +210,7 @@ class NeuralTtsEngine(
         if (!isReady) return false
         val b = backend ?: return false
         val loc = loaded ?: return false
-        val sid = if (voice.family == loc.manifest.family) loc.manifest.speakers[voice.speaker] ?: 0 else 0
+        val r = route(voice, speed, loc, b.numSpeakers)
         val chunks = SentenceChunker.chunk(text).ifEmpty { return true }
         val out = PcmStreamPlayer(b.sampleRate, usage)
         player = out
@@ -223,7 +223,7 @@ class NeuralTtsEngine(
                     try {
                         NativeGuard.guard(NativeGuard.Steps.tts(loc.manifest.family.name), crumb = false) {
                             chunks.forEachIndexed { i, c ->
-                                b.generate(c, sid, VoiceCatalog.clampSpeed(speed)) { samples ->
+                                b.generate(c, r.sid, r.speed, r.lang) { samples ->
                                     pcm.trySend(samples)
                                     isActive // false after stop()/cancel → sherpa aborts generation
                                 }
@@ -249,6 +249,23 @@ class NeuralTtsEngine(
     }
 
     fun stop() { player?.stop() }
+
+    /**
+     * What [voice] plays as right now: the Kokoro speaker and accent, or the Piper speaker the
+     * manifest maps it to. Null while no neural model is loaded (the system voice speaks).
+     */
+    fun describe(voice: VoiceStyle, speed: Float = 1f): ResolvedVoice? {
+        val loc = loaded ?: return null
+        if (!isReady) return null
+        return route(voice, speed, loc, backend?.numSpeakers ?: Int.MAX_VALUE)
+    }
+
+    private fun route(voice: VoiceStyle, speed: Float, loc: TtsModelStore.Located, numSpeakers: Int) = VoiceRouting.resolve(
+        voice = voice, loaded = loc.manifest.family,
+        kokoroSpeakers = if (loc.manifest.family == TtsTier.KOKORO) loc.manifest.speakers else emptyMap(),
+        piperVoices = if (loc.manifest.family == TtsTier.PIPER) loc.manifest.voiceMap else emptyMap(),
+        userSpeed = speed, numSpeakers = numSpeakers,
+    )
 
     /** Frees the native model (≈150–250 MB). Next speak()/prewarm() reloads it. */
     @Synchronized

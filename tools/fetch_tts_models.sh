@@ -2,7 +2,7 @@
 # Fetch the sherpa-onnx Android engine + Kokoro/Piper models for Callion's neural voice.
 # Run ONCE on a developer / CI machine. The app itself never downloads anything (no INTERNET).
 #
-#   tools/fetch_tts_models.sh            # engine + Kokoro (int8, multi-lang v1.0) + Piper (amy-low)
+#   tools/fetch_tts_models.sh            # engine + Kokoro (int8, multi-lang v1.0) + Piper (VCTK, 109 speakers)
 #   KOKORO=kokoro-int8-en-v0_19 tools/fetch_tts_models.sh   # smaller Kokoro (11 voices, no af_heart)
 #
 # Produces:
@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 SHERPA_VERSION="${SHERPA_VERSION:-1.12.40}"
 KOKORO="${KOKORO:-kokoro-int8-multi-lang-v1_0}"
-PIPER="${PIPER:-vits-piper-en_US-amy-low}"
+PIPER="${PIPER:-vits-piper-en_GB-vctk-medium}"
 REL="https://github.com/k2-fsa/sherpa-onnx/releases/download"
 WORK="build/tts-download"
 mkdir -p "$WORK" third_party/sherpa-onnx tts_assets/src/main/assets/tts build/tts-import

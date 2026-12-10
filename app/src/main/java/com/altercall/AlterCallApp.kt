@@ -13,6 +13,7 @@ import com.altercall.ai.tts.VoiceCatalog
 import com.altercall.data.prefs.SettingsRepository
 import com.altercall.sms.SmsNotifications
 import com.altercall.telecom.CallManager
+import com.altercall.ai.sms.SmsSpamClassifier
 import com.altercall.telecom.CallNotifications
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ class AlterCallApp : Application(), Configuration.Provider {
     @Inject lateinit var neuralTts: NeuralTtsEngine
     @Inject lateinit var settings: SettingsRepository
     @Inject lateinit var callManager: CallManager
+    @Inject lateinit var smsIngest: com.altercall.sms.SmsIngest
     @Inject lateinit var smsNotifications: SmsNotifications
 
     override val workManagerConfiguration: Configuration
@@ -41,6 +43,8 @@ class AlterCallApp : Application(), Configuration.Provider {
         CrashLog.breadcrumb("Application.onCreate: injected")
         runCatching { notifications.createChannels() }
         runCatching { smsNotifications.createChannels() }
+        // A call notification left by a process that died mid-call would otherwise stay in the shade.
+        runCatching { com.altercall.telecom.CallCleanup.sweepIfNoCall(this, callManager) }
         runCatching { TranscriptPurgeWorker.schedule(this) }
         CrashLog.breadcrumb("Application.onCreate: done")
         // Warm the encrypted DB + model off the main thread so the first screened call
@@ -53,6 +57,15 @@ class AlterCallApp : Application(), Configuration.Provider {
             // Native failures are handled inside: NativeGuard skips a tier that crashed before.
             runCatching { neuralTts.prewarm(VoiceCatalog.byId(settings.current().voiceId).family) }
                 .onFailure { CrashLog.breadcrumb("warm-up: voice failed: ${it.javaClass.simpleName}") }
+            // New spam rules: re-sort messages stored before this version (once).
+            runCatching {
+                val prefs = getSharedPreferences("sms_classifier", MODE_PRIVATE)
+                if (prefs.getInt("version", 0) < SmsSpamClassifier.VERSION) {
+                    val n = smsIngest.reclassifyAll()
+                    prefs.edit().putInt("version", SmsSpamClassifier.VERSION).apply()
+                    CrashLog.breadcrumb("warm-up: re-sorted SMS with spam rules v${SmsSpamClassifier.VERSION} ($n moved)")
+                }
+            }.onFailure { CrashLog.breadcrumb("warm-up: SMS re-sort failed: ${it.javaClass.simpleName}") }
         }
     }
 

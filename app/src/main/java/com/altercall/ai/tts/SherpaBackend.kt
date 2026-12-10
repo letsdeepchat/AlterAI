@@ -16,9 +16,12 @@ interface SherpaBackend {
     /**
      * Synthesises [text], delivering PCM float chunks as they are produced.
      * [onChunk] returns false to abort generation early (barge-in / stop).
+     * [lang] is an espeak-ng voice for Kokoro's per-call accent ("en-us", "en-gb-x-rp"); ignored by
+     * Piper, and dropped by the backend unless the model's espeak data has that voice (a voice
+     * espeak can't set aborts sherpa natively).
      * @return total samples generated
      */
-    fun generate(text: String, sid: Int, speed: Float, onChunk: (FloatArray) -> Boolean): Int
+    fun generate(text: String, sid: Int, speed: Float, lang: String? = null, onChunk: (FloatArray) -> Boolean): Int
     fun release()
 }
 
@@ -35,4 +38,7 @@ data class ModelSpec(
     val lexicon: String?,      // comma-separated
     val ruleFsts: String?,     // comma-separated
     val numThreads: Int,
+    /** Piper/VITS sampling noise; null keeps sherpa's defaults (0.667 / 0.8). */
+    val noiseScale: Float? = null,
+    val noiseScaleW: Float? = null,
 )

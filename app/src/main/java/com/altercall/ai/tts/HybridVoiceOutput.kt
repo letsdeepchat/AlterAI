@@ -43,14 +43,7 @@ class HybridVoiceOutput(
         return systemReady && system.speak(text)
     }
 
-    private fun labelFor(v: VoiceStyle): String {
-        val s = neural.status.value
-        return when (s.tier) {
-            TtsTier.KOKORO -> if (v.family == TtsTier.KOKORO) "Kokoro · ${v.label}" else "Kokoro"
-            TtsTier.PIPER -> "Piper (fast fallback)"
-            TtsTier.SYSTEM -> "System voice"
-        }
-    }
+    private fun labelFor(v: VoiceStyle): String = neural.describe(v)?.description ?: "System voice"
 
     override fun stop() { stopped = true; neural.stop(); system.stop() }
     override fun release() { stop(); system.shutdown() }

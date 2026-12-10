@@ -37,10 +37,10 @@ class CallNotifications(private val context: Context) {
     }
 
     /** Silent "AI is talking to an unknown caller" notification shown while screening (Mode B). */
-    fun screening(callerLabel: String, statusLine: String): Notification {
+    fun screening(callerLabel: String, statusLine: String, callKey: Long): Notification {
         val content = activityPI(0, Intent(context, InCallActivity::class.java))
-        val takeOver = actionPI(CallActionReceiver.ACTION_TAKE_OVER, 1)
-        val hangUp = actionPI(CallActionReceiver.ACTION_HANG_UP, 2)
+        val takeOver = actionPI(CallActionReceiver.ACTION_TAKE_OVER, 1, callKey)
+        val hangUp = actionPI(CallActionReceiver.ACTION_HANG_UP, 2, callKey)
         val b = Notification.Builder(context, CH_SCREENING)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("AI screening $callerLabel")
@@ -59,10 +59,10 @@ class CallNotifications(private val context: Context) {
     }
 
     /** Full-screen incoming / escalated call. setFullScreenIntent launches InCallActivity over the lock screen. */
-    fun incoming(callerLabel: String, subtitle: String, escalated: Boolean): Notification {
+    fun incoming(callerLabel: String, subtitle: String, escalated: Boolean, callKey: Long): Notification {
         val fullScreen = activityPI(3, Intent(context, InCallActivity::class.java))
-        val answer = actionPI(if (escalated) CallActionReceiver.ACTION_TAKE_OVER else CallActionReceiver.ACTION_ANSWER, 4)
-        val decline = actionPI(if (escalated) CallActionReceiver.ACTION_HANG_UP else CallActionReceiver.ACTION_DECLINE, 5)
+        val answer = actionPI(if (escalated) CallActionReceiver.ACTION_TAKE_OVER else CallActionReceiver.ACTION_ANSWER, 4, callKey)
+        val decline = actionPI(if (escalated) CallActionReceiver.ACTION_HANG_UP else CallActionReceiver.ACTION_DECLINE, 5, callKey)
         val b = Notification.Builder(context, CH_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(callerLabel)
@@ -80,9 +80,9 @@ class CallNotifications(private val context: Context) {
         return b.build()
     }
 
-    fun ongoing(callerLabel: String): Notification {
+    fun ongoing(callerLabel: String, callKey: Long): Notification {
         val content = activityPI(6, Intent(context, InCallActivity::class.java))
-        val hangUp = actionPI(CallActionReceiver.ACTION_HANG_UP, 7)
+        val hangUp = actionPI(CallActionReceiver.ACTION_HANG_UP, 7, callKey)
         val b = Notification.Builder(context, CH_SCREENING)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(callerLabel)
@@ -117,8 +117,12 @@ class CallNotifications(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun actionPI(action: String, rc: Int) = PendingIntent.getBroadcast(
-        context, rc, Intent(context, CallActionReceiver::class.java).setAction(action),
+    /** The call key is in the data URI too, so each call's buttons are distinct PendingIntents. */
+    private fun actionPI(action: String, rc: Int, callKey: Long) = PendingIntent.getBroadcast(
+        context, rc,
+        Intent(context, CallActionReceiver::class.java).setAction(action)
+            .setData(android.net.Uri.parse("callion://call/$callKey"))
+            .putExtra(CallActionReceiver.EXTRA_CALL_KEY, callKey),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
