@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.os.Process
+import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -93,8 +94,11 @@ object CrashLog {
         file.writeText(sw.toString().take(MAX_CHARS))
     }
 
-    private fun lastAbnormalExit(context: Context): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    private fun lastAbnormalExit(context: Context): String? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) lastAbnormalExitApi30(context) else null
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun lastAbnormalExitApi30(context: Context): String? {
         val am = context.getSystemService(ActivityManager::class.java) ?: return null
         // Newest first. Look past the latest few exits: after a crash, a restarted process may have
         // been ended normally (app update, swipe-away) before the user opens the app again.

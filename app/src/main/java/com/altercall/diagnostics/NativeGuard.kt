@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import androidx.annotation.RequiresApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -132,6 +133,7 @@ object NativeGuard {
      * devices (and the emulator) the same SIGABRT shows up as REASON_SIGNALED with status 6.
      * SIGKILL/SIGTERM are ordinary kills (low memory, force stop), not crashes.
      */
+    @RequiresApi(Build.VERSION_CODES.R)
     fun isNativeCrash(info: ApplicationExitInfo): Boolean =
         info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
             (info.reason == ApplicationExitInfo.REASON_SIGNALED && info.status in CRASH_SIGNALS)
