@@ -126,7 +126,7 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
   `Dispatchers.Default/IO` at app start and again when Telecom binds `AlterInCallService`, so the
   first word of a screened call doesn't pay the model load.
 * **Tier policy:** Kokoro-82M (int8) if it is installed, passes SHA-256 verification and its
-  measured real-time factor is ≤ 0.8; otherwise Piper VITS (`en_US-amy-low`); otherwise the Android
+  measured real-time factor is ≤ 0.8; otherwise Piper VITS (`en_GB-vctk-medium`, 109 speakers); otherwise the Android
   system voice as a **silent** fallback. Low-RAM phones (< 3 GB) prefer Piper. RTF is benchmarked
   once per model and app version.
 * **Streaming:** text is split into sentences (the first one short), each chunk is synthesised
@@ -135,13 +135,18 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
 * **Voices:** Rules › Voice style & speed offers Kokoro Heart (default), Bella, Nicole, Sarah,
   Michael, Adam, Emma, Isabella, George, Lewis and the Piper fallback; speed 0.75–1.35×; "Preview"
   plays the greeting, "Simulator" opens it in the Vault call simulator. The robotic system voice is not selectable.
+  `VoiceRouting` maps a chip onto whichever engine is loaded: with Kokoro, the chip's own speaker,
+  phonemised per call in its accent (`en-us`, or `en-gb-x-rp` for the British voices: espeak-ng has
+  no voice named `en-gb`, and asking sherpa for one aborts the process); with Piper, the VCTK speaker
+  of the same accent and gender that the Piper manifest's `voice_map` assigns to the chip
+  (`tools/make_tts_manifest.py`), pace-matched to Kokoro. Rules shows what the chip plays as.
 * **Integrity:** each model directory carries a `manifest.json` with the size and SHA-256 of every
   file. A missing or modified file marks the model corrupt and the Shield readiness row turns red.
 
 ### Getting the engine and models in (never at runtime)
 
 ```bash
-tools/fetch_tts_models.sh   # on a dev/CI machine: sherpa-onnx AAR + Kokoro int8 + Piper amy-low
+tools/fetch_tts_models.sh   # on a dev/CI machine: sherpa-onnx AAR + Kokoro int8 + Piper VCTK (109 speakers)
 ```
 
 | Build | Command | Where the models go |
@@ -153,8 +158,8 @@ tools/fetch_tts_models.sh   # on a dev/CI machine: sherpa-onnx AAR + Kokoro int8
 
 **Size impact (measured with sherpa-onnx 1.12.40):** sherpa-onnx + ONNX Runtime native libraries
 add about 35 MB for arm64-v8a (25–41 MB per ABI). Kokoro int8 multi-language v1.0 is about 190 MB
-with its espeak-ng data, lexicons and jieba dictionary; Piper `amy-low` is about 81 MB with its
-espeak-ng data. A Play asset pack keeps this out of the base APK; for sideloading,
+with its espeak-ng data, lexicons and jieba dictionary; Piper `en_GB-vctk-medium` is about 95 MB with its
+espeak-ng data (it replaced the one-speaker `amy-low`, 81 MB, in 1.0.3 so every voice chip has its own fallback speaker). A Play asset pack keeps this out of the base APK; for sideloading,
 `-Pabis=arm64-v8a` keeps only one ABI.
 
 | Debug APK | Size |

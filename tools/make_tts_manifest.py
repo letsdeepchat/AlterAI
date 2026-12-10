@@ -18,6 +18,26 @@ KOKORO_V0_19 = ["af", "af_bella", "af_nicole", "af_sarah", "af_sky", "am_adam", 
                 "bf_emma", "bf_isabella", "bm_george", "bm_lewis"]
 
 
+# Piper multi-speaker models: which speaker stands in for each Rules › Voice style chip when Piper is
+# the engine in use (Kokoro too slow, low memory, or the Piper chip). Same accent and gender as the
+# chip; "speed" pace-matches the speaker to Kokoro (measured: duration of one test sentence vs Kokoro's
+# 5.3 s at speed 1.0, noise 0.333). Speaker ids are VCTK's; genders were checked by median pitch.
+VCTK_VOICE_MAP = {
+    "af_heart":    ("p300", 0.88, "American female"),
+    "af_bella":    ("p310", 0.87, "American female, brighter"),
+    "af_nicole":   ("p294", 0.85, "American female, lower and calmer"),
+    "af_sarah":    ("p333", 0.83, "American female"),
+    "am_michael":  ("p311", 0.82, "American male"),
+    "am_adam":     ("p334", 0.72, "American male, deeper"),
+    "bf_emma":     ("p228", 0.94, "English female (Southern England)"),
+    "bf_isabella": ("p225", 0.82, "English female (Southern England)"),
+    "bm_george":   ("p232", 0.74, "English male (Southern England)"),
+    "bm_lewis":    ("p254", 0.78, "English male (Surrey), deeper"),
+    "default":     ("p361", 0.77, "American female"),
+}
+VOICE_MAPS = {"vits-piper-en_GB-vctk-medium": VCTK_VOICE_MAP}
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -61,7 +81,20 @@ def main(root, family, name):
         names = KOKORO_V0_19 if "v0_19" in name else KOKORO_V1_0
         m["speakers"] = {n: i for i, n in enumerate(names)}
     else:
-        m["speakers"] = {"default": 0}
+        card = next((os.path.join(root, e["path"]) for e in files if e["path"].endswith(".onnx.json")), None)
+        cfg = json.load(open(card)) if card else {}
+        ids = cfg.get("speaker_id_map") or {}
+        m["speakers"] = ids or {"default": 0}
+        inference = cfg.get("inference") or {}
+        if ids:  # multi-speaker cards carry Piper's tuned sampling noise; one-speaker defaults stay sherpa's
+            m["vits"] = {"noise_scale": inference.get("noise_scale", 0.667), "noise_scale_w": inference.get("noise_w", 0.8)}
+        vm = VOICE_MAPS.get(name)
+        if vm:
+            missing = [spk for spk, _, _ in vm.values() if spk not in ids]
+            if missing:
+                sys.exit(f"{name}: voice map names speakers the model lacks: {missing}")
+            m["voice_map"] = {chip: {"sid": ids[spk], "speed": speed, "label": f"VCTK {spk} · {desc}"}
+                              for chip, (spk, speed, desc) in vm.items()}
 
     with open(os.path.join(root, "manifest.json"), "w") as f:
         json.dump(m, f, indent=1)

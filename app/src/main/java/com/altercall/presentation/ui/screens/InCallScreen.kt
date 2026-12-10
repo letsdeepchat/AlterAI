@@ -125,6 +125,8 @@ fun InCallScreen(
                 RoundAction(Icons.Filled.CallEnd, "Decline", AlterColors.Crimson, onDecline)
                 RoundAction(Icons.Filled.Call, "Answer", AlterColors.Emerald, onAnswer)
             }
+            // The activity is closing: no buttons that would act on a call that no longer exists.
+            InCallPhase.ENDED -> Spacer(Modifier.height(72.dp))
             InCallPhase.AI_SCREENING, InCallPhase.AI_ESCALATED -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(
                     onClick = onTakeOver, modifier = Modifier.fillMaxWidth().height(56.dp),

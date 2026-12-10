@@ -76,6 +76,9 @@ fun VoiceStyleSection(v: VoiceUi, actions: VoiceActions) {
         v.options.firstOrNull { it.id == v.selectedId }?.let {
             Text(it.description, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
         }
+        v.playsAs?.let {
+            Text("On this phone: $it", style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+        }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Speed", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(56.dp))

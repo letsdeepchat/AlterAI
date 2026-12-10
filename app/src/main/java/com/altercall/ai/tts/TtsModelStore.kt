@@ -38,6 +38,11 @@ class TtsModelStore(private val context: Context) {
         val ruleFsts: List<String>,
         val speakers: Map<String, Int>,
         val files: List<FileEntry>,
+        /** Piper only: voice-style speaker ("af_heart", …, "default") → Piper speaker standing in for it. */
+        val voiceMap: Map<String, PiperVoice> = emptyMap(),
+        /** Piper only: VITS sampling noise from the model card (null = sherpa defaults). */
+        val noiseScale: Float? = null,
+        val noiseScaleW: Float? = null,
     ) {
         data class FileEntry(val path: String, val size: Long, val sha256: String)
         val totalBytes get() = files.sumOf { it.size }
@@ -114,6 +119,7 @@ class TtsModelStore(private val context: Context) {
                 File(cache, m.dataDir).absolutePath, m.dictDir?.let { File(cache, it).absolutePath },
                 m.lexicon.takeIf { it.isNotEmpty() }?.joinToString(",") { a(it) },
                 m.ruleFsts.takeIf { it.isNotEmpty() }?.joinToString(",") { a(it) }, threads,
+                m.noiseScale, m.noiseScaleW,
             )
         } else {
             fun f(p: String) = File(loc.root, p).absolutePath
@@ -121,6 +127,7 @@ class TtsModelStore(private val context: Context) {
                 m.family, m.name, null, f(m.model), f(m.tokens), m.voices?.let(::f), f(m.dataDir), m.dictDir?.let(::f),
                 m.lexicon.takeIf { it.isNotEmpty() }?.joinToString(",") { f(it) },
                 m.ruleFsts.takeIf { it.isNotEmpty() }?.joinToString(",") { f(it) }, threads,
+                m.noiseScale, m.noiseScaleW,
             )
         }
     }
@@ -209,12 +216,19 @@ class TtsModelStore(private val context: Context) {
         fun list(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         val sp = o.optJSONObject("speakers")
         val files = o.getJSONArray("files")
+        val vm = o.optJSONObject("voice_map")
+        val vits = o.optJSONObject("vits")
         Manifest(
             family = family, name = o.getString("name"), model = o.getString("model"), tokens = o.getString("tokens"),
             voices = o.optString("voices").ifBlank { null }, dataDir = o.getString("data_dir"),
             dictDir = o.optString("dict_dir").ifBlank { null }, lexicon = list("lexicon"), ruleFsts = list("rule_fsts"),
             speakers = sp?.keys()?.asSequence()?.associateWith { sp.getInt(it) }.orEmpty(),
             files = List(files.length()) { i -> files.getJSONObject(i).let { Manifest.FileEntry(it.getString("path"), it.getLong("size"), it.getString("sha256")) } },
+            voiceMap = vm?.keys()?.asSequence()?.associateWith { k ->
+                vm.getJSONObject(k).let { PiperVoice(it.getInt("sid"), it.optDouble("speed", 1.0).toFloat(), it.optString("label")) }
+            }.orEmpty(),
+            noiseScale = vits?.optDouble("noise_scale")?.takeIf { !it.isNaN() }?.toFloat(),
+            noiseScaleW = vits?.optDouble("noise_scale_w")?.takeIf { !it.isNaN() }?.toFloat(),
         )
     }.onFailure { Log.w(TAG, "Bad TTS manifest", it) }.getOrNull()
 

@@ -188,6 +188,8 @@ fun AppNavHost(activity: MainActivity) {
                 SecureScreen()
                 val vm: ThreadViewModel = hiltViewModel()
                 val state by vm.state.collectAsStateWithLifecycle()
+                val picker by vm.picker.collectAsStateWithLifecycle()
+                val contactsPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.onContactsPermission(it) }
                 var confirmDelete by remember { mutableStateOf(false) }
                 val callPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) vm.call() }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onOpen() }
@@ -209,8 +211,11 @@ fun AppNavHost(activity: MainActivity) {
                         onCall = { if (activity.hasPermission(Manifest.permission.CALL_PHONE)) vm.call() else callPerm.launch(Manifest.permission.CALL_PHONE) },
                         onMarkSpam = { vm.markSpam() }, onNotSpam = { vm.notSpam() }, onDelete = { confirmDelete = true },
                         onRecipient = vm::setRecipient, onPickRecipient = vm::pickRecipient,
+                        onOpenContacts = vm::openPicker, onCloseContacts = vm::closePicker, onContactsQuery = vm::setPickerQuery,
+                        onGrantContacts = { contactsPerm.launch(Manifest.permission.READ_CONTACTS) },
                     ),
                     padding,
+                    picker = picker,
                 )
                 if (confirmDelete) AlertDialog(
                     onDismissRequest = { confirmDelete = false },

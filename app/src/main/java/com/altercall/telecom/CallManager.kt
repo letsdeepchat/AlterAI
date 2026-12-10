@@ -41,10 +41,15 @@ class CallManager {
 
     private val svc get() = serviceRef.get()
 
-    fun answer() = svc?.answerFocused()
-    fun decline() = svc?.declineFocused()
-    fun hangUp() = svc?.hangUpFocused()
-    fun takeOver() = svc?.takeOver()
+    /** A bound InCallService with at least one call that hasn't disconnected. */
+    fun hasLiveCall(): Boolean = svc?.hasLiveCall == true
+
+    // Each returns false when there was no live call to act on (the caller then clears stale UI).
+    fun answer(): Boolean = svc?.answerFocused() ?: false
+    fun decline(): Boolean = svc?.declineFocused() ?: false
+    fun hangUp(): Boolean = svc?.hangUpFocused() ?: false
+    fun takeOver(): Boolean = svc?.takeOver() ?: false
+    internal fun notificationAction(action: String, key: Long): Boolean = svc?.notificationAction(action, key) ?: false
     fun toggleMute() = svc?.toggleMute()
     fun toggleSpeaker() = svc?.toggleSpeaker()
     fun toggleHold() = svc?.toggleHold()

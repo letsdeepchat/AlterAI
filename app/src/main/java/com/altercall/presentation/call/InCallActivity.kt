@@ -8,21 +8,35 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.altercall.presentation.ui.model.InCallPhase
 import com.altercall.presentation.ui.screens.InCallScreen
+import com.altercall.telecom.CallCleanup
+import com.altercall.telecom.CallManager
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import javax.inject.Inject
 import com.altercall.presentation.ui.theme.AlterTheme
 import com.altercall.presentation.viewmodel.InCallViewModel
 import com.altercall.security.SecureScreen
 import dagger.hilt.android.AndroidEntryPoint
 
-/** Lock-screen capable in-call / Live Screening Takeover activity. */
+/**
+ * Lock-screen capable in-call / Live Screening Takeover activity.
+ *
+ * It closes itself (finishAndRemoveTask) as soon as CallManager has no call or a DISCONNECTED one.
+ * This is watched from CREATED, not STARTED, so a call that ends while the screen is off or the
+ * activity is behind the lock screen still closes it: before 1.0.3 the screen only closed if it
+ * happened to observe the short-lived DISCONNECTED state, and otherwise stayed with an End button.
+ */
 @AndroidEntryPoint
 class InCallActivity : ComponentActivity() {
 
     private val vm: InCallViewModel by viewModels()
+    @Inject lateinit var callManager: CallManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,11 +47,22 @@ class InCallActivity : ComponentActivity() {
             getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (vm.noLiveCall()) {
+            // Opened from a notification whose call is already gone: clear it and leave.
+            CallCleanup.clearAll(this, callManager)
+            finishAndRemoveTask()
+            return
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.CREATED) {
+                vm.callGone.first { it }
+                finishAndRemoveTask()
+            }
+        }
         setContent {
             AlterTheme {
                 SecureScreen() // live transcript must never appear in screenshots / recents
                 val state by vm.state.collectAsStateWithLifecycle()
-                LaunchedEffect(state.phase) { if (state.phase == InCallPhase.ENDED && state.label.isNotEmpty()) finish() }
                 InCallScreen(
                     state = state,
                     onAnswer = vm::answer, onDecline = vm::decline, onHangUp = vm::hangUp, onTakeOver = vm::takeOver,

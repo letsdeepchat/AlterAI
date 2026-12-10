@@ -43,6 +43,8 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     suspend fun markThreadRead(key: String) = dao().markThreadRead(key)
     suspend fun markAllRead() = dao().markAllRead()
     suspend fun relabelThread(key: String, label: SmsLabel, reason: String) = dao().relabelThread(key, label, reason)
+    suspend fun inboundForReclassify() = dao().inboundForReclassify()
+    suspend fun setVerdict(id: Long, label: SmsLabel, score: Double, reason: String) = dao().setVerdict(id, label, score, reason)
     suspend fun delete(id: Long) = dao().delete(id)
     suspend fun deleteThread(key: String) = dao().deleteThread(key)
     suspend fun deleteSpamThreads() = dao().deleteSpamThreads()
@@ -52,5 +54,8 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
         /** spamReason values written when the user labels a thread; they act as sticky per-sender rules. */
         const val USER_SPAM = "Marked as spam by you"
         const val USER_NOT_SPAM = "Marked as not spam by you"
+        /** Reasons that record a decision (the user's or a rule's): re-sorting never overrides them. */
+        fun isDecision(reason: String?) = reason == USER_SPAM || reason == USER_NOT_SPAM ||
+            reason == "Blocked by your rule" || reason == "Allowed by your rule"
     }
 }
