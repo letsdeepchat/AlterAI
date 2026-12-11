@@ -33,6 +33,14 @@ class SettingsRowsTest {
         assertThat(clear.destructive).isTrue()
     }
 
+    @Test fun `clear call history summary counts in words`() {
+        fun summary(n: Int) = settingsRows(SettingsPage.MAIN, CallSettingsUi(callCount = n))
+            .filterIsInstance<SettingsRow.Action>().single { it.id == SettingId.CLEAR_HISTORY }.summary
+        assertThat(summary(0)).isEqualTo("Call history is empty")
+        assertThat(summary(1)).isEqualTo("Delete 1 call and its transcript")
+        assertThat(summary(2)).isEqualTo("Delete all 2 calls and their transcripts")
+    }
+
     @Test fun `every page builds and ids are unique per page`() {
         SettingsPage.entries.forEach { page ->
             val ids = settingsRows(page, CallSettingsUi()).mapNotNull {

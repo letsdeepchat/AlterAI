@@ -102,7 +102,7 @@ fun settingsRows(page: SettingsPage, s: CallSettingsUi): List<SettingsRow> = whe
         SettingsRow.Toggle(SettingId.FLIP, "Flip to silence", "Turn the phone face down on a flat surface to silence an incoming call", s.flipToSilence),
         SettingsRow.Header("Management"),
         SettingsRow.Action(SettingId.CLEAR_HISTORY, "Clear call history",
-            if (s.callCount == 0) "Call history is empty" else "Delete all ${s.callCount} calls and their transcripts", destructive = true),
+            when (s.callCount) { 0 -> "Call history is empty"; 1 -> "Delete 1 call and its transcript"; else -> "Delete all ${s.callCount} calls and their transcripts" }, destructive = true),
         SettingsRow.Nav(SettingId.HELP, "Help and feedback"),
     )
     SettingsPage.CALLER_ID -> listOf(

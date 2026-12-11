@@ -281,7 +281,7 @@ fun BlockFilterScreen(
                 Box(Modifier.clip(RoundedCornerShape(14.dp)).background(AlterColors.Card)) {
                     Column {
                         Line("Spam sensitivity", sensitivityLabel, actions.onSensitivity)
-                        Line("Delete all spam messages", if (spamCount == 0) "No spam conversations" else "$spamCount spam conversations",
+                        Line("Delete all spam messages", when (spamCount) { 0 -> "No spam conversations"; 1 -> "1 spam conversation"; else -> "$spamCount spam conversations" },
                             actions.onDeleteSpam, titleColor = AlterColors.Crimson)
                         Line("Android's blocked numbers", "Numbers blocked in the system phone settings", actions.onSystemBlocked) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = AlterColors.TextMuted, modifier = Modifier.size(18.dp))
