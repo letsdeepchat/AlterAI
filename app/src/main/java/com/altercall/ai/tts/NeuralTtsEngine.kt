@@ -212,7 +212,14 @@ class NeuralTtsEngine(
         val loc = loaded ?: return false
         val r = route(voice, speed, loc, b.numSpeakers)
         val chunks = SentenceChunker.chunk(text).ifEmpty { return true }
-        val out = PcmStreamPlayer(b.sampleRate, usage)
+        // A device that refuses this output format must cost the line, never the process: this runs
+        // on the caller's dispatcher (the main thread for Preview, the InCallService during a call).
+        val out = try {
+            PcmStreamPlayer(b.sampleRate, usage)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "audio output refused at ${b.sampleRate} Hz; falling back", e)
+            return false
+        }
         player = out
         return try {
             coroutineScope {
