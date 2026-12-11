@@ -27,7 +27,7 @@ class PcmStreamPlayer(val sampleRate: Int, usage: Int) {
                 .build(),
         )
         // ~250 ms device buffer: small enough for prompt barge-in stop, large enough to ride out GC pauses.
-        .setBufferSizeInBytes(max(AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT), sampleRate))
+        .setBufferSizeInBytes(bufferBytes(sampleRate, AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)))
         .setTransferMode(AudioTrack.MODE_STREAM)
         .build()
 
@@ -67,4 +67,20 @@ class PcmStreamPlayer(val sampleRate: Int, usage: Int) {
     }
 
     fun release() { stop(); track.release() }
+
+    companion object {
+        /** Bytes per mono ENCODING_PCM_FLOAT frame. */
+        const val FRAME_BYTES = 4
+
+        /**
+         * About 250 ms of mono float audio (sampleRate / 4 frames = sampleRate bytes), never below
+         * the device minimum, rounded up to whole frames: AudioTrack refuses a buffer that isn't a
+         * multiple of the frame size ("Invalid audio buffer size"). 1.0.4 passed sampleRate bytes
+         * as-is, and 22,050 (Piper VCTK) isn't a multiple of 4, so Preview crashed.
+         */
+        fun bufferBytes(sampleRate: Int, deviceMinBytes: Int): Int {
+            val want = max(deviceMinBytes, sampleRate).coerceAtLeast(FRAME_BYTES)
+            return (want + FRAME_BYTES - 1) / FRAME_BYTES * FRAME_BYTES
+        }
+    }
 }
