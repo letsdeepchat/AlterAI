@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import androidx.annotation.ChecksSdkIntAtLeast
 import com.altercall.R
 import com.altercall.presentation.MainActivity
 import com.altercall.presentation.call.InCallActivity
@@ -169,8 +170,9 @@ class CallNotifications(private val context: Context) {
     /**
      * Applies a CallStyle on Android 12+. Building one throws when Android dislikes an argument (1.0.6 crashed on an
      * empty caller name), so a refusal falls back to plain buttons instead of taking the in-call service down.
-     * Returns false when the caller should add plain buttons.
+     * Returns false when the caller should add plain buttons. [style] only runs on API 31+, which the annotation tells lint.
      */
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S, lambda = 1)
     private inline fun callStyle(b: Notification.Builder, style: () -> Notification.Style): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
         return try {
