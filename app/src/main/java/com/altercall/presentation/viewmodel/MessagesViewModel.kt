@@ -42,9 +42,13 @@ class MessagesViewModel @Inject constructor(
     private val roles: RoleHelper,
     private val bridge: SmsProviderBridge,
     private val notifications: SmsNotifications,
+    private val sender: com.altercall.sms.SmsSender,
 ) : ViewModel() {
 
-    private data class Ui(val filter: MessagesFilterUi = MessagesFilterUi.ALL, val query: String = "", val searching: Boolean = false, val busy: String? = null)
+    private data class Ui(
+        val filter: MessagesFilterUi = MessagesFilterUi.ALL, val query: String = "", val searching: Boolean = false, val busy: String? = null,
+        val selecting: Boolean = false, val selected: Set<String> = emptySet(),
+    )
     private data class Role(val held: Boolean, val available: Boolean)
 
     private val ui = MutableStateFlow(Ui())
@@ -54,7 +58,8 @@ class MessagesViewModel @Inject constructor(
     private val _events = Channel<String>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
-    private val rows = repo.observeThreads().map { list -> withContext(Dispatchers.IO) { list.map { it.toUi() } } }
+    private val favourites = repo.observeFavourites().map { list -> list.filter { it.favourite }.map { it.threadKey }.toSet() }
+    private val rows = combine(repo.observeThreads(), favourites) { list, fav -> withContext(Dispatchers.IO) { list.map { it.toUi(it.threadKey in fav) } } }
 
     val state: StateFlow<MessagesUiState> = combine(rows, ui, role) { all, u, r ->
         val q = u.query.trim().lowercase()
@@ -67,6 +72,7 @@ class MessagesViewModel @Inject constructor(
                     MessagesFilterUi.NON_SPAM -> t.label != SmsLabel.SPAM
                     MessagesFilterUi.SPAM -> t.label == SmsLabel.SPAM
                     MessagesFilterUi.SCHEDULED -> t.scheduled > 0
+                    MessagesFilterUi.FAVOURITES -> t.favourite
                 }
             },
             roleHeld = r.held, roleAvailable = r.available,
@@ -74,6 +80,9 @@ class MessagesViewModel @Inject constructor(
             spamCount = all.count { it.label == SmsLabel.SPAM },
             scheduledCount = all.sumOf { it.scheduled },
             busy = u.busy,
+            favouriteCount = all.count { it.favourite },
+            selecting = u.selecting,
+            selected = u.selected.filterTo(HashSet()) { k -> all.any { it.key == k } },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MessagesUiState(roleHeld = role.value.held))
 
@@ -81,6 +90,49 @@ class MessagesViewModel @Inject constructor(
     fun setFilter(f: MessagesFilterUi) = ui.update { it.copy(filter = f) }
     fun setQuery(q: String) = ui.update { it.copy(query = q) }
     fun toggleSearch() = ui.update { it.copy(searching = !it.searching, query = "") }
+
+    // ── Edit / Manage ──
+    fun startSelection(first: String? = null) = ui.update { it.copy(selecting = true, searching = false, selected = setOfNotNull(first)) }
+    fun exitSelection() = ui.update { it.copy(selecting = false, selected = emptySet()) }
+    fun toggleSelected(key: String) = ui.update { it.copy(selected = if (key in it.selected) it.selected - key else it.selected + key) }
+    fun selectAll() = ui.update { u ->
+        val visible = state.value.threads.map { it.key }.toSet()
+        u.copy(selected = if (u.selected.containsAll(visible)) emptySet() else visible)
+    }
+
+    private fun selectedKeys() = ui.value.selected.toList()
+
+    /** Moves the ticked conversations to Recently deleted (restorable for 30 days). */
+    fun deleteSelected() = viewModelScope.launch {
+        val keys = selectedKeys().ifEmpty { return@launch }
+        keys.forEach { k ->
+            repo.scheduled().filter { it.threadKey == k }.forEach { sender.cancelScheduled(it.id) }
+            repo.trashThread(k); notifications.cancelThread(k)
+        }
+        exitSelection()
+        _events.send(if (keys.size == 1) "Conversation moved to Recently deleted" else "${keys.size} conversations moved to Recently deleted")
+    }
+
+    fun markSelectedRead() = viewModelScope.launch {
+        selectedKeys().forEach { repo.markThreadRead(it); notifications.cancelThread(it) }
+        exitSelection()
+    }
+
+    fun markSelectedUnread() = viewModelScope.launch {
+        val n = selectedKeys().sumOf { repo.markThreadUnread(it) }
+        exitSelection()
+        if (n == 0) _events.send("Only conversations with received messages can be marked unread")
+    }
+
+    /** Adds the ticked conversations to Favourites, or removes them if they all already are. */
+    fun favouriteSelected() = viewModelScope.launch {
+        val keys = selectedKeys().ifEmpty { return@launch }
+        val favs = state.value.threads.filter { it.favourite }.map { it.key }.toSet()
+        val add = !favs.containsAll(keys)
+        keys.forEach { repo.setFavourite(it, add) }
+        exitSelection()
+        _events.send(if (add) "Added to Favourites" else "Removed from Favourites")
+    }
 
     fun markAllRead() = viewModelScope.launch {
         val n = repo.markAllRead(); notifications.cancelAllThreads(); _events.send(if (n > 0) "Marked $n messages as read" else "Nothing unread")
@@ -106,7 +158,7 @@ class MessagesViewModel @Inject constructor(
 
     private fun readRole() = Role(roles.isHeld(AppRole.SMS), roles.isAvailable(AppRole.SMS))
 
-    private fun SmsThreadRow.toUi(): ThreadItemUi {
+    private fun SmsThreadRow.toUi(favourite: Boolean): ThreadItemUi {
         val kind = SmsSpamClassifier.senderKind(address, false)
         val name = names[threadKey] ?: contacts.match(address)?.displayName?.also { names[threadKey] = it }
         return ThreadItemUi(
@@ -125,6 +177,7 @@ class MessagesViewModel @Inject constructor(
             scheduled = scheduled,
             isBusiness = name == null && (kind == SenderKind.ALPHANUMERIC || kind == SenderKind.SHORT_CODE),
             outgoingLast = lastBox == SmsBox.SENT || lastBox == SmsBox.OUTBOX || lastBox == SmsBox.FAILED,
+            favourite = favourite,
         )
     }
 

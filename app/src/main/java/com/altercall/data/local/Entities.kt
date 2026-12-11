@@ -1,9 +1,11 @@
 package com.altercall.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.CallerIntent
 import com.altercall.domain.RuleType
@@ -35,6 +37,8 @@ data class CallRecordEntity(
     val intentConfidence: Double? = null,
     val callerStatedName: String? = null,
     val summary: String? = null,
+    /** Added in schema 2 (1.0.6): outgoing calls are logged too. Rows from 1.0.5 and earlier are incoming. */
+    @ColumnInfo(defaultValue = "INCOMING") val direction: CallDirection = CallDirection.INCOMING,
 )
 
 @Entity(

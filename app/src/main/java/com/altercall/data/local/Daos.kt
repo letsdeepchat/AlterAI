@@ -19,7 +19,9 @@ interface CallRecordDao {
     @Query("SELECT * FROM call_records WHERE id = :id") fun observe(id: Long): Flow<CallRecordEntity?>
 
     @Query("SELECT * FROM call_records ORDER BY startedAt DESC LIMIT :limit")
-    fun observeRecent(limit: Int = 500): Flow<List<CallRecordEntity>>
+    fun observeRecent(limit: Int = 1000): Flow<List<CallRecordEntity>>
+
+    @Query("SELECT COUNT(*) FROM call_records") fun observeCount(): Flow<Int>
 
     @Query("SELECT * FROM call_records WHERE decision = :decision ORDER BY startedAt DESC LIMIT :limit")
     fun observeByDecision(decision: ScreeningDecision, limit: Int = 500): Flow<List<CallRecordEntity>>

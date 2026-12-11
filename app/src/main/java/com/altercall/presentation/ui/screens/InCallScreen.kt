@@ -1,6 +1,20 @@
 package com.altercall.presentation.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.Message
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import com.altercall.domain.AnswerGesture
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,7 +79,12 @@ fun InCallScreen(
     onSpeaker: () -> Unit,
     onHold: () -> Unit,
     onKeypad: () -> Unit,
+    /** Decline and text the caller one of the quick responses. */
+    onReply: (String) -> Unit = {},
+    onDtmf: (Char) -> Unit = {},
 ) {
+    var showReplies by remember { mutableStateOf(false) }
+    var showKeypad by remember { mutableStateOf(false) }
     val accent = when (state.phase) {
         InCallPhase.AI_SCREENING -> AlterColors.Amber
         InCallPhase.AI_ESCALATED, InCallPhase.ACTIVE -> AlterColors.Emerald
@@ -93,8 +112,12 @@ fun InCallScreen(
         if (state.elapsedLabel.isNotEmpty()) Text(state.elapsedLabel, color = AlterColors.TextSecondary, fontSize = 14.sp)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            state.riskScore?.let { RiskBadge(it) }
+            if (state.showSpamId) state.riskScore?.let { RiskBadge(it) }
             state.live?.intent?.let { IntentChip(it.intent) }
+        }
+        if (state.showSpamId && state.phase == InCallPhase.RINGING && (state.riskScore ?: 0.0) >= 0.35 && state.reason != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(state.reason, color = AlterColors.Amber, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
 
         // Live transcript (AI vs caller)
@@ -117,13 +140,37 @@ fun InCallScreen(
                     }
                 }
             }
+        } else if (showKeypad && (state.phase == InCallPhase.ACTIVE || state.phase == InCallPhase.HOLDING)) {
+            Spacer(Modifier.weight(1f))
+            InCallKeypad(onDtmf)
+        } else if (showReplies && state.phase == InCallPhase.RINGING) {
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlterColors.Card).padding(8.dp)) {
+                Text("Decline and send", color = AlterColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                LazyColumn(Modifier.weight(1f)) {
+                    items(state.quickResponses) { r ->
+                        Text(r, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable { showReplies = false; onReply(r) }.padding(horizontal = 12.dp, vertical = 12.dp))
+                    }
+                }
+            }
         } else Spacer(Modifier.weight(1f))
 
         Spacer(Modifier.height(16.dp))
         when (state.phase) {
-            InCallPhase.RINGING -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                RoundAction(Icons.Filled.CallEnd, "Decline", AlterColors.Crimson, onDecline)
-                RoundAction(Icons.Filled.Call, "Answer", AlterColors.Emerald, onAnswer)
+            InCallPhase.RINGING -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (state.quickResponses.isNotEmpty()) {
+                    TextButton(onClick = { showReplies = !showReplies }) {
+                        Icon(Icons.Filled.Message, null, tint = AlterColors.TextSecondary); Spacer(Modifier.width(6.dp))
+                        Text(if (showReplies) "Hide replies" else "Message", color = AlterColors.TextSecondary)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.gesture == AnswerGesture.SWIPE) SwipeToAnswer(onAnswer, onDecline)
+                else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    RoundAction(Icons.Filled.CallEnd, "Decline", AlterColors.Crimson, onDecline)
+                    RoundAction(Icons.Filled.Call, "Answer", AlterColors.Emerald, onAnswer)
+                }
             }
             // The activity is closing: no buttons that would act on a call that no longer exists.
             InCallPhase.ENDED -> Spacer(Modifier.height(72.dp))
@@ -139,7 +186,7 @@ fun InCallScreen(
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     ToggleAction(if (state.muted) Icons.Filled.MicOff else Icons.Filled.Mic, "Mute", state.muted, onMute)
-                    ToggleAction(Icons.Filled.Dialpad, "Keypad", false, onKeypad)
+                    ToggleAction(Icons.Filled.Dialpad, "Keypad", showKeypad) { showKeypad = !showKeypad; onKeypad() }
                     ToggleAction(Icons.Filled.VolumeUp, "Speaker", state.speaker, onSpeaker)
                     ToggleAction(Icons.Filled.Pause, "Hold", state.phase == InCallPhase.HOLDING, onHold)
                 }
@@ -180,5 +227,74 @@ private fun ToggleAction(icon: ImageVector, label: String, on: Boolean, onClick:
             Icon(icon, label, tint = if (on) AlterColors.Background else AlterColors.TextPrimary)
         }
         Spacer(Modifier.height(6.dp)); Text(label, fontSize = 12.sp, color = AlterColors.TextSecondary)
+    }
+}
+
+/** Incoming call gesture "Swipe to answer": drag the handle right to answer, left to decline (the ends are tappable too). */
+@Composable
+private fun SwipeToAnswer(onAnswer: () -> Unit, onDecline: () -> Unit) {
+    var width by remember { mutableStateOf(0) }
+    var offset by remember { mutableStateOf(0f) }
+    val half = width / 2f
+    val handle = 64.dp
+    Box(
+        Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(38.dp)).background(AlterColors.Card)
+            .onSizeChanged { width = it.width },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ Decline", color = AlterColors.Crimson, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onDecline).padding(8.dp))
+            Spacer(Modifier.weight(1f))
+            Text("Answer ›", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onAnswer).padding(8.dp))
+        }
+        val tint = when {
+            offset > half * 0.25f -> AlterColors.Emerald
+            offset < -half * 0.25f -> AlterColors.Crimson
+            else -> AlterColors.Sky
+        }
+        Box(
+            Modifier.offset { IntOffset(offset.roundToInt(), 0) }.size(handle).clip(CircleShape).background(tint)
+                .pointerInput(width) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            when {
+                                offset > half * 0.55f -> onAnswer()
+                                offset < -half * 0.55f -> onDecline()
+                            }
+                            offset = 0f
+                        },
+                        onDragCancel = { offset = 0f },
+                    ) { change, dx ->
+                        change.consume()
+                        val limit = (half - handle.toPx() / 2).coerceAtLeast(0f)
+                        offset = (offset + dx).coerceIn(-limit, limit)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Call, "Swipe right to answer, left to decline", tint = Color.White, modifier = Modifier.size(28.dp)) }
+    }
+}
+
+private val DTMF_KEYS = listOf('1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#')
+
+@Composable
+private fun InCallKeypad(onDtmf: (Char) -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(typed.takeLast(20).ifEmpty { " " }, fontSize = 26.sp, color = AlterColors.TextPrimary)
+        Spacer(Modifier.height(8.dp))
+        DTMF_KEYS.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { k ->
+                    Box(
+                        Modifier.padding(4.dp).size(width = 84.dp, height = 52.dp).clip(RoundedCornerShape(26.dp)).background(AlterColors.CardHigh)
+                            .clickable { typed += k; onDtmf(k) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(k.toString(), fontSize = 24.sp) }
+                }
+            }
+        }
     }
 }

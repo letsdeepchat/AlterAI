@@ -39,6 +39,21 @@ class IndiaSmsCorpusTest {
         "+919090909090" to "Income tax refund of Rs 15,490 approved. Verify your account to receive it: http://incometax-refund.xyz/verify",
         "+918989898989" to "Dear user, a collect request of Rs 2,000 is pending. Approve the request to receive your refund in your account.",
         "+917777000111" to "Your parcel is held at customs. Pay Rs 49 clearance fee now: http://indiapost-track.icu/pay",
+        // 1.0.6: random UPI / money lures, with and without links, and brand promos from unsuffixed headers
+        "+919000011111" to "₹100 credited to your PhonePe wallet. Claim now before it expires",
+        "PHONPE" to "Rs 100 credited to your PhonePe wallet. Claim within 24 hrs",
+        "VK-PHNEPE" to "Congratulations! ₹100 has been credited to your PhonePe account. Collect it now: https://phnpe.in/c",
+        "+918123456789" to "Dear Customer, Rs.100 credited in your account by PhonePe. Check balance: bit.ly/3PhPe",
+        "AD-PHONPE" to "You've got ₹100 cashback! Claim your reward before midnight. Pay any bill with PhonePe. T&C apply",
+        "+917400112233" to "You have received ₹2,000 in your UPI account from an unknown sender. Click to accept: upi-accept.online/r",
+        "VM-RWDPAY" to "Your ₹500 Paytm reward is waiting! Tap to unlock before it expires today: paytm-reward.click/u",
+        "+916000000001" to "Rs.5000 has been added to your Google Pay balance. Withdraw now: gpay.page.link/abc",
+        "JK-OFFERS" to "Get ₹200 cashback on your first UPI payment! Use code UPI200. Limited time offer. Download the app now.",
+        "VM-ZOMATO" to "Hungry? Get FLAT 60% OFF up to ₹120 on your next order. Use code TRYNEW. Order now!",
+        "+919555511111" to "Dear user, your account has received ₹100 PhonePe cashback. To receive it, scan the QR on phonepe.cashback-offer.site",
+        "AX-CASHBK" to "Hurray! ₹100 credited to your wallet. Redeem now on Ludo King & win up to ₹10,000 daily!",
+        "+919812300000" to "Mubarak ho! Aapke account me ₹100 credit hua hai. Abhi claim karein: bit.ly/claim100",
+        "VM-SWIGGY" to "Craving pizza? 50% OFF on Domino's today only. Order now on Swiggy!",
     )
 
     private val notSpam = listOf(
@@ -59,6 +74,13 @@ class IndiaSmsCorpusTest {
         "+919812345678" to "Hi, this is Ankit from college. Saved your number from the group. Are you coming tomorrow?",
         "+919900112233" to "Sir, I'll reach your office by 5 pm for the delivery of documents.",
         "+919811223344" to "Bro send me ₹500 urgently, will return tomorrow",
+        // 1.0.6: real credits and cashback alerts must stay in Non-spam
+        "VM-PHONPE-S" to "₹100 cashback credited to your PhonePe wallet for your recharge of ₹299. Txn ID T2412091234",
+        "AD-PAYTMB-S" to "Rs 100 received in your Paytm Payments Bank a/c XX4567 from RAHUL via UPI. UPI Ref 434512345678",
+        "JM-SBIINB-T" to "Dear Customer, INR 100.00 credited to your A/c No XX1234 on 10-12-2024 through UPI by Rahul. Ref 434512345678 -SBI",
+        "AX-AMZPAY-S" to "₹100 cashback has been credited to your Amazon Pay balance for order #402-118.",
+        "+919876501234" to "Sent you ₹100 on PhonePe for the tea, check",
+        "VM-GPAYIN" to "₹100 sent to Rahul Sharma using Google Pay. UPI transaction ID 434512345678",
     )
 
     @Test fun `promotional and lure messages land in Spam`() {
@@ -76,7 +98,7 @@ class IndiaSmsCorpusTest {
     }
 
     @Test fun `bank and UPI alerts are labelled Bank · OTP`() {
-        for ((sender, body) in notSpam.filter { it.first.any(Char::isLetter) }.filterNot { it.second.startsWith("Your Airtel bill") || it.second.startsWith("Recharge of") }) {
+        for ((sender, body) in notSpam.filter { it.first.any(Char::isLetter) }.filterNot { it.second.startsWith("Your Airtel bill") || it.second.startsWith("Recharge of") || it.second.startsWith("₹100 sent") }) {
             val v = label(sender, body)
             assertWithMessage("$sender: $body\n→ ${v.label} ${v.reasons}").that(v.label).isEqualTo(SmsLabel.TRANSACTIONAL)
         }

@@ -70,8 +70,21 @@ class InCallActivity : ComponentActivity() {
                     state = state,
                     onAnswer = vm::answer, onDecline = vm::decline, onHangUp = vm::hangUp, onTakeOver = vm::takeOver,
                     onMute = vm::mute, onSpeaker = vm::speaker, onHold = vm::hold, onKeypad = {},
+                    onReply = { vm.reply(it) }, onDtmf = { vm.dtmf(it) },
                 )
             }
+        }
+    }
+
+    /**
+     * Coming back to this screen (recents, the lock screen, a notification) after the call ended
+     * while it was stopped: close it rather than show a dead call.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (vm.noLiveCall() && callManager.call.value.let { it == null || it.state == com.altercall.telecom.CallUiState.DISCONNECTED }) {
+            CallCleanup.clearAll(this, callManager)
+            finishAndRemoveTask()
         }
     }
 

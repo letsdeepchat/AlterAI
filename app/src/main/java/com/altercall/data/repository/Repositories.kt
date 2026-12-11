@@ -71,6 +71,12 @@ class CallLogRepository(private val holder: DatabaseHolder) {
         }
     }
 
+    /** The whole history (newest first); the Dialer filters it in memory with matchesCallFilter. */
+    fun observeAll(): Flow<List<CallRecordEntity>> = dbFlow { it.calls().observeRecent() }
+    fun observeCount(): Flow<Int> = dbFlow { it.calls().observeCount() }
+    suspend fun clearAll() = holder.db().calls().deleteAll()
+    suspend fun transcript(callId: Long) = holder.db().transcripts().getForCall(callId)
+
     fun observeCall(id: Long) = dbFlow { it.calls().observe(id) }
     fun observeTranscript(callId: Long) = dbFlow { it.transcripts().observeForCall(callId) }
     fun blockedSince(since: Long) = dbFlow { it.calls().observeBlockedSince(since) }

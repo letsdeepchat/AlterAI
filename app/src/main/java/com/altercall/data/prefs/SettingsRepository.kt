@@ -9,6 +9,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.altercall.ai.GreetingScriptInput
 import com.altercall.ai.ScreeningStateMachine
+import com.altercall.domain.AnnounceMode
+import com.altercall.domain.AnswerGesture
+import com.altercall.domain.ContactSort
+import com.altercall.domain.NameFormat
+import com.altercall.domain.QuickResponses
 import com.altercall.domain.Sensitivity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -25,6 +30,21 @@ data class AppSettings(
     val countryCodeOverride: String? = null,
     val voiceId: String = com.altercall.ai.tts.VoiceCatalog.DEFAULT_ID,
     val speechRate: Float = 1.0f,
+    // ── Phone settings (1.0.6) ──
+    /** Call Assist › See caller and spam ID: risk labels on incoming calls and in the call history. */
+    val showSpamId: Boolean = true,
+    val assistedDialing: Boolean = true,
+    /** Call recording: keep the on-device transcript of AI-screened calls. */
+    val keepTranscripts: Boolean = true,
+    val announce: AnnounceMode = AnnounceMode.NEVER,
+    val flipToSilence: Boolean = false,
+    val gesture: AnswerGesture = AnswerGesture.TAP,
+    val dialpadTones: Boolean = true,
+    val dialpadVibration: Boolean = true,
+    val vibrateForCalls: Boolean = true,
+    val quickResponses: List<String> = QuickResponses.DEFAULTS,
+    val contactSort: ContactSort = ContactSort.FIRST_NAME,
+    val nameFormat: NameFormat = NameFormat.FIRST_FIRST,
 ) {
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
@@ -44,6 +64,18 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             countryCodeOverride = p[CC],
             voiceId = p[VOICE] ?: com.altercall.ai.tts.VoiceCatalog.DEFAULT_ID,
             speechRate = p[RATE] ?: 1.0f,
+            showSpamId = p[SHOW_SPAM_ID] ?: true,
+            assistedDialing = p[ASSISTED] ?: true,
+            keepTranscripts = p[KEEP_TRANSCRIPTS] ?: true,
+            announce = enumOr(p[ANNOUNCE], AnnounceMode.NEVER),
+            flipToSilence = p[FLIP] ?: false,
+            gesture = enumOr(p[GESTURE], AnswerGesture.TAP),
+            dialpadTones = p[DTMF_TONES] ?: true,
+            dialpadVibration = p[DTMF_VIBRATE] ?: true,
+            vibrateForCalls = p[VIBRATE_CALLS] ?: true,
+            quickResponses = p[QUICK]?.split(SEP)?.let(QuickResponses::sanitize) ?: QuickResponses.DEFAULTS,
+            contactSort = enumOr(p[SORT], ContactSort.FIRST_NAME),
+            nameFormat = enumOr(p[NAME_FORMAT], NameFormat.FIRST_FIRST),
         )
     }
 
@@ -66,6 +98,19 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setSpeechRate(v: Float) = store.edit { it[RATE] = com.altercall.ai.tts.VoiceCatalog.clampSpeed(v) }
     suspend fun clear() = store.edit { it.clear() }
 
+    suspend fun setShowSpamId(v: Boolean) = store.edit { it[SHOW_SPAM_ID] = v }
+    suspend fun setAssistedDialing(v: Boolean) = store.edit { it[ASSISTED] = v }
+    suspend fun setKeepTranscripts(v: Boolean) = store.edit { it[KEEP_TRANSCRIPTS] = v }
+    suspend fun setAnnounce(v: AnnounceMode) = store.edit { it[ANNOUNCE] = v.name }
+    suspend fun setFlipToSilence(v: Boolean) = store.edit { it[FLIP] = v }
+    suspend fun setGesture(v: AnswerGesture) = store.edit { it[GESTURE] = v.name }
+    suspend fun setDialpadTones(v: Boolean) = store.edit { it[DTMF_TONES] = v }
+    suspend fun setDialpadVibration(v: Boolean) = store.edit { it[DTMF_VIBRATE] = v }
+    suspend fun setVibrateForCalls(v: Boolean) = store.edit { it[VIBRATE_CALLS] = v }
+    suspend fun setQuickResponses(v: List<String>) = store.edit { it[QUICK] = QuickResponses.sanitize(v).joinToString(SEP) }
+    suspend fun setContactSort(v: ContactSort) = store.edit { it[SORT] = v.name }
+    suspend fun setNameFormat(v: NameFormat) = store.edit { it[NAME_FORMAT] = v.name }
+
     private companion object {
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
         val SENSITIVITY = stringPreferencesKey("sensitivity")
@@ -77,5 +122,21 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val CC = stringPreferencesKey("country_code_override")
         val VOICE = stringPreferencesKey("voice_id")
         val RATE = floatPreferencesKey("speech_rate")
+        val SHOW_SPAM_ID = booleanPreferencesKey("show_spam_id")
+        val ASSISTED = booleanPreferencesKey("assisted_dialing")
+        val KEEP_TRANSCRIPTS = booleanPreferencesKey("keep_transcripts")
+        val ANNOUNCE = stringPreferencesKey("caller_id_announce")
+        val FLIP = booleanPreferencesKey("flip_to_silence")
+        val GESTURE = stringPreferencesKey("answer_gesture")
+        val DTMF_TONES = booleanPreferencesKey("dialpad_tones")
+        val DTMF_VIBRATE = booleanPreferencesKey("dialpad_vibration")
+        val VIBRATE_CALLS = booleanPreferencesKey("vibrate_for_calls")
+        val QUICK = stringPreferencesKey("quick_responses")
+        val SORT = stringPreferencesKey("contact_sort")
+        val NAME_FORMAT = stringPreferencesKey("name_format")
+        const val SEP = "\u001F"
+
+        inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
+            name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: fallback
     }
 }

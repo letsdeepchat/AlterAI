@@ -1,6 +1,24 @@
 package com.altercall.presentation.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import com.altercall.presentation.ui.components.ContactAvatar
+import com.altercall.presentation.ui.model.ContactGroupUi
+import com.altercall.presentation.ui.model.PickerTab
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +107,16 @@ class ThreadActions(
     val onCloseContacts: () -> Unit = {},
     val onContactsQuery: (String) -> Unit = {},
     val onGrantContacts: () -> Unit = {},
+    // 1.0.6: recipient chips, the + picker (Contacts / Groups tabs) and share-a-contact
+    val onRemoveRecipient: (ContactUi) -> Unit = {},
+    val onAddRecipientText: () -> Unit = {},
+    val onPickerTab: (PickerTab) -> Unit = {},
+    val onPickerToggle: (ContactUi) -> Unit = {},
+    val onPickerToggleGroup: (ContactGroupUi) -> Unit = {},
+    val onPickerDone: () -> Unit = {},
+    val onCreateGroup: (String) -> Unit = {},
+    val onDeleteGroup: (ContactGroupUi) -> Unit = {},
+    val onShareContact: () -> Unit = {},
 )
 
 /** One conversation. Links are never auto-linked: text is plain, so a smishing URL can't be tapped by accident. */
@@ -139,27 +167,53 @@ private fun TopBar(state: ThreadUiState, actions: ThreadActions) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Recipient(state: ThreadUiState, actions: ThreadActions) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-        OutlinedTextField(
-            value = state.recipient, onValueChange = actions.onRecipient, singleLine = true,
-            label = { Text("To: name or number") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-            trailingIcon = {
-                IconButton(onClick = actions.onOpenContacts) {
-                    Icon(Icons.Filled.Contacts, "Choose from contacts", tint = AlterColors.Emerald)
-                }
-            },
-            colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.Card, focusedContainerColor = AlterColors.Card),
-        )
+        if (state.recipients.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                state.recipients.forEach { c -> RecipientChip(c) { actions.onRemoveRecipient(c) } }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = state.recipient, onValueChange = actions.onRecipient, singleLine = true,
+                label = { Text(if (state.recipients.isEmpty()) "To: name or number" else "Add another name or number") },
+                modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { actions.onAddRecipientText() }),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.Card, focusedContainerColor = AlterColors.Card),
+            )
+            Spacer(Modifier.width(8.dp))
+            // The + action button: opens the Contacts / Groups picker (multi-select).
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(AlterColors.Emerald).clickable(onClick = actions.onOpenContacts),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Add, "Add recipients from contacts or groups", tint = AlterColors.Background, modifier = Modifier.size(28.dp)) }
+        }
         state.suggestions.take(5).forEach { c ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { actions.onPickRecipient(c) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).clip(CircleShape).background(AlterColors.Emerald.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                    Text(c.name.take(1).uppercase(), color = AlterColors.Emerald, fontWeight = FontWeight.Bold)
-                }
+                ContactAvatar(c.name, c.photoUri, 32.dp)
                 Spacer(Modifier.width(10.dp))
                 Column { Text(c.name); Text(c.number, color = AlterColors.TextSecondary, fontSize = 12.sp) }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecipientChip(c: ContactUi, onRemove: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(AlterColors.Emerald.copy(alpha = 0.16f))
+            .border(1.dp, AlterColors.Emerald.copy(alpha = 0.4f), RoundedCornerShape(50)).padding(start = 4.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ContactAvatar(c.name, c.photoUri, 24.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(c.name.takeIf { it != c.number } ?: c.number, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Close, "Remove ${c.name}", tint = AlterColors.TextSecondary, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -241,22 +295,40 @@ private fun Bubble(m: MessageUi, actions: ThreadActions) {
 @Composable
 private fun Composer(state: ThreadUiState, actions: ThreadActions) {
     var scheduleMenu by remember { mutableStateOf(false) }
-    val canSend = state.roleHeld && state.draft.isNotBlank() && (!state.isNew || state.recipient.isNotBlank())
+    var plusMenu by remember { mutableStateOf(false) }
+    val hasRecipient = !state.isNew || state.recipients.isNotEmpty() || state.recipient.isNotBlank()
+    val canSend = state.roleHeld && state.draft.isNotBlank() && hasRecipient
     Column(Modifier.fillMaxWidth().background(AlterColors.Card).padding(horizontal = 10.dp, vertical = 8.dp)) {
         if (!state.roleHeld) {
             Text("Set Callion as the default SMS app to send messages.", style = MaterialTheme.typography.bodySmall,
                 color = AlterColors.Amber, modifier = Modifier.padding(bottom = 6.dp, start = 4.dp))
         }
+        if (state.isNew && state.recipients.size > 1) {
+            Text("Sends a separate text to each of the ${state.recipients.size} people", style = MaterialTheme.typography.bodySmall,
+                color = AlterColors.TextSecondary, modifier = Modifier.padding(bottom = 6.dp, start = 4.dp))
+        }
         Row(verticalAlignment = Alignment.Bottom) {
-            OutlinedTextField(
-                value = state.draft, onValueChange = actions.onDraft, maxLines = 5,
-                placeholder = { Text("Text message") }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp),
-                enabled = state.roleHeld,
-                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.Background, focusedContainerColor = AlterColors.Background),
-            )
+            // + : attachment / action button (recipients, share a contact, schedule)
             Box {
-                IconButton(onClick = { scheduleMenu = true }, enabled = canSend) {
-                    Icon(Icons.Filled.Schedule, "Schedule send", tint = if (canSend) AlterColors.Sky else AlterColors.TextMuted)
+                Box(
+                    Modifier.padding(bottom = 4.dp, end = 6.dp).size(44.dp).clip(CircleShape)
+                        .background(if (state.roleHeld) AlterColors.Emerald.copy(alpha = 0.18f) else AlterColors.Outline)
+                        .clickable(enabled = state.roleHeld) { plusMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Add, "Attach or more actions", tint = if (state.roleHeld) AlterColors.Emerald else AlterColors.TextMuted) }
+                DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }) {
+                    if (state.isNew) DropdownMenuItem(
+                        text = { Text("Add recipients") }, leadingIcon = { Icon(Icons.Filled.GroupAdd, null) },
+                        onClick = { plusMenu = false; actions.onOpenContacts() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share a contact") }, leadingIcon = { Icon(Icons.Filled.Contacts, null) },
+                        onClick = { plusMenu = false; actions.onShareContact() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Schedule send") }, leadingIcon = { Icon(Icons.Filled.Schedule, null) }, enabled = canSend,
+                        onClick = { plusMenu = false; scheduleMenu = true },
+                    )
                 }
                 DropdownMenu(expanded = scheduleMenu, onDismissRequest = { scheduleMenu = false }) {
                     Text("Schedule send", style = MaterialTheme.typography.labelLarge, color = AlterColors.TextSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -265,6 +337,13 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
                     }
                 }
             }
+            OutlinedTextField(
+                value = state.draft, onValueChange = actions.onDraft, maxLines = 5,
+                placeholder = { Text("Text message") }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp),
+                enabled = state.roleHeld,
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.Background, focusedContainerColor = AlterColors.Background),
+            )
+            Spacer(Modifier.width(6.dp))
             Box(
                 Modifier.padding(bottom = 4.dp).size(48.dp).clip(CircleShape)
                     .background(if (canSend) AlterColors.Emerald else AlterColors.Outline)
@@ -276,7 +355,7 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
             val seg = SmsSegments.of(state.draft)
             Text(
                 "${seg.remaining} left · ${seg.parts} SMS" + if (seg.unicode) " · Unicode" else "",
-                fontSize = 11.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                fontSize = 11.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(start = 56.dp, top = 2.dp),
             )
         }
         Spacer(Modifier.height(2.dp))
@@ -285,69 +364,165 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
 }
 
 /**
- * Searchable list of every phone number in the device's contacts. Tapping one fills the To: field.
- * Contacts are read on demand and held only in memory (see ContactsLookup).
+ * The + sheet: Contacts (every number in the phone's contacts, with photos, multi-select) and Groups
+ * (groups created in Callion plus the phone's own contact labels). Contacts are read on demand and
+ * held only in memory (see ContactsDirectory); Callion groups live in the encrypted messages store.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ContactPickerSheet(p: ContactPickerUi, actions: ThreadActions) {
+    var newGroup by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(
         onDismissRequest = actions.onCloseContacts,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AlterColors.Card,
         contentColor = AlterColors.TextPrimary, // AlterColors.Card isn't a theme colour, so set the text colour too
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Choose a contact", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (p.total > 0 && !p.loading) Text(
-                    if (p.query.isBlank()) "${p.total} contacts" else "${p.contacts.size} of ${p.total}",
-                    style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted,
-                )
-                IconButton(onClick = actions.onCloseContacts) { Icon(Icons.Filled.Close, "Close") }
-            }
-            if (p.needsPermission) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Allow Callion to read your contacts to pick a recipient. They stay on this phone and are never stored by Callion.",
-                    style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = actions.onGrantContacts) { Text("Allow contacts") }
-                return@Column
-            }
-            OutlinedTextField(
-                value = p.query, onValueChange = actions.onContactsQuery, singleLine = true,
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                trailingIcon = { if (p.query.isNotEmpty()) IconButton(onClick = { actions.onContactsQuery("") }) { Icon(Icons.Filled.Close, "Clear") } },
-                placeholder = { Text("Search name or number") },
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.CardHigh, focusedContainerColor = AlterColors.CardHigh),
+        ContactPickerContent(p, actions, newGroup) { newGroup = it }
+    }
+}
+
+/** Body of the picker sheet; separate so the screenshot renderer can draw it without a window. */
+@Composable
+fun ContactPickerContent(p: ContactPickerUi, actions: ThreadActions, newGroup: String? = null, onNewGroup: (String?) -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(p.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            if (p.total > 0 && !p.loading && p.tab == PickerTab.CONTACTS) Text(
+                if (p.query.isBlank()) "${p.total} contacts" else "${p.contacts.size} of ${p.total}",
+                style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted,
             )
+            IconButton(onClick = actions.onCloseContacts) { Icon(Icons.Filled.Close, "Close") }
+        }
+        if (p.needsPermission) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Allow Callion to read your contacts to pick recipients. They stay on this phone and are never stored by Callion.",
+                style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = actions.onGrantContacts) { Text("Allow contacts") }
+            return@Column
+        }
+        if (p.multi) {
+            TabRow(selectedTabIndex = p.tab.ordinal, containerColor = AlterColors.Card, contentColor = AlterColors.Emerald) {
+                PickerTab.entries.forEach { t ->
+                    Tab(selected = p.tab == t, onClick = { actions.onPickerTab(t) },
+                        text = { Text(if (t == PickerTab.GROUPS && p.groups.isNotEmpty()) "${t.label} · ${p.groups.size}" else t.label) },
+                        selectedContentColor = AlterColors.Emerald, unselectedContentColor = AlterColors.TextSecondary)
+                }
+            }
             Spacer(Modifier.height(8.dp))
-            when {
-                p.loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                p.contacts.isEmpty() -> Text(
-                    if (p.query.isBlank()) "No contacts with a phone number" else "No contact matches \"${p.query}\"",
-                    style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary, modifier = Modifier.padding(vertical = 16.dp),
+        }
+        when (p.tab) {
+            PickerTab.CONTACTS -> PickerContacts(p, actions, Modifier.weight(1f))
+            PickerTab.GROUPS -> PickerGroups(p, actions, newGroup, onNewGroup, Modifier.weight(1f))
+        }
+        if (p.multi) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (p.selected.isEmpty()) "Tick people or a group" else "${p.selected.size} selected",
+                    color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                 )
-                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(p.contacts, key = { "${it.id}:${it.number}" }) { c ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { actions.onPickRecipient(c) }.padding(vertical = 10.dp, horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(40.dp).clip(CircleShape).background(AlterColors.Emerald.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                                Text(c.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#", color = AlterColors.Emerald, fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                Text(c.number, color = AlterColors.TextSecondary, fontSize = 13.sp)
-                            }
+                Button(onClick = actions.onPickerDone, enabled = p.selected.isNotEmpty()) {
+                    Text(if (p.selected.isEmpty()) "Add" else "Add ${p.selected.size}")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerContacts(p: ContactPickerUi, actions: ThreadActions, modifier: Modifier) {
+    Column(modifier) {
+        OutlinedTextField(
+            value = p.query, onValueChange = actions.onContactsQuery, singleLine = true,
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = { if (p.query.isNotEmpty()) IconButton(onClick = { actions.onContactsQuery("") }) { Icon(Icons.Filled.Close, "Clear") } },
+            placeholder = { Text("Search name or number") },
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.CardHigh, focusedContainerColor = AlterColors.CardHigh),
+        )
+        Spacer(Modifier.height(8.dp))
+        when {
+            p.loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            p.contacts.isEmpty() -> Text(
+                if (p.query.isBlank()) "No contacts with a phone number" else "No contact matches \"${p.query}\"",
+                style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary, modifier = Modifier.padding(vertical = 16.dp),
+            )
+            else -> LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
+                items(p.contacts, key = { "${it.id}:${it.number}" }) { c ->
+                    val ticked = c.number in p.selected
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (ticked) AlterColors.Emerald.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { actions.onPickerToggle(c) }.padding(vertical = 8.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ContactAvatar(c.name, c.photoUri, 40.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                            Text(c.number, color = AlterColors.TextSecondary, fontSize = 13.sp)
                         }
+                        if (p.multi) Checkbox(checked = ticked, onCheckedChange = { actions.onPickerToggle(c) },
+                            colors = CheckboxDefaults.colors(checkedColor = AlterColors.Emerald, checkmarkColor = AlterColors.Background))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerGroups(p: ContactPickerUi, actions: ThreadActions, newGroup: String?, onNewGroup: (String?) -> Unit, modifier: Modifier) {
+    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item {
+            if (newGroup == null) {
+                OutlinedButton(onClick = { onNewGroup("") }, enabled = p.selected.size >= 2, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.GroupAdd, null); Spacer(Modifier.width(8.dp))
+                    Text(if (p.selected.size >= 2) "Create group from ${p.selected.size} selected" else "Create group (tick 2 or more contacts first)")
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newGroup, onValueChange = { onNewGroup(it.take(60)) }, singleLine = true, label = { Text("Group name") },
+                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = AlterColors.CardHigh, focusedContainerColor = AlterColors.CardHigh),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { actions.onCreateGroup(newGroup); onNewGroup(null) }, enabled = newGroup.isNotBlank()) { Text("Save") }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        if (p.groups.isEmpty()) item {
+            Text("No groups yet. Tick people on the Contacts tab, then create a group to text them together next time.",
+                style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary, modifier = Modifier.padding(vertical = 12.dp))
+        }
+        items(p.groups, key = { it.id }) { g ->
+            val all = g.members.isNotEmpty() && g.members.all { it.number in p.selected }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(if (all) AlterColors.Emerald.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { actions.onPickerToggleGroup(g) }.padding(vertical = 8.dp, horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(AlterColors.Sky.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Groups, null, tint = AlterColors.Sky)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    Text(
+                        (if (g.deviceLabel) "Phone label · " else "") + "${g.members.size} " + (if (g.members.size == 1) "person" else "people") +
+                            " · " + g.members.take(3).joinToString(", ") { it.name },
+                        color = AlterColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!g.deviceLabel) IconButton(onClick = { actions.onDeleteGroup(g) }) { Icon(Icons.Filled.Delete, "Delete group", tint = AlterColors.TextMuted) }
+                Checkbox(checked = all, onCheckedChange = { actions.onPickerToggleGroup(g) },
+                    colors = CheckboxDefaults.colors(checkedColor = AlterColors.Emerald, checkmarkColor = AlterColors.Background))
             }
         }
     }

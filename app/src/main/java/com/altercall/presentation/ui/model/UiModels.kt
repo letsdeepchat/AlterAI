@@ -2,6 +2,7 @@ package com.altercall.presentation.ui.model
 
 import com.altercall.ai.LiveScreeningState
 import com.altercall.ai.sms.SmsLabel
+import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.CallerIntent
 import com.altercall.domain.RuleType
@@ -69,17 +70,35 @@ data class CallItemUi(
     val reason: String,
     val summary: String?,
     val durationLabel: String? = null,
+    val direction: CallDirection = CallDirection.INCOMING,
+    /** The number was a saved contact when the call happened. */
+    val isContact: Boolean = false,
+    /** Short time for the compact row ("2:41 PM", "Yesterday"). */
+    val shortTime: String = timeLabel,
+    val startedAt: Long = 0L,
 )
 
 data class TurnUi(val speaker: Speaker, val text: String, val timeLabel: String, val intent: CallerIntent? = null)
 
 /**
- * Call-history pills. "Recordings" = calls the AI screened, with their on-device transcript.
- * (No call audio is ever recorded: Android doesn't let third-party apps capture the downlink.)
+ * Call-history pills. "Recordings" = calls the AI screened, with their on-device transcript, which
+ * can be replayed aloud. (No call audio is ever recorded: Android doesn't let third-party apps capture it.)
  */
-enum class ActivityFilterUi(val label: String) { ALL("All"), NON_SPAM("Non-spam"), SPAM("Spam"), RECORDINGS("Recordings") }
+enum class ActivityFilterUi(val label: String) {
+    ALL("All"), MISSED("Missed"), CONTACTS("Contacts"), NON_SPAM("Non-spam"), SPAM("Spam"), RECORDINGS("Recordings"),
+}
 
-enum class DialerMode(val label: String) { KEYPAD("Keypad"), RECENTS("Recents") }
+fun isSpamOutcome(o: CallOutcome) = o == CallOutcome.BLOCKED || o == CallOutcome.AI_REJECTED
+
+/** The Dialer's call-log filter. Pure, so it is unit-tested. */
+fun matchesCallFilter(item: CallItemUi, filter: ActivityFilterUi): Boolean = when (filter) {
+    ActivityFilterUi.ALL -> true
+    ActivityFilterUi.MISSED -> item.direction != CallDirection.OUTGOING && item.outcome == CallOutcome.MISSED
+    ActivityFilterUi.CONTACTS -> item.isContact
+    ActivityFilterUi.NON_SPAM -> !isSpamOutcome(item.outcome)
+    ActivityFilterUi.SPAM -> isSpamOutcome(item.outcome)
+    ActivityFilterUi.RECORDINGS -> item.decision == ScreeningDecision.SCREEN_WITH_AI
+}
 
 data class ActivityUiState(
     val filter: ActivityFilterUi = ActivityFilterUi.ALL,
@@ -88,11 +107,21 @@ data class ActivityUiState(
     val transcript: List<TurnUi> = emptyList(),
     val vaultLocked: Boolean = false,
     val query: String = "",
+    /** Call whose screened conversation is being replayed aloud. */
+    val playingId: Long? = null,
+    /** Settings › Caller ID & spam › See caller and spam ID. */
+    val showSpamId: Boolean = true,
+    val missedCount: Int = 0,
 )
 
-data class ContactUi(val id: Long, val name: String, val number: String)
+data class ContactUi(val id: Long, val name: String, val number: String, val photoUri: String? = null)
 
-/** New message › Contacts picker sheet. */
+enum class PickerTab(val label: String) { CONTACTS("Contacts"), GROUPS("Groups") }
+
+/** A group for bulk messaging: one created in Callion, or one of the phone's contact labels (read-only). */
+data class ContactGroupUi(val id: String, val name: String, val members: List<ContactUi>, val deviceLabel: Boolean = false)
+
+/** New message › + › contact picker sheet (Contacts and Groups tabs, multi-select). */
 data class ContactPickerUi(
     val query: String = "",
     val contacts: List<ContactUi> = emptyList(),
@@ -100,6 +129,13 @@ data class ContactPickerUi(
     val loading: Boolean = true,
     /** READ_CONTACTS isn't granted: the sheet offers to ask for it. */
     val needsPermission: Boolean = false,
+    val tab: PickerTab = PickerTab.CONTACTS,
+    /** Numbers ticked in the sheet (not yet added to the To: field). */
+    val selected: Set<String> = emptySet(),
+    val groups: List<ContactGroupUi> = emptyList(),
+    /** False when one contact is picked (share a contact, add a number to a contact). */
+    val multi: Boolean = true,
+    val title: String = "Add recipients",
 )
 
 /**
@@ -125,6 +161,8 @@ data class DialerUiState(
     val contacts: List<ContactUi> = emptyList(),
     val contactsPermission: Boolean = true,
     val isEmergency: Boolean = false,
+    /** The typed number already belongs to this contact ("Add to a contact" is then hidden). */
+    val inputContact: String? = null,
 )
 
 data class RuleUi(val id: Long, val type: RuleType, val pattern: String, val label: String?)
@@ -193,11 +231,17 @@ data class InCallUiState(
     val reason: String? = null,
     val summary: String? = null,
     val live: LiveScreeningState? = null,
+    /** Settings › Incoming call gesture. */
+    val gesture: com.altercall.domain.AnswerGesture = com.altercall.domain.AnswerGesture.TAP,
+    /** Settings › Quick responses, offered under "Message" while ringing. */
+    val quickResponses: List<String> = emptyList(),
+    /** Settings › Caller ID & spam › See caller and spam ID. */
+    val showSpamId: Boolean = true,
 )
 
 // ───────────────────────────── Messages ─────────────────────────────
 
-enum class MessagesFilterUi(val label: String) { ALL("All"), NON_SPAM("Non-spam"), SPAM("Spam"), SCHEDULED("Scheduled") }
+enum class MessagesFilterUi(val label: String) { ALL("All"), NON_SPAM("Non-spam"), SPAM("Spam"), SCHEDULED("Scheduled"), FAVOURITES("Favourites") }
 
 data class ThreadItemUi(
     val key: String,
@@ -210,6 +254,7 @@ data class ThreadItemUi(
     val scheduled: Int,
     val isBusiness: Boolean,
     val outgoingLast: Boolean,
+    val favourite: Boolean = false,
 )
 
 data class MessagesUiState(
@@ -223,7 +268,14 @@ data class MessagesUiState(
     val spamCount: Int = 0,
     val scheduledCount: Int = 0,
     val busy: String? = null,
+    val favouriteCount: Int = 0,
+    /** Edit / Manage mode: threads ticked for bulk delete / read / unread / favourite. */
+    val selecting: Boolean = false,
+    val selected: Set<String> = emptySet(),
 )
+
+/** Messages › Recently deleted. */
+data class TrashItemUi(val key: String, val title: String, val snippet: String, val count: Int, val deletedLabel: String, val daysLeft: Int)
 
 enum class MessageStatusUi { RECEIVED, SENDING, SENT, DELIVERED, FAILED, SCHEDULED, MMS }
 
@@ -253,4 +305,6 @@ data class ThreadUiState(
     val recipient: String = "",
     val suggestions: List<ContactUi> = emptyList(),
     val draft: String = "",
+    /** New message: recipients added as chips (bulk send goes to each separately). */
+    val recipients: List<ContactUi> = emptyList(),
 )

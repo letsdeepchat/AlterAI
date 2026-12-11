@@ -35,7 +35,14 @@ import javax.inject.Inject
 
 /** Activity-scoped state shared by all tabs: role holdings (refreshed ON_RESUME) and the Messages badge. */
 @HiltViewModel
-class MainViewModel @Inject constructor(val roles: RoleHelper, sms: SmsRepository) : ViewModel() {
+class MainViewModel @Inject constructor(
+    val roles: RoleHelper,
+    sms: SmsRepository,
+    private val outgoing: com.altercall.telecom.OutgoingCalls,
+) : ViewModel() {
+    /** Call from anywhere (contacts, call history). False = CALL_PHONE is missing and must be asked for. */
+    fun call(number: String): Boolean = if (!outgoing.canPlace()) false else { outgoing.place(number); true }
+
     private val _held = MutableStateFlow(snapshot())
     val held: StateFlow<Map<AppRole, Boolean>> = _held
     val unread: StateFlow<Int> = sms.observeUnread().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)

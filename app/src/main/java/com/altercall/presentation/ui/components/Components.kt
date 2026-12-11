@@ -101,7 +101,8 @@ fun RiskBadge(score: Double, modifier: Modifier = Modifier) =
 fun outcomeColor(o: CallOutcome): Color = when (o) {
     CallOutcome.BLOCKED, CallOutcome.AI_REJECTED -> AlterColors.Crimson
     CallOutcome.AI_ESCALATED, CallOutcome.USER_TOOK_OVER, CallOutcome.ALLOWED -> AlterColors.Emerald
-    CallOutcome.MESSAGE_TAKEN, CallOutcome.MISSED, CallOutcome.FAILED_OPEN -> AlterColors.Amber
+    CallOutcome.MESSAGE_TAKEN, CallOutcome.FAILED_OPEN -> AlterColors.Amber
+    CallOutcome.MISSED, CallOutcome.DECLINED -> AlterColors.Crimson
 }
 
 fun outcomeLabel(o: CallOutcome): String = when (o) {
@@ -113,6 +114,7 @@ fun outcomeLabel(o: CallOutcome): String = when (o) {
     CallOutcome.MESSAGE_TAKEN -> "Message"
     CallOutcome.MISSED -> "Missed"
     CallOutcome.FAILED_OPEN -> "Rang normally"
+    CallOutcome.DECLINED -> "Declined"
 }
 
 fun intentLabel(i: CallerIntent): String = when (i) {

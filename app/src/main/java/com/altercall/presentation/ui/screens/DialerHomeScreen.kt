@@ -1,33 +1,79 @@
 package com.altercall.presentation.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonAddAlt1
+import androidx.compose.material.icons.filled.Voicemail
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.altercall.presentation.ui.components.AppHeader
+import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.components.FilterPills
-import com.altercall.presentation.ui.components.SegmentedControl
+import com.altercall.presentation.ui.components.Pill
 import com.altercall.presentation.ui.model.ActivityFilterUi
 import com.altercall.presentation.ui.model.ActivityUiState
 import com.altercall.presentation.ui.model.CallItemUi
 import com.altercall.presentation.ui.model.ContactUi
-import com.altercall.presentation.ui.model.DialerMode
 import com.altercall.presentation.ui.model.DialerUiState
 import com.altercall.presentation.ui.model.HeaderAction
+import com.altercall.presentation.ui.theme.AlterColors
 
 class KeypadActions(
     val onDigit: (String) -> Unit = {},
     val onLongZero: () -> Unit = {},
     val onBackspace: () -> Unit = {},
+    val onClear: () -> Unit = {},
     val onCall: () -> Unit = {},
     val onQuery: (String) -> Unit = {},
     val onPickContact: (ContactUi) -> Unit = {},
+    /** Number actions shown as soon as digits are typed. */
+    val onCreateContact: (String) -> Unit = {},
+    val onAddToContact: (String) -> Unit = {},
+    val onSendMessage: (String) -> Unit = {},
+    /** Touch and hold 1. */
+    val onVoicemail: () -> Unit = {},
+    val onOpenContacts: () -> Unit = {},
 )
 
 class RecentsActions(
@@ -37,17 +83,30 @@ class RecentsActions(
     val onUnlock: () -> Unit = {},
     val onAllow: (CallItemUi) -> Unit = {},
     val onBlock: (CallItemUi) -> Unit = {},
+    val onCallBack: (CallItemUi) -> Unit = {},
+    val onMessage: (CallItemUi) -> Unit = {},
+    val onAddContact: (CallItemUi) -> Unit = {},
+    /** Recordings: replay the screened conversation aloud (or stop the replay). */
+    val onPlay: (CallItemUi) -> Unit = {},
+)
+
+private val KEYS = listOf(
+    "1" to "", "2" to "ABC", "3" to "DEF",
+    "4" to "GHI", "5" to "JKL", "6" to "MNO",
+    "7" to "PQRS", "8" to "TUV", "9" to "WXYZ",
+    "*" to "", "0" to "+", "#" to "",
 )
 
 /**
- * Dialer tab (start destination): header with search + overflow, Keypad | Recents switch.
- * Recents is the former Activity tab — call history with AI verdicts, pills All · Non-spam ·
- * Spam · Recordings (AI-screened calls with transcripts).
+ * Dialer tab (start destination), one unified screen: the call history (incoming, outgoing, missed,
+ * screened) fills the background with its filter pills, and the keypad sits over it, open by default.
+ * Typing a number shows matching contacts and the actions Create new contact · Add to a contact ·
+ * Send a message. The keypad folds away (arrow) and comes back from the dial-pad button.
  */
 @Composable
 fun DialerHomeScreen(
-    mode: DialerMode,
-    onMode: (DialerMode) -> Unit,
+    keypadOpen: Boolean,
+    onKeypadOpen: (Boolean) -> Unit,
     searching: Boolean,
     onSearchToggle: () -> Unit,
     keypad: DialerUiState,
@@ -61,33 +120,144 @@ fun DialerHomeScreen(
         Column(Modifier.padding(horizontal = 16.dp)) {
             AppHeader(
                 title = "Dialer",
-                subtitle = if (mode == DialerMode.KEYPAD) "Calls screened on-device" else "History · encrypted on this phone",
+                subtitle = when {
+                    recents.missedCount > 0 -> "${recents.missedCount} missed · calls screened on-device"
+                    else -> "Calls screened on-device"
+                },
                 searching = searching,
-                query = if (mode == DialerMode.KEYPAD) keypad.query else recents.query,
-                onQuery = if (mode == DialerMode.KEYPAD) keypadActions.onQuery else recentsActions.onQuery,
+                query = recents.query,
+                onQuery = { recentsActions.onQuery(it); keypadActions.onQuery(it) },
                 onSearchToggle = onSearchToggle,
                 actions = menu,
-                searchHint = if (mode == DialerMode.KEYPAD) "Search contacts" else "Search calls",
+                searchHint = "Search calls and contacts",
+                extra = { IconButton(onClick = keypadActions.onOpenContacts) { Icon(Icons.Filled.Contacts, "Contacts", tint = AlterColors.TextPrimary) } },
             )
-            SegmentedControl(DialerMode.entries.map { it to it.label }, mode, onMode)
-            if (mode == DialerMode.RECENTS) {
-                Spacer(Modifier.height(6.dp))
-                FilterPills(ActivityFilterUi.entries, recents.filter, { it.label }, { recentsActions.onFilter(it); onMode(DialerMode.RECENTS) })
+            FilterPills(ActivityFilterUi.entries, recents.filter, { it.label }, recentsActions.onFilter,
+                count = { f -> if (f == ActivityFilterUi.MISSED) recents.missedCount.takeIf { it > 0 } else null })
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            // Background: the call history. Bottom padding keeps the last rows reachable above the keypad.
+            Box(Modifier.padding(horizontal = 12.dp)) {
+                RecentsList(
+                    recents, recentsActions,
+                    PaddingValues(top = 4.dp, bottom = if (keypadOpen) 380.dp else 96.dp),
+                    searchMatches = if (searching) keypad.contacts.take(5) else emptyList(),
+                    onPickContact = { keypadActions.onPickContact(it); onKeypadOpen(true) },
+                )
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = keypadOpen, modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically { it }, exit = slideOutVertically { it },
+            ) {
+                KeypadPanel(keypad, keypadActions, onCollapse = { onKeypadOpen(false) })
+            }
+            if (!keypadOpen) {
+                FloatingActionButton(
+                    onClick = { onKeypadOpen(true) }, containerColor = AlterColors.Emerald, contentColor = AlterColors.Background,
+                    shape = RoundedCornerShape(20.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) { Icon(Icons.Filled.Dialpad, "Open keypad") }
             }
         }
-        Box(Modifier.weight(1f)) {
-            when (mode) {
-                DialerMode.KEYPAD -> DialerScreen(
-                    keypad, keypadActions.onDigit, keypadActions.onLongZero, keypadActions.onBackspace, keypadActions.onCall,
-                    keypadActions.onQuery, keypadActions.onPickContact, PaddingValues(), showSearchField = false,
-                )
-                DialerMode.RECENTS -> Box(Modifier.padding(horizontal = 16.dp)) {
-                    RecentsList(
-                        recents, recentsActions.onToggle, recentsActions.onUnlock, recentsActions.onAllow, recentsActions.onBlock,
-                        PaddingValues(top = 6.dp, bottom = 12.dp),
-                    )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun KeypadPanel(state: DialerUiState, actions: KeypadActions, onCollapse: () -> Unit) {
+    val hasInput = state.input.isNotEmpty()
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(AlterColors.Card)
+            .border(1.dp, AlterColors.Outline.copy(alpha = 0.7f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        if (hasInput) {
+            state.contacts.take(2).forEach { c ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { actions.onPickContact(c) }.padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ContactAvatar(c.name, c.photoUri, 34.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(c.number, color = AlterColors.TextSecondary, fontSize = 12.sp, maxLines = 1)
+                    }
                 }
             }
         }
+        // Number display
+        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(48.dp))
+            Text(
+                state.input.ifEmpty { " " }, fontSize = if (state.input.length > 13) 26.sp else 32.sp, fontWeight = FontWeight.Light,
+                letterSpacing = 1.sp, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f),
+            )
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (hasInput) Box(
+                    Modifier.size(44.dp).clip(CircleShape).combinedClickable(onClick = actions.onBackspace, onLongClick = actions.onClear),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Backspace, "Delete", tint = AlterColors.TextSecondary) }
+            }
+        }
+        if (state.isEmergency) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Pill("Emergency number — routed by Android", AlterColors.Crimson) }
+            Spacer(Modifier.height(4.dp))
+        }
+        if (hasInput && !state.isEmergency) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                NumberAction(Icons.Filled.PersonAdd, "Create new contact", Modifier.weight(1f)) { actions.onCreateContact(state.input) }
+                if (state.inputContact == null) NumberAction(Icons.Filled.PersonAddAlt1, "Add to a contact", Modifier.weight(1f)) { actions.onAddToContact(state.input) }
+                NumberAction(Icons.Filled.Message, "Send a message", Modifier.weight(1f)) { actions.onSendMessage(state.input) }
+            }
+        }
+        KEYS.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { (d, letters) ->
+                    Column(
+                        Modifier.padding(4.dp).size(width = 92.dp, height = 52.dp).clip(RoundedCornerShape(26.dp))
+                            .background(AlterColors.CardHigh)
+                            .combinedClickable(
+                                onClick = { actions.onDigit(d) },
+                                onLongClick = when (d) { "0" -> actions.onLongZero; "1" -> actions.onVoicemail; else -> null },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(d, fontSize = 24.sp, fontWeight = FontWeight.Normal, lineHeight = 26.sp)
+                        when {
+                            d == "1" -> Icon(Icons.Filled.Voicemail, "Hold for voicemail", tint = AlterColors.TextMuted, modifier = Modifier.size(12.dp))
+                            letters.isNotEmpty() -> Text(letters, fontSize = 9.sp, color = AlterColors.TextMuted, letterSpacing = 1.5.sp, lineHeight = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                IconButton(onClick = onCollapse) { Icon(Icons.Filled.KeyboardArrowDown, "Hide keypad", tint = AlterColors.TextSecondary) }
+            }
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(if (hasInput) AlterColors.Emerald else AlterColors.Emerald.copy(alpha = 0.45f))
+                    .clickable(enabled = hasInput) { actions.onCall() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Call, "Call", tint = AlterColors.Background, modifier = Modifier.size(28.dp)) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                IconButton(onClick = actions.onOpenContacts) { Icon(Icons.Filled.Contacts, "Contacts", tint = AlterColors.TextSecondary) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(14.dp)).background(AlterColors.Emerald.copy(alpha = 0.12f)).clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = AlterColors.Emerald, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = AlterColors.Emerald, style = MaterialTheme.typography.labelMedium, maxLines = 2, lineHeight = 13.sp)
     }
 }

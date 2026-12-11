@@ -116,7 +116,9 @@ object AppModule {
     @Provides @Singleton fun smsSender(@ApplicationContext c: Context, r: SmsRepository, k: ContactsLookup, n: SmsNotifications) = SmsSender(c, r, k, n)
     @Provides @Singleton fun smsBridge(@ApplicationContext c: Context, r: SmsRepository, i: SmsIngest, k: ContactsLookup) = SmsProviderBridge(c, r, i, k)
     @Provides @Singleton fun mapper(cc: CountryCodeProvider) = CallSignalsMapper(cc)
-    @Provides @Singleton fun outgoing(@ApplicationContext c: Context) = OutgoingCalls(c)
+    @Provides @Singleton fun outgoing(@ApplicationContext c: Context, s: SettingsRepository, cc: CountryCodeProvider, @ApplicationScope scope: CoroutineScope) =
+        OutgoingCalls(c, s, cc, scope)
+    @Provides @Singleton fun contactsDirectory(@ApplicationContext c: Context) = com.altercall.data.repository.ContactsDirectory(c)
     @Provides @Singleton fun coordinator(
         e: SpamRiskEngine, m: LiteRtSpamModel, r: RuleRepository, s: SettingsRepository,
         c: ContactsLookup, cc: CountryCodeProvider, l: CallLogRepository,

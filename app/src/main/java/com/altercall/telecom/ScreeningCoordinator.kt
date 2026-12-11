@@ -54,11 +54,15 @@ class ScreeningCoordinator(
 
     fun contactName(raw: String?) = contacts.match(raw)?.displayName
 
-    suspend fun log(e: Evaluated, mode: HandlingMode, outcome: CallOutcome): Long = calls.insert(
+    /** E.164 for the call history, or null when [raw] isn't a phone number. */
+    fun normalize(raw: String?): String? = cc.normalize(raw)
+
+    suspend fun log(e: Evaluated, mode: HandlingMode, outcome: CallOutcome, durationMs: Long = 0): Long = calls.insert(
         CallRecordEntity(
             e164 = e.signals.e164 ?: e.signals.rawHandle?.takeIf { it.isNotBlank() },
             displayName = e.contactName,
             startedAt = e.signals.timestampMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            durationMs = durationMs,
             mode = mode,
             decision = e.verdict.decision,
             outcome = outcome,

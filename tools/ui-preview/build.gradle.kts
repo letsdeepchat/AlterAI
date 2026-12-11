@@ -1,6 +1,7 @@
 plugins {
-    kotlin("jvm") version "1.9.22"
-    id("org.jetbrains.compose") version "1.5.12"
+    kotlin("jvm") version "2.2.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
+    id("org.jetbrains.compose") version "1.9.3"
     application
 }
 
@@ -27,7 +28,7 @@ dependencies {
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
     implementation(compose.ui)
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
 }
 
 application { mainClass.set("RenderKt") }
@@ -37,3 +38,5 @@ tasks.named<JavaExec>("run") {
     args(file("../../docs/screenshots").absolutePath)
     jvmArgs("-Djava.awt.headless=true", "-Dskiko.renderApi=SOFTWARE")
 }
+// Compose Multiplatform 1.9 matches the app's Compose BOM 2025.10 (Compose 1.9), so the shared UI
+// code can use the same Material3 / foundation APIs as the app (e.g. TextAutoSize).

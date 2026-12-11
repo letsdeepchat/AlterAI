@@ -1,0 +1,50 @@
+package com.altercall.presentation.ui.model
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+/** The Phone settings hub has the sections and rows the 1.0.6 spec lists, in that order. */
+class SettingsRowsTest {
+    private val main = settingsRows(SettingsPage.MAIN, CallSettingsUi())
+
+    private fun titles(rows: List<SettingsRow>) = rows.map {
+        when (it) {
+            is SettingsRow.Header -> "# " + it.title
+            is SettingsRow.Nav -> it.title
+            is SettingsRow.Toggle -> it.title
+            is SettingsRow.Choice -> it.title
+            is SettingsRow.Action -> it.title
+            is SettingsRow.Info -> "i"
+        }
+    }
+
+    @Test fun `main page sections and rows`() {
+        assertThat(titles(main)).containsExactly(
+            "# Call Assist", "Caller ID & spam",
+            "# General", "Accessibility", "Assisted dialing", "Blocked numbers", "Calling accounts", "Call recording",
+            "Display options", "Incoming call gesture", "Quick responses", "Sounds and vibration", "Voicemail",
+            "# Advanced", "Caller ID announcement", "Flip to silence",
+            "# Management", "Clear call history", "Help and feedback",
+        ).inOrder()
+    }
+
+    @Test fun `clear call history asks for confirmation`() {
+        val clear = main.filterIsInstance<SettingsRow.Action>().single { it.id == SettingId.CLEAR_HISTORY }
+        assertThat(clear.destructive).isTrue()
+    }
+
+    @Test fun `every page builds and ids are unique per page`() {
+        SettingsPage.entries.forEach { page ->
+            val ids = settingsRows(page, CallSettingsUi()).mapNotNull {
+                when (it) { is SettingsRow.Nav -> it.id; is SettingsRow.Toggle -> it.id; is SettingsRow.Choice -> it.id; is SettingsRow.Action -> it.id; else -> null }
+            }
+            assertThat(ids).containsNoDuplicates()
+        }
+    }
+
+    @Test fun `choices point at a real option`() {
+        SettingsPage.entries.flatMap { settingsRows(it, CallSettingsUi(retentionDays = 45)) }.filterIsInstance<SettingsRow.Choice>().forEach {
+            assertThat(it.selected).isIn(it.options.indices)
+        }
+    }
+}

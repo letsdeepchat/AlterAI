@@ -18,12 +18,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -32,10 +43,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.altercall.domain.CallDirection
+import com.altercall.domain.CallOutcome
 import com.altercall.domain.ScreeningDecision
+import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.components.IntentChip
 import com.altercall.presentation.ui.components.Pill
 import com.altercall.presentation.ui.components.RiskBadge
@@ -43,94 +60,177 @@ import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.components.TranscriptBubble
 import com.altercall.presentation.ui.components.outcomeColor
 import com.altercall.presentation.ui.components.outcomeLabel
+import com.altercall.presentation.ui.model.ActivityFilterUi
 import com.altercall.presentation.ui.model.ActivityUiState
 import com.altercall.presentation.ui.model.CallItemUi
+import com.altercall.presentation.ui.model.ContactUi
+import com.altercall.presentation.ui.model.isSpamOutcome
 import com.altercall.presentation.ui.theme.AlterColors
 
+/** How a call-log row shows its direction / result. */
+private data class CallKind(val icon: ImageVector, val tint: Color, val label: String)
+
+private fun kindOf(item: CallItemUi): CallKind = when {
+    item.direction == CallDirection.OUTGOING -> CallKind(Icons.AutoMirrored.Filled.CallMade, AlterColors.Sky, "Outgoing")
+    item.outcome == CallOutcome.BLOCKED -> CallKind(Icons.Filled.Block, AlterColors.Crimson, "Blocked")
+    item.outcome == CallOutcome.AI_REJECTED -> CallKind(Icons.Filled.SmartToy, AlterColors.Crimson, "Rejected by AI")
+    item.outcome == CallOutcome.MISSED -> CallKind(Icons.AutoMirrored.Filled.CallMissed, AlterColors.Crimson, "Missed")
+    item.outcome == CallOutcome.DECLINED -> CallKind(Icons.Filled.CallEnd, AlterColors.Crimson, "Declined")
+    item.decision == ScreeningDecision.SCREEN_WITH_AI -> CallKind(Icons.Filled.SmartToy, AlterColors.Amber, outcomeLabel(item.outcome))
+    else -> CallKind(Icons.AutoMirrored.Filled.CallReceived, AlterColors.Emerald, "Incoming")
+}
+
 /**
- * Call history with AI verdicts and transcripts (formerly the Activity tab; now Dialer › Recents).
- * Filtering and search are driven by the Dialer header pills.
+ * Call history: incoming, outgoing, missed and AI-screened calls, newest first, behind the keypad.
+ * A row expands to the AI's verdict, the transcript and actions; Recordings (screened calls) have a
+ * Play button that reads the saved conversation aloud.
  */
 @Composable
 fun RecentsList(
     state: ActivityUiState,
-    onToggle: (Long) -> Unit,
-    onUnlock: () -> Unit,
-    onAllow: (CallItemUi) -> Unit,
-    onBlock: (CallItemUi) -> Unit,
+    actions: RecentsActions,
     contentPadding: PaddingValues = PaddingValues(),
+    searchMatches: List<ContactUi> = emptyList(),
+    onPickContact: (ContactUi) -> Unit = {},
 ) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (searchMatches.isNotEmpty()) {
+            item { Text("Contacts", style = MaterialTheme.typography.labelLarge, color = AlterColors.Emerald, modifier = Modifier.padding(start = 8.dp, top = 6.dp, bottom = 2.dp)) }
+            items(searchMatches, key = { "c-${it.id}-${it.number}" }) { c ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onPickContact(c) }.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ContactAvatar(c.name, c.photoUri, 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) { Text(c.name, style = MaterialTheme.typography.titleMedium); Text(c.number, color = AlterColors.TextSecondary, fontSize = 13.sp) }
+                }
+            }
+            item { Text("Calls", style = MaterialTheme.typography.labelLarge, color = AlterColors.Emerald, modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp)) }
+        }
         if (state.items.isEmpty()) {
             item {
-                SectionCard {
-                    Text(if (state.query.isBlank()) "No calls yet" else "No matches", style = MaterialTheme.typography.titleMedium)
-                    Text("Screened, blocked and allowed calls appear here with the AI's verdict and transcript. Nothing ever leaves this phone.",
-                        color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                SectionCard(Modifier.padding(top = 6.dp)) {
+                    Text(
+                        when {
+                            state.query.isNotBlank() -> "No calls match \"${state.query}\""
+                            state.filter == ActivityFilterUi.MISSED -> "No missed calls"
+                            state.filter == ActivityFilterUi.CONTACTS -> "No calls with your contacts yet"
+                            state.filter == ActivityFilterUi.SPAM -> "No spam calls. Nice and quiet."
+                            state.filter == ActivityFilterUi.RECORDINGS -> "No screened calls yet"
+                            else -> "No calls yet"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        if (state.filter == ActivityFilterUi.RECORDINGS) "When the AI answers a caller for you, the conversation is saved here (as text, on this phone) and can be played back."
+                        else "Incoming, outgoing and missed calls appear here once Callion is your phone app, with the AI's verdict. Nothing ever leaves this phone.",
+                        color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
         items(state.items, key = { it.id }) { item ->
-            CallRow(item, expanded = state.expandedId == item.id, state = state, onToggle = onToggle,
-                onUnlock = onUnlock, onAllow = onAllow, onBlock = onBlock)
+            CallRow(item, expanded = state.expandedId == item.id, state = state, actions = actions)
         }
         item { Spacer(Modifier.height(8.dp)) }
     }
 }
 
 @Composable
-private fun CallRow(
-    item: CallItemUi, expanded: Boolean, state: ActivityUiState,
-    onToggle: (Long) -> Unit, onUnlock: () -> Unit, onAllow: (CallItemUi) -> Unit, onBlock: (CallItemUi) -> Unit,
-) {
-    SectionCard(Modifier.clickable { onToggle(item.id) }) {
+private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState, actions: RecentsActions) {
+    val kind = kindOf(item)
+    val recording = item.decision == ScreeningDecision.SCREEN_WITH_AI
+    val playing = state.playingId == item.id
+    val missedLike = item.direction != CallDirection.OUTGOING && (item.outcome == CallOutcome.MISSED || isSpamOutcome(item.outcome))
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(if (expanded) AlterColors.Card else Color.Transparent)
+            .clickable { actions.onToggle(item.id) }.padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val (icon, tint) = when (item.decision) {
-                ScreeningDecision.BLOCK -> Icons.Filled.Block to AlterColors.Crimson
-                ScreeningDecision.SCREEN_WITH_AI -> Icons.Filled.SmartToy to AlterColors.Amber
-                ScreeningDecision.ALLOW -> Icons.Filled.Verified to AlterColors.Emerald
-            }
-            Box(Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+            if (item.isContact) ContactAvatar(item.title, null, 42.dp)
+            else Box(Modifier.size(42.dp).clip(CircleShape).background(kind.tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Icon(kind.icon, null, tint = kind.tint, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                Text(listOfNotNull(item.number?.takeIf { it != item.title }, item.timeLabel, item.durationLabel).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (missedLike) AlterColors.Crimson else AlterColors.TextPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(kind.icon, kind.label, tint = kind.tint, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        listOfNotNull(kind.label, item.shortTime, item.durationLabel).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Pill(outcomeLabel(item.outcome), outcomeColor(item.outcome))
+            if (state.showSpamId && item.direction != CallDirection.OUTGOING && item.riskScore >= 0.35) {
+                RiskBadge(item.riskScore); Spacer(Modifier.width(4.dp))
+            }
+            if (recording) {
+                IconButton(onClick = { actions.onPlay(item) }) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(AlterColors.Amber.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                        Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (playing) "Stop playback" else "Play recording", tint = AlterColors.Amber)
+                    }
+                }
+            } else if (item.number != null) {
+                IconButton(onClick = { actions.onCallBack(item) }) { Icon(Icons.Filled.Call, "Call back", tint = AlterColors.Emerald) }
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            RiskBadge(item.riskScore)
-            item.intent?.let { IntentChip(it) }
-            Text(item.reason, fontSize = 12.sp, color = AlterColors.TextMuted, maxLines = 1, modifier = Modifier.weight(1f))
-        }
-        item.summary?.let {
-            Spacer(Modifier.height(8.dp))
-            Text(it, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+        if (playing) Row(Modifier.padding(start = 54.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.GraphicEq, null, tint = AlterColors.Amber, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Playing back the screened conversation from its transcript", fontSize = 12.sp, color = AlterColors.Amber)
         }
         AnimatedVisibility(expanded) {
-            Column(Modifier.padding(top = 12.dp)) {
-                if (state.vaultLocked) {
-                    OutlinedButton(onClick = onUnlock, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Filled.Lock, null); Spacer(Modifier.width(8.dp)); Text("Unlock transcript")
+            Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp)) {
+                if (state.showSpamId && item.direction != CallDirection.OUTGOING) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Pill(outcomeLabel(item.outcome), outcomeColor(item.outcome))
+                        item.intent?.let { IntentChip(it) }
+                        Text(item.reason, fontSize = 12.sp, color = AlterColors.TextMuted, maxLines = 2, modifier = Modifier.weight(1f))
                     }
-                } else if (state.transcript.isEmpty()) {
-                    Text("No conversation recorded for this call.", color = AlterColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                } else {
-                    state.transcript.forEach { TranscriptBubble(it.speaker, it.text, it.timeLabel, it.intent) }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { onAllow(item) }) { Text("Always allow", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold) }
-                    TextButton(onClick = { onBlock(item) }) { Text("Block number", color = AlterColors.Crimson, fontWeight = FontWeight.SemiBold) }
+                Text(listOfNotNull(item.number?.takeIf { it != item.title }, item.timeLabel).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
+                item.summary?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+                }
+                if (recording) {
+                    Spacer(Modifier.height(8.dp))
+                    if (state.vaultLocked) {
+                        OutlinedButton(onClick = actions.onUnlock, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.Lock, null); Spacer(Modifier.width(8.dp)); Text("Unlock transcript")
+                        }
+                    } else if (state.transcript.isEmpty()) {
+                        Text("No conversation was saved for this call.", color = AlterColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        state.transcript.forEach { TranscriptBubble(it.speaker, it.text, it.timeLabel, it.intent) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    if (item.number != null) {
+                        RowAction(Icons.Filled.Call, "Call", AlterColors.Emerald) { actions.onCallBack(item) }
+                        RowAction(Icons.Filled.Message, "Message", AlterColors.Emerald) { actions.onMessage(item) }
+                        if (!item.isContact) RowAction(Icons.Filled.PersonAdd, "Add contact", AlterColors.Sky) { actions.onAddContact(item) }
+                    }
+                }
+                if (item.number != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { actions.onAllow(item) }) { Text("Always allow", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold) }
+                    TextButton(onClick = { actions.onBlock(item) }) { Text("Block number", color = AlterColors.Crimson, fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RowAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = tint)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint)
     }
 }
