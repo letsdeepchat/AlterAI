@@ -1,6 +1,7 @@
 package com.altercall.presentation.call
 
 import android.app.KeyguardManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -14,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.altercall.presentation.ui.screens.InCallScreen
+import com.altercall.telecom.CallActionReceiver
 import com.altercall.telecom.CallCleanup
 import com.altercall.telecom.CallManager
 import kotlinx.coroutines.flow.first
@@ -47,6 +49,7 @@ class InCallActivity : ComponentActivity() {
             getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (savedInstanceState == null) actOnNotificationButton(intent)
         if (vm.noLiveCall()) {
             // Opened from a notification whose call is already gone: clear it and leave.
             CallCleanup.clearAll(this, callManager)
@@ -70,5 +73,22 @@ class InCallActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        actOnNotificationButton(intent)
+    }
+
+    /**
+     * Answer / Take over tapped in the call notification opens this screen (Android 12+ won't let a
+     * broadcast open it), and the call is answered here. The action is cleared first so a
+     * re-created activity never answers twice. A stale tap clears the call UI (see CallActionReceiver).
+     */
+    private fun actOnNotificationButton(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != CallActionReceiver.ACTION_ANSWER && action != CallActionReceiver.ACTION_TAKE_OVER) return
+        setIntent(Intent(intent).setAction(null))
+        CallActionReceiver.handle(this, callManager, action, intent.getLongExtra(CallActionReceiver.EXTRA_CALL_KEY, -1L))
     }
 }

@@ -295,11 +295,15 @@ private fun ContactPickerSheet(p: ContactPickerUi, actions: ThreadActions) {
         onDismissRequest = actions.onCloseContacts,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AlterColors.Card,
+        contentColor = AlterColors.TextPrimary, // AlterColors.Card isn't a theme colour, so set the text colour too
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Choose a contact", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (p.total > 0) Text("${p.total}", style = MaterialTheme.typography.labelSmall, color = AlterColors.TextMuted)
+                if (p.total > 0 && !p.loading) Text(
+                    if (p.query.isBlank()) "${p.total} contacts" else "${p.contacts.size} of ${p.total}",
+                    style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted,
+                )
                 IconButton(onClick = actions.onCloseContacts) { Icon(Icons.Filled.Close, "Close") }
             }
             if (p.needsPermission) {

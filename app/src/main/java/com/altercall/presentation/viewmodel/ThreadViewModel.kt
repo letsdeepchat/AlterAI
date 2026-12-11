@@ -88,8 +88,10 @@ class ThreadViewModel @Inject constructor(
     }
 
     private val messages = key.flatMapLatest { k -> if (k == null) flowOf(emptyList()) else repo.observeThread(k) }
+    /** The number last chosen from a suggestion or the contacts picker: no need to suggest it again. */
+    @Volatile private var chosen: String? = null
     private val suggestions = recipient.debounce(150).map { q ->
-        if (key.value != null || q.length < 2) emptyList()
+        if (key.value != null || q.length < 2 || q == chosen) emptyList()
         else withContext(Dispatchers.IO) { contacts.search(q, 8) }.map { ContactUi(it.id, it.name, it.number) }
     }
     private val header = key.flatMapLatest { k ->
@@ -125,7 +127,7 @@ class ThreadViewModel @Inject constructor(
 
     fun setDraft(v: String) { draft.value = v }
     fun setRecipient(v: String) { recipient.value = v }
-    fun pickRecipient(c: ContactUi) { recipient.value = c.number; closePicker() }
+    fun pickRecipient(c: ContactUi) { chosen = c.number; recipient.value = c.number; closePicker() }
 
     // ── Contacts picker (To: field › contacts button) ────────────────────────────────────────
     // Contacts are read on demand into this ViewModel's memory only, never stored.

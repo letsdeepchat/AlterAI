@@ -8,6 +8,7 @@ import android.app.Person
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import com.altercall.R
 import com.altercall.presentation.MainActivity
 import com.altercall.presentation.call.InCallActivity
@@ -61,7 +62,9 @@ class CallNotifications(private val context: Context) {
     /** Full-screen incoming / escalated call. setFullScreenIntent launches InCallActivity over the lock screen. */
     fun incoming(callerLabel: String, subtitle: String, escalated: Boolean, callKey: Long): Notification {
         val fullScreen = activityPI(3, Intent(context, InCallActivity::class.java))
-        val answer = actionPI(if (escalated) CallActionReceiver.ACTION_TAKE_OVER else CallActionReceiver.ACTION_ANSWER, 4, callKey)
+        // Answer opens the in-call screen and answers from there (a broadcast can't open an activity
+        // on Android 12+, so answering from the shade used to leave the user with no call screen).
+        val answer = answerPI(if (escalated) CallActionReceiver.ACTION_TAKE_OVER else CallActionReceiver.ACTION_ANSWER, 4, callKey)
         val decline = actionPI(if (escalated) CallActionReceiver.ACTION_HANG_UP else CallActionReceiver.ACTION_DECLINE, 5, callKey)
         val b = Notification.Builder(context, CH_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_shield)
@@ -87,6 +90,12 @@ class CallNotifications(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(callerLabel)
             .setContentIntent(content)
+            // Android 12+ refuses a CallStyle notification that is neither a foreground service's nor
+            // carries a full-screen intent, and the refusal is an exception thrown into the caller.
+            // Before 1.0.4 that crashed Callion on every answered or outgoing call, leaving the
+            // "Incoming call" notification with Answer / Decline behind. This channel is low
+            // importance, so the full-screen intent never pops up; it only makes the post legal.
+            .setFullScreenIntent(content, false)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setStyle(Notification.CallStyle.forOngoingCall(person(callerLabel), hangUp))
@@ -107,13 +116,67 @@ class CallNotifications(private val context: Context) {
         nm.notify(recordId.toInt() + 1000, n)
     }
 
-    fun notify(id: Int, n: Notification) = nm.notify(id, n)
+    /**
+     * Posts [n]; if the system refuses it (it throws instead of returning), posts the same content
+     * without CallStyle, so a notification rule can never take the in-call service down again.
+     */
+    fun notify(id: Int, n: Notification) {
+        try {
+            nm.notify(id, n)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "notification $id refused, posting it without CallStyle: ${e.message}")
+            runCatching { nm.notify(id, withoutCallStyle(n)) }.onFailure { nm.cancel(id) }
+        }
+    }
+
     fun cancel(id: Int) = nm.cancel(id)
+
+    /** Same channel, text and intents with plain action buttons in place of the CallStyle ones. */
+    @Suppress("DEPRECATION")
+    internal fun withoutCallStyle(n: Notification): Notification {
+        val x = n.extras
+        val b = Notification.Builder(context, n.channelId)
+            .setSmallIcon(R.drawable.ic_stat_shield)
+            .setContentTitle(x.getCharSequence(Notification.EXTRA_TITLE))
+            .setContentText(x.getCharSequence(Notification.EXTRA_TEXT))
+            .setContentIntent(n.contentIntent)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOnlyAlertOnce(true)
+        n.fullScreenIntent?.let { b.setFullScreenIntent(it, true) }
+        val added = mutableSetOf<PendingIntent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (x.getCharSequence(Notification.EXTRA_TITLE) == null) {
+                b.setContentTitle(x.getParcelable<Person>(Notification.EXTRA_CALL_PERSON)?.name)
+            }
+            listOf(
+                Notification.EXTRA_DECLINE_INTENT to R.string.action_decline,
+                Notification.EXTRA_HANG_UP_INTENT to R.string.action_hang_up,
+                Notification.EXTRA_ANSWER_INTENT to R.string.action_answer,
+            ).forEach { (key, label) ->
+                x.getParcelable<PendingIntent>(key)?.takeIf { added.add(it) }
+                    ?.let { b.addAction(Notification.Action.Builder(null, context.getString(label), it).build()) }
+            }
+        }
+        // CallStyle also lists its buttons in actions; keep any other action once.
+        n.actions?.forEach { a -> if (a.actionIntent == null || added.add(a.actionIntent)) b.addAction(a) }
+        return b.build()
+    }
 
     private fun person(name: String) = Person.Builder().setName(name).setImportant(true).build()
 
     private fun activityPI(rc: Int, intent: Intent) = PendingIntent.getActivity(
         context, rc, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** Answer / Take over: opens InCallActivity, which acts on the call [callKey] and shows it. */
+    private fun answerPI(action: String, rc: Int, callKey: Long) = PendingIntent.getActivity(
+        context, rc,
+        Intent(context, InCallActivity::class.java).setAction(action)
+            .setData(android.net.Uri.parse("callion://call/$callKey"))
+            .putExtra(CallActionReceiver.EXTRA_CALL_KEY, callKey)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -131,5 +194,6 @@ class CallNotifications(private val context: Context) {
         const val CH_INCOMING = "incoming"
         const val CH_SUMMARY = "summary"
         const val ID_CALL = 42
+        private const val TAG = "CallNotifications"
     }
 }

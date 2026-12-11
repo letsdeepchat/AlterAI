@@ -31,12 +31,21 @@ interface SmsEntryPoint {
 
 internal fun Context.smsDeps() = EntryPointAccessors.fromApplication(applicationContext, SmsEntryPoint::class.java)
 
-/** Runs [block] on the app scope while keeping the receiver alive (goAsync, ≤ 9 s budget). */
+/**
+ * Runs [block] on the app scope while keeping the receiver alive (goAsync, ≤ 9 s budget).
+ * The budget only bounds how long the broadcast is held: the work itself is never cancelled, so a
+ * slow first database open (cold start on a busy phone) can't drop an incoming text. Before 1.0.4
+ * the work was cancelled at 9 s, and as the default SMS app nothing else would have stored it.
+ */
 internal fun BroadcastReceiver.goAsyncWork(context: Context, block: suspend () -> Unit) {
     val pending = goAsync()
-    context.smsDeps().scope().launch {
-        try { withTimeoutOrNull(9_000) { block() } } catch (t: Throwable) { Log.e("SmsReceivers", "receiver work failed", t) }
-        finally { pending.finish() }
+    val scope = context.smsDeps().scope()
+    val work = scope.launch {
+        try { block() } catch (t: Throwable) { Log.e("SmsReceivers", "receiver work failed", t) }
+    }
+    scope.launch {
+        if (withTimeoutOrNull(9_000) { work.join() } == null) Log.w("SmsReceivers", "receiver work still running after 9 s; letting it finish")
+        pending.finish()
     }
 }
 
