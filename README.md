@@ -107,6 +107,10 @@ New in 1.0.6:
   `InCallActivity` calls `finishAndRemoveTask()`, and the call and foreground-service
   notifications are cancelled, then cancelled again 750 ms later in case a late `notify` raced the
   first cancel (Android 15 otherwise keeps a dead call notification).
+* **Caller names in call notifications** (`CallLabels`, 1.0.7): Android 12+ rejects a call-style notification whose
+  caller has no name. Voicemail calls have an empty number, so 1.0.6 crashed when you called voicemail. Every call
+  now has a name (Voicemail, Conference call, the contact, the number or "Unknown caller"), and if Android still
+  rejects the style, the notification falls back to plain buttons.
 * **Role flow** (`presentation/RoleFlow.kt`, used by Shield and Messages):
   1. `RoleDisclosureDialog` with the exact prominent-disclosure sentence, then "Continue".
   2. `RoleManager.createRequestRoleIntent` through an `ActivityResultLauncher`, timed.

@@ -94,8 +94,9 @@ class AlterInCallService : InCallService() {
         var incomingJob: Job? = null
         /** The ID_CALL notification last posted for this call, re-posted if another call's ends. */
         var notification: Notification? = null
-        var label: String = call.details.handle?.schemeSpecificPart ?: "Unknown"
-        var number: String? = call.details.handle?.schemeSpecificPart
+        var number: String? = CallLabels.number(call.details.handle?.schemeSpecificPart)
+        val conference: Boolean get() = call.details.hasProperty(Call.Details.PROPERTY_CONFERENCE)
+        var label: String = CallLabels.label(call.details.handle?.scheme, number, null, conference)
         var evaluated: ScreeningCoordinator.Evaluated? = null
         var recordId: Long? = null
         var aiActive = false
@@ -147,7 +148,7 @@ class AlterInCallService : InCallService() {
         if (stateOf(call) == Call.STATE_RINGING) s.incomingJob = handleIncoming(s) else {
             // Outgoing (placed via TelecomManager.placeCall from our Dialer) — show the in-call UI.
             s.outgoing = true
-            s.label = coordinator.contactName(s.number) ?: s.number ?: "Unknown"
+            s.label = CallLabels.label(call.details.handle?.scheme, s.number, coordinator.contactName(s.number), s.conference)
             showOngoing(s)
             startActivity(Intent(this, InCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
@@ -533,7 +534,9 @@ class AlterInCallService : InCallService() {
     }
 
     private fun outgoingRecord(s: Session, talked: Long) = CallRecordEntity(
-        e164 = s.number?.let(coordinator::normalize) ?: s.number, displayName = coordinator.contactName(s.number),
+        e164 = s.number?.let(coordinator::normalize) ?: s.number,
+        // Voicemail and conference calls have no number of their own: keep their label so the history row has a name.
+        displayName = coordinator.contactName(s.number) ?: s.label.takeIf { it == CallLabels.VOICEMAIL || it == CallLabels.CONFERENCE },
         startedAt = s.addedAt, durationMs = talked, mode = HandlingMode.DIALER_ROLE,
         decision = ScreeningDecision.ALLOW, outcome = CallOutcome.ALLOWED, riskScore = 0.0, modelScore = null,
         topReason = if (s.everActive) "Outgoing call" else "Outgoing call · not answered",

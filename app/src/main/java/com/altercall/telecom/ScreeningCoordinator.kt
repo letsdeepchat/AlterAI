@@ -52,7 +52,7 @@ class ScreeningCoordinator(
         return e.takeIf { System.currentTimeMillis() - at < 30_000 }
     }
 
-    fun contactName(raw: String?) = contacts.match(raw)?.displayName
+    fun contactName(raw: String?): String? = contacts.match(raw)?.displayName?.takeIf { it.isNotBlank() }
 
     /** E.164 for the call history, or null when [raw] isn't a phone number. */
     fun normalize(raw: String?): String? = cc.normalize(raw)

@@ -30,8 +30,8 @@ android {
         minSdk = 29          // RoleManager (ROLE_CALL_SCREENING / ROLE_DIALER) is API 29+
         targetSdk = 36
         // Every Play upload needs a higher versionCode: ./gradlew :app:bundleRelease -PversionCode=2 -PversionName=1.0.1
-        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 7
-        versionName = (findProperty("versionName") as String?) ?: "1.0.6"
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 8
+        versionName = (findProperty("versionName") as String?) ?: "1.0.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         if (abiList.isNotEmpty()) ndk { abiFilters += abiList }
