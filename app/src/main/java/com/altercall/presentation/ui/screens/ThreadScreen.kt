@@ -88,6 +88,7 @@ import com.altercall.presentation.ui.model.MessageUi
 import com.altercall.presentation.ui.model.ScheduleOption
 import com.altercall.presentation.ui.model.ThreadUiState
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.largeFont
 
 class ThreadActions(
     val onBack: () -> Unit = {},
@@ -233,8 +234,9 @@ private fun SpamBanner(state: ThreadUiState, onNotSpam: () -> Unit) {
             Text(if (spam) "Likely spam" else "Be careful with this message", fontWeight = FontWeight.SemiBold, color = c)
             Text((state.labelReason ?: "Flagged by the on-device filter") + ". Links aren't clickable here.",
                 style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+            if (spam && largeFont()) TextButton(onClick = onNotSpam, contentPadding = PaddingValues(0.dp)) { Text("Not spam") }
         }
-        if (spam) TextButton(onClick = onNotSpam) { Text("Not spam") }
+        if (spam && !largeFont()) TextButton(onClick = onNotSpam) { Text("Not spam") }
     }
 }
 
@@ -264,7 +266,8 @@ private fun Bubble(m: MessageUi, actions: ThreadActions) {
                 Text(m.body, fontStyle = FontStyle.Italic, color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
             } else Text(m.body, style = MaterialTheme.typography.bodyLarge)
         }
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        // FlowRow so "Send now" / "Cancel" wrap to a new line at large font sizes instead of being squeezed letter by letter.
+        FlowRow(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             when (m.status) {
                 MessageStatusUi.SCHEDULED -> {
                     Icon(Icons.Filled.Schedule, null, tint = AlterColors.Sky, modifier = Modifier.size(13.dp))

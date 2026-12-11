@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.model.ContactDetailUi
@@ -75,6 +76,7 @@ import com.altercall.presentation.ui.model.ContactRowUi
 import com.altercall.presentation.ui.model.ContactsUiState
 import com.altercall.presentation.ui.model.NewContactUi
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.cappedSp
 
 class ContactsActions(
     val onBack: () -> Unit = {},
@@ -283,8 +285,8 @@ private fun QuickAction(icon: ImageVector, label: String, enabled: Boolean, onCl
             Icon(icon, null, tint = if (enabled) AlterColors.Emerald else AlterColors.TextMuted)
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2,
-            color = if (enabled) AlterColors.TextPrimary else AlterColors.TextMuted)
+        Text(label, style = MaterialTheme.typography.labelMedium, fontSize = cappedSp(12.sp), textAlign = TextAlign.Center, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, color = if (enabled) AlterColors.TextPrimary else AlterColors.TextMuted)
     }
 }
 

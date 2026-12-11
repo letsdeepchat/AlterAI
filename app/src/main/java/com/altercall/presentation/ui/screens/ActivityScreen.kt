@@ -66,6 +66,7 @@ import com.altercall.presentation.ui.model.CallItemUi
 import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.isSpamOutcome
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.largeFont
 
 /** How a call-log row shows its direction / result. */
 private data class CallKind(val icon: ImageVector, val tint: Color, val label: String)
@@ -166,7 +167,8 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
                     )
                 }
             }
-            if (state.showSpamId && item.direction != CallDirection.OUTGOING && item.riskScore >= 0.35) {
+            // At the largest font sizes the risk moves to the expanded row so the name keeps its space.
+            if (state.showSpamId && item.direction != CallDirection.OUTGOING && item.riskScore >= 0.35 && !largeFont()) {
                 RiskBadge(item.riskScore); Spacer(Modifier.width(4.dp))
             }
             if (recording) {

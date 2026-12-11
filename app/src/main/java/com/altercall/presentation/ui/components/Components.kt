@@ -38,6 +38,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +76,21 @@ fun SectionCard(
     }
 }
 
+/**
+ * Font size for a short label inside a fixed-size control (icon button, swipe track, action chip). It follows the
+ * user's font size up to [max] times, then stops, so the label never breaks mid-word; the icon and its content
+ * description carry the meaning at any size. Body text never uses this.
+ */
+@Composable
+fun cappedSp(size: TextUnit, max: Float = 1.3f): TextUnit {
+    val scale = LocalDensity.current.fontScale
+    return if (scale <= max) size else (size.value * max / scale).sp
+}
+
+/** True at the largest font sizes (150 % and up), where rows drop secondary tags to keep names readable. */
+@Composable
+fun largeFont(): Boolean = LocalDensity.current.fontScale >= 1.5f
+
 @Composable
 fun Pill(text: String, color: Color, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     Row(
@@ -84,7 +102,8 @@ fun Pill(text: String, color: Color, modifier: Modifier = Modifier, icon: ImageV
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) { Icon(icon, null, tint = color, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
-        Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        // One line always: at large font sizes a wrapped pill turns into a tall oval that pushes the row apart.
+        Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 

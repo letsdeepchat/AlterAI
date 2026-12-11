@@ -58,6 +58,7 @@ import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.DialerUiState
 import com.altercall.presentation.ui.model.HeaderAction
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.cappedSp
 
 class KeypadActions(
     val onDigit: (String) -> Unit = {},
@@ -258,6 +259,7 @@ private fun NumberAction(icon: ImageVector, label: String, modifier: Modifier, o
     ) {
         Icon(icon, null, tint = AlterColors.Emerald, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, color = AlterColors.Emerald, style = MaterialTheme.typography.labelMedium, maxLines = 2, lineHeight = 13.sp)
+        Text(label, color = AlterColors.Emerald, style = MaterialTheme.typography.labelMedium, fontSize = cappedSp(12.sp), lineHeight = cappedSp(13.sp),
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

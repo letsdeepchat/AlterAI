@@ -66,6 +66,8 @@ import com.altercall.presentation.ui.components.TranscriptBubble
 import com.altercall.presentation.ui.model.InCallPhase
 import com.altercall.presentation.ui.model.InCallUiState
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.cappedSp
+import androidx.compose.ui.text.style.TextOverflow
 
 /** Full-screen in-call + Live Screening Takeover UI. Shown over the lock screen by InCallActivity. */
 @Composable
@@ -215,18 +217,20 @@ private fun RoundAction(icon: ImageVector, label: String, color: Color, onClick:
         Box(Modifier.size(68.dp).clip(CircleShape).background(color).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(icon, label, tint = Color.White, modifier = Modifier.size(30.dp))
         }
-        Spacer(Modifier.height(6.dp)); Text(label, fontSize = 12.sp, color = AlterColors.TextSecondary)
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = cappedSp(12.sp), color = AlterColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun ToggleAction(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(58.dp).clip(CircleShape).background(if (on) AlterColors.TextPrimary else AlterColors.CardHigh).clickable(onClick = onClick),
             contentAlignment = Alignment.Center) {
             Icon(icon, label, tint = if (on) AlterColors.Background else AlterColors.TextPrimary)
         }
-        Spacer(Modifier.height(6.dp)); Text(label, fontSize = 12.sp, color = AlterColors.TextSecondary)
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = cappedSp(12.sp), color = AlterColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -243,10 +247,10 @@ private fun SwipeToAnswer(onAnswer: () -> Unit, onDecline: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("‹ Decline", color = AlterColors.Crimson, fontWeight = FontWeight.SemiBold,
+            Text("‹ Decline", color = AlterColors.Crimson, fontWeight = FontWeight.SemiBold, fontSize = cappedSp(16.sp, 1.1f), maxLines = 1,
                 modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onDecline).padding(8.dp))
             Spacer(Modifier.weight(1f))
-            Text("Answer ›", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold,
+            Text("Answer ›", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold, fontSize = cappedSp(16.sp, 1.1f), maxLines = 1,
                 modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onAnswer).padding(8.dp))
         }
         val tint = when {

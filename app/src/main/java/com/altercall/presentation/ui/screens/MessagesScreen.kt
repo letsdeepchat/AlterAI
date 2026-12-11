@@ -60,6 +60,8 @@ import com.altercall.presentation.ui.model.MessagesFilterUi
 import com.altercall.presentation.ui.model.MessagesUiState
 import com.altercall.presentation.ui.model.ThreadItemUi
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.largeFont
+import com.altercall.presentation.ui.components.cappedSp
 
 class MessagesActions(
     val onFilter: (MessagesFilterUi) -> Unit = {},
@@ -166,7 +168,7 @@ private fun SelectionAction(icon: androidx.compose.ui.graphics.vector.ImageVecto
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = c, modifier = Modifier.size(20.dp))
-        Text(label, color = c, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Text(label, color = c, style = MaterialTheme.typography.labelMedium, fontSize = cappedSp(12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -244,7 +246,8 @@ private fun ThreadRow(t: ThreadItemUi, selecting: Boolean, selected: Boolean, on
                     color = if (spam) AlterColors.TextSecondary else AlterColors.TextPrimary, modifier = Modifier.weight(1f, fill = false),
                 )
                 if (t.favourite) { Spacer(Modifier.width(4.dp)); Icon(Icons.Filled.Star, "Favourite", tint = AlterColors.Amber, modifier = Modifier.size(16.dp)) }
-                labelPill(t.label)?.let { (txt, c) -> Spacer(Modifier.width(6.dp)); Pill(txt, c) }
+                // The avatar already shows the category; at the largest font sizes the tag gives its space to the name.
+                if (!largeFont()) labelPill(t.label)?.let { (txt, c) -> Spacer(Modifier.width(6.dp)); Pill(txt, c, Modifier.widthIn(max = 120.dp)) }
             }
             Text(
                 (if (t.outgoingLast) "You: " else "") + t.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis,

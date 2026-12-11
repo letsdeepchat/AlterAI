@@ -37,6 +37,7 @@ import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.model.TrashItemUi
 import com.altercall.presentation.ui.theme.AlterColors
+import androidx.compose.foundation.layout.FlowRow
 
 class TrashActions(
     val onBack: () -> Unit = {},
@@ -77,12 +78,12 @@ fun RecentlyDeletedScreen(items: List<TrashItemUi>, actions: TrashActions, conte
                             if (t.daysLeft <= 1) "goes today" else "${t.daysLeft} days left",
                         style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted,
                     )
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                    // FlowRow: at large font sizes Restore drops under Delete forever instead of being squeezed.
+                    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
                         TextButton(onClick = { actions.onDeleteForever(t) }) {
                             Icon(Icons.Filled.DeleteForever, null, tint = AlterColors.Crimson); Spacer(Modifier.width(6.dp))
                             Text("Delete forever", color = AlterColors.Crimson)
                         }
-                        Spacer(Modifier.width(6.dp))
                         OutlinedButton(onClick = { actions.onRestore(t) }) {
                             Icon(Icons.Filled.RestoreFromTrash, null); Spacer(Modifier.width(6.dp)); Text("Restore")
                         }

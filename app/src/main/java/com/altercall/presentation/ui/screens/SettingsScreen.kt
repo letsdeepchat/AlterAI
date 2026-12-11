@@ -56,6 +56,7 @@ import com.altercall.presentation.ui.model.SettingsPage
 import com.altercall.presentation.ui.model.SettingsRow
 import com.altercall.presentation.ui.model.settingsRows
 import com.altercall.presentation.ui.theme.AlterColors
+import androidx.compose.foundation.layout.FlowRow
 
 /** Back arrow + title (+ optional trailing actions) used by every pushed screen. */
 @Composable
@@ -216,9 +217,8 @@ private fun QuickResponsesEditor(current: List<String>, onSave: (List<String>) -
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+        FlowRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton(onClick = { items = QuickResponses.DEFAULTS }) { Text("Reset to defaults") }
-            Spacer(Modifier.width(8.dp))
             androidx.compose.material3.Button(onClick = { onSave(QuickResponses.sanitize(items)) }, enabled = dirty) { Text("Save") }
         }
     }

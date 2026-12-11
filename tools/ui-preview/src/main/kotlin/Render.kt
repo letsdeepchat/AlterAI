@@ -42,9 +42,11 @@ import com.altercall.presentation.ui.theme.AlterTheme
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 
-private const val W_DP = 412
+// Accessibility checks: PREVIEW_WIDTH_DP=360 PREVIEW_FONT_SCALE=2 render a small phone with the largest font.
+private val W_DP = System.getenv("PREVIEW_WIDTH_DP")?.toIntOrNull() ?: 412
 private const val H_DP = 915
 private const val DENSITY = 2.5f
+private val FONT_SCALE = System.getenv("PREVIEW_FONT_SCALE")?.toFloatOrNull() ?: 1f
 
 fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
@@ -55,7 +57,7 @@ fun main(args: Array<String>) {
         shots().filter { it.first in tall }.map { Triple(it.first + "_full", it.second, tall.getValue(it.first)) }
     jobs.filter { only == null || it.first.startsWith(only) }.forEach { (name, content, hDp) ->
         ImageComposeScene(
-            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(), density = Density(DENSITY),
+            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(), density = Density(DENSITY, FONT_SCALE),
         ) {
             AlterTheme { Box(Modifier.fillMaxSize().androidStatusBarPadding()) { content() } }
         }.use { scene ->
