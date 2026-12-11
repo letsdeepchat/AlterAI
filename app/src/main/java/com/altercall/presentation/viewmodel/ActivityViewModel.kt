@@ -1,19 +1,29 @@
 package com.altercall.presentation.viewmodel
 
+import android.media.AudioAttributes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.altercall.ai.tts.VoiceCatalog
+import com.altercall.ai.tts.VoiceOutput
+import com.altercall.ai.tts.VoiceOutputFactory
+import com.altercall.ai.tts.VoiceStyle
 import com.altercall.data.local.CallRecordEntity
 import com.altercall.data.prefs.SettingsRepository
-import com.altercall.data.repository.ActivityFilter
 import com.altercall.data.repository.CallLogRepository
 import com.altercall.data.repository.RuleRepository
+import com.altercall.domain.CallDirection
+import com.altercall.domain.CallOutcome
 import com.altercall.domain.RuleType
+import com.altercall.domain.Speaker
 import com.altercall.presentation.ui.model.ActivityFilterUi
 import com.altercall.presentation.ui.model.ActivityUiState
 import com.altercall.presentation.ui.model.CallItemUi
 import com.altercall.presentation.ui.model.TurnUi
+import com.altercall.presentation.ui.model.matchesCallFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,54 +31,112 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
+/** Dialer call history: filters, search, expanded row, transcript, and Recordings playback. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ActivityViewModel @Inject constructor(
     private val calls: CallLogRepository,
     private val rules: RuleRepository,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
+    private val voices: VoiceOutputFactory,
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(ActivityFilterUi.ALL)
     private val expanded = MutableStateFlow<Long?>(null)
-    /** Unlock lasts for this ViewModel's lifetime (i.e. until the app leaves the Activity tab's back stack). */
+    /** Unlock lasts for this ViewModel's lifetime (i.e. until the app leaves the Dialer's back stack). */
     private val unlocked = MutableStateFlow(false)
     private val query = MutableStateFlow("")
+    private val playing = MutableStateFlow<Long?>(null)
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
 
-    private val items = combine(filter.flatMapLatest { f -> calls.observe(f.toRepo()) }, query) { list, q ->
+    private val all = calls.observeAll().map { list -> list.map { it.toUi() } }
+
+    private val items = combine(all, filter, query) { list, f, q ->
         val needle = q.trim().lowercase()
-        list.map { it.toUi() }.filter { needle.isEmpty() || it.title.lowercase().contains(needle) || it.number?.contains(needle) == true }
+        val digits = needle.filter(Char::isDigit)
+        list.filter { matchesCallFilter(it, f) }.filter {
+            needle.isEmpty() || it.title.lowercase().contains(needle) || (digits.length >= 3 && it.number?.filter(Char::isDigit)?.contains(digits) == true)
+        }
     }
     private val transcript = expanded.flatMapLatest { id -> if (id == null) flowOf(emptyList()) else calls.observeTranscript(id) }
         .map { turns -> turns.map { TurnUi(it.speaker, it.text, TIME.format(Date(it.atMs)), it.intent) } }
 
     val state: StateFlow<ActivityUiState> = combine(
-        combine(filter, query) { f, q -> f to q }, items, expanded, transcript,
-        combine(settings.settings, unlocked) { s, u -> s.biometricLock && !u },
-    ) { (f, q), i, e, t, locked ->
-        ActivityUiState(f, i, e, if (locked) emptyList() else t, locked, q)
+        combine(filter, query, playing) { f, q, p -> Triple(f, q, p) }, combine(items, all) { i, a -> i to a }, expanded, transcript,
+        combine(settings.settings, unlocked) { s, u -> (s.biometricLock && !u) to s.showSpamId },
+    ) { (f, q, p), (i, a), e, t, (locked, showSpam) ->
+        ActivityUiState(
+            filter = f, items = i, expandedId = e, transcript = if (locked) emptyList() else t, vaultLocked = locked, query = q,
+            playingId = p, showSpamId = showSpam,
+            missedCount = a.count { it.outcome == CallOutcome.MISSED && it.direction != CallDirection.OUTGOING && isToday(it.startedAt) },
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityUiState())
 
     fun setFilter(f: ActivityFilterUi) { filter.value = f }
     fun setQuery(q: String) { query.value = q }
     fun toggle(id: Long) { expanded.value = if (expanded.value == id) null else id }
     fun markUnlocked() { unlocked.value = true }
-    fun allow(item: CallItemUi) = item.number?.let { n -> viewModelScope.launch { rules.remove(RuleType.BLOCK, n); rules.add(RuleType.ALLOW, n, "Allowed from Recents") } }
-    fun block(item: CallItemUi) = item.number?.let { n -> viewModelScope.launch { rules.remove(RuleType.ALLOW, n); rules.add(RuleType.BLOCK, n, "Blocked from Recents") } }
-
-    private fun ActivityFilterUi.toRepo() = when (this) {
-        ActivityFilterUi.ALL -> ActivityFilter.ALL
-        ActivityFilterUi.NON_SPAM -> ActivityFilter.NON_SPAM
-        ActivityFilterUi.SPAM -> ActivityFilter.SPAM
-        ActivityFilterUi.RECORDINGS -> ActivityFilter.RECORDINGS
+    fun allow(item: CallItemUi) = item.number?.let { n ->
+        viewModelScope.launch { rules.remove(RuleType.BLOCK, n); rules.add(RuleType.ALLOW, n, "Allowed from call history"); _events.send("$n will always ring") }
     }
+    fun block(item: CallItemUi) = item.number?.let { n ->
+        viewModelScope.launch { rules.remove(RuleType.ALLOW, n); rules.add(RuleType.BLOCK, n, "Blocked from call history"); _events.send("$n is blocked for calls and texts") }
+    }
+
+    // ── Recordings: replay a screened conversation from its transcript ──────────────────────
+    private var playJob: Job? = null
+    private var playOut: VoiceOutput? = null
+
+    /**
+     * Android doesn't let Callion record call audio, so a "recording" is replayed from the saved
+     * transcript: the AI's lines in the screening voice, the caller's in a contrasting voice. The same
+     * HybridVoiceOutput path as Rules › Preview (USAGE_ASSISTANT, with its system-voice fallback).
+     */
+    fun togglePlay(item: CallItemUi) {
+        if (playing.value == item.id) { stopPlayback(); return }
+        stopPlayback()
+        if (state.value.vaultLocked) { viewModelScope.launch { _events.send("Unlock the transcript first: tap the call, then Unlock") }; return }
+        playJob = viewModelScope.launch {
+            val turns = runCatching { calls.transcript(item.id) }.getOrDefault(emptyList()).filter { it.speaker != Speaker.SYSTEM && it.text.isNotBlank() }
+            if (turns.isEmpty()) { _events.send("No conversation was saved for this call"); return@launch }
+            playing.value = item.id
+            val s = settings.current()
+            val aiVoice = VoiceCatalog.byId(s.voiceId)
+            val callerVoice = contrastingVoice(aiVoice)
+            var current: Pair<VoiceStyle, Float> = aiVoice to s.speechRate
+            val out = voices.create { current }.also { playOut = it }
+            try {
+                if (!out.prepare(AudioAttributes.USAGE_ASSISTANT)) { _events.send("No voice available on this device"); return@launch }
+                for (t in turns) {
+                    current = if (t.speaker == Speaker.AI) aiVoice to s.speechRate else callerVoice to 1.0f
+                    if (!out.speak(t.text)) break
+                }
+            } finally {
+                out.release(); playOut = null
+                if (playing.value == item.id) playing.value = null
+            }
+        }
+    }
+
+    private fun stopPlayback() {
+        playOut?.stop(); playJob?.cancel(); playJob = null; playing.value = null
+    }
+
+    override fun onCleared() { playOut?.stop(); super.onCleared() }
+
+    private fun contrastingVoice(ai: VoiceStyle): VoiceStyle =
+        VoiceCatalog.SELECTABLE.firstOrNull { it.family == ai.family && it.male != ai.male && it.accent == ai.accent }
+            ?: VoiceCatalog.SELECTABLE.firstOrNull { it.male != ai.male } ?: ai
 
     private fun CallRecordEntity.toUi() = CallItemUi(
         id = id,
@@ -77,11 +145,29 @@ class ActivityViewModel @Inject constructor(
         timeLabel = WHEN.format(Date(startedAt)),
         decision = decision, outcome = outcome, riskScore = riskScore, intent = intent,
         reason = topReason, summary = summary,
-        durationLabel = durationMs.takeIf { it > 0 }?.let { "${it / 60_000}m ${(it / 1000) % 60}s" },
+        durationLabel = durationMs.takeIf { it >= 1000 }?.let { formatDuration(it) },
+        direction = direction,
+        isContact = displayName != null,
+        shortTime = MessagesViewModel.timeLabel(startedAt),
+        startedAt = startedAt,
     )
 
-    private companion object {
-        val TIME = SimpleDateFormat("h:mm:ss", Locale.getDefault())
-        val WHEN = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+    companion object {
+        private val TIME = SimpleDateFormat("h:mm:ss", Locale.getDefault())
+        private val WHEN = SimpleDateFormat("EEE, MMM d, h:mm a", Locale.getDefault())
+
+        fun formatDuration(ms: Long): String {
+            val s = ms / 1000
+            return when {
+                s < 60 -> "${s}s"
+                s < 3600 -> "${s / 60}m ${s % 60}s"
+                else -> "${s / 3600}h ${(s % 3600) / 60}m"
+            }
+        }
+
+        fun isToday(at: Long, now: Calendar = Calendar.getInstance()): Boolean {
+            val c = Calendar.getInstance().apply { timeInMillis = at }
+            return c.get(Calendar.YEAR) == now.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+        }
     }
 }

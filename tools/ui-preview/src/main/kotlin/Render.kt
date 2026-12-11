@@ -42,18 +42,22 @@ import com.altercall.presentation.ui.theme.AlterTheme
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 
-private const val W_DP = 412
+// Accessibility checks: PREVIEW_WIDTH_DP=360 PREVIEW_FONT_SCALE=2 render a small phone with the largest font.
+private val W_DP = System.getenv("PREVIEW_WIDTH_DP")?.toIntOrNull() ?: 412
 private const val H_DP = 915
 private const val DENSITY = 2.5f
+private val FONT_SCALE = System.getenv("PREVIEW_FONT_SCALE")?.toFloatOrNull() ?: 1f
 
 fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
-    val tall = mapOf("07_shield" to 1680, "10_rules" to 1730, "11_vault_simulator" to 1400)
+    val tall = mapOf("07_shield" to 1680, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
+    // Optional second argument: only render shots whose name starts with it (e.g. "2" or "18_").
+    val only = args.getOrNull(1)
     val jobs = shots().map { Triple(it.first, it.second, H_DP) } +
         shots().filter { it.first in tall }.map { Triple(it.first + "_full", it.second, tall.getValue(it.first)) }
-    jobs.forEach { (name, content, hDp) ->
+    jobs.filter { only == null || it.first.startsWith(only) }.forEach { (name, content, hDp) ->
         ImageComposeScene(
-            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(), density = Density(DENSITY),
+            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(), density = Density(DENSITY, FONT_SCALE),
         ) {
             AlterTheme { Box(Modifier.fillMaxSize().androidStatusBarPadding()) { content() } }
         }.use { scene ->
@@ -77,6 +81,13 @@ private val sampleCalls = listOf(
     CallItemUi(4, "Mom", "+91 98765 43210", "Today 9:12 AM", ScreeningDecision.ALLOW, CallOutcome.ALLOWED, 0.0, null, "Saved contact", null, "6m 40s"),
     CallItemUi(5, "Hidden number", null, "Yesterday 7:48 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_REJECTED, 0.52, CallerIntent.SILENCE, "Caller ID hidden (restricted)", "Dead air for 6 s — robocall pattern", "0m 15s"),
     CallItemUi(6, "+91 140 222 3344", "+91 140 222 3344", "Yesterday 4:02 PM", ScreeningDecision.BLOCK, CallOutcome.BLOCKED, 1.0, null, "Blocked series +91140", null),
+).map { it.copy(shortTime = it.timeLabel.substringAfter(' '), isContact = it.title == "Mom") } + listOf(
+    CallItemUi(7, "Arjun Mehta", "+91 98765 40021", "Today 8:40 AM", ScreeningDecision.ALLOW, CallOutcome.MISSED, 0.0, null, "Saved contact", null,
+        isContact = true, shortTime = "8:40 AM"),
+    CallItemUi(8, "Priya (Clinic)", "+91 98111 22233", "Today 8:02 AM", ScreeningDecision.ALLOW, CallOutcome.ALLOWED, 0.0, null, "Outgoing call", null, "2m 05s",
+        direction = com.altercall.domain.CallDirection.OUTGOING, isContact = true, shortTime = "8:02 AM"),
+    CallItemUi(9, "+91 80 4567 1200", "+91 80 4567 1200", "Yesterday 6:15 PM", ScreeningDecision.ALLOW, CallOutcome.DECLINED, 0.08, null, "Caller ID not verified", null,
+        shortTime = "Yesterday"),
 )
 
 private val transcript = listOf(
@@ -165,24 +176,146 @@ private val shieldState = ShieldUiState(
     readiness = readiness, blockedToday = 7, screenedToday = 3, totalToday = 15, spamTextsToday = 4,
 )
 
-private fun shots(): List<Pair<String, @Composable () -> Unit>> = listOf(
+
+private val samplePeople = listOf(
+    ContactUi(1, "Aarav Shah", "+91 98200 11223"), ContactUi(2, "Arjun Mehta", "+91 98765 40021"),
+    ContactUi(3, "Deepa Iyer", "+91 99000 31415"), ContactUi(4, "Mom", "+91 98765 43210"),
+    ContactUi(5, "Priya (Clinic)", "+91 98111 22233"), ContactUi(6, "Rahul Verma", "+91 98450 77881"),
+    ContactUi(7, "Sneha Kapoor", "+91 97300 55002"),
+)
+
+private val sampleContactRows = listOf(
+    ContactRowUi(4, "Mom", "+91 98765 43210", null, null, null, true),
+    ContactRowUi(1, "Aarav Shah", "+91 98200 11223", "aarav@example.com", "Infosys", null, false),
+    ContactRowUi(2, "Arjun Mehta", "+91 98765 40021", null, null, null, true),
+    ContactRowUi(3, "Deepa Iyer", null, "deepa.iyer@example.com", null, null, false),
+    ContactRowUi(8, "HDFC Bank Helpdesk", "1800 202 6161", null, "HDFC Bank", null, false),
+    ContactRowUi(5, "Priya (Clinic)", "+91 98111 22233", null, "Rao Clinic", null, false),
+    ContactRowUi(6, "Rahul Verma", "+91 98450 77881", "rahul@example.com", null, null, false),
+)
+
+private val settingsState = CallSettingsUi(
+    blockedCount = 3, callCount = 42, appVersion = "1.0.6", homeCountry = "91", voicemailNumber = "+91 98765 00000",
+    smsRoleHeld = true, spamTexts = 12,
+)
+
+private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
+    "16_messages_select" to {
+        MainScaffold(Tab.MESSAGES, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            MessagesScreen(MessagesUiState(threads = sampleThreads.mapIndexed { i, t -> t.copy(favourite = i == 0) }, roleHeld = true, totalUnread = 4,
+                spamCount = 2, scheduledCount = 1, favouriteCount = 1, selecting = true, selected = setOf("+919876543210", "AX-AMAZON")), MessagesActions(), menu, p)
+        }
+    },
+    "17_new_message" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            ThreadScreen(ThreadUiState(isNew = true, recipients = samplePeople.take(2), draft = "Team dinner moved to 8:30 tonight!"), ThreadActions(), p)
+        }
+    },
+    "18_picker_contacts" to {
+        Surface(color = AlterColors.Card, modifier = Modifier.fillMaxSize().padding(top = 60.dp)) {
+            ContactPickerContent(ContactPickerUi(contacts = samplePeople, total = samplePeople.size, loading = false,
+                selected = setOf("+91 98765 40021", "+91 99000 31415")), ThreadActions())
+        }
+    },
+    "19_picker_groups" to {
+        Surface(color = AlterColors.Card, modifier = Modifier.fillMaxSize().padding(top = 60.dp)) {
+            ContactPickerContent(ContactPickerUi(contacts = samplePeople, total = samplePeople.size, loading = false, tab = PickerTab.GROUPS,
+                selected = setOf("+91 98765 40021"), groups = listOf(
+                    ContactGroupUi("app:1", "Family", samplePeople.filter { it.name in setOf("Mom", "Deepa Iyer") }),
+                    ContactGroupUi("app:2", "Badminton club", samplePeople.drop(3)),
+                    ContactGroupUi("device:7", "Coworkers", samplePeople.take(3), deviceLabel = true),
+                )), ThreadActions())
+        }
+    },
+    "20_contacts" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+            ContactsScreen(ContactsUiState(contacts = sampleContactRows, total = sampleContactRows.size, loading = false), ContactsActions(), p)
+        }
+    },
+    "21_contacts_filtered" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+            val f = setOf(ContactKindFilter.COMPANY)
+            ContactsScreen(ContactsUiState(filters = f, contacts = filterContactRows(sampleContactRows, "", f), total = sampleContactRows.size, loading = false), ContactsActions(), p)
+        }
+    },
+    "22_contact_detail" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+            ContactDetailScreen(ContactDetailUi(1, "Aarav Shah", "Infosys", "Product manager", null, true,
+                listOf(LabeledValueUi("Mobile", "+91 98200 11223"), LabeledValueUi("Work", "+91 80 4116 0000")),
+                listOf(LabeledValueUi("Work", "aarav@example.com")), listOf("Google · deep@gmail.com"), loading = false), ContactDetailActions(), p)
+        }
+    },
+    "23_new_contact" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+            NewContactScreen(NewContactUi(first = "Ravi", phone = "+91 98201 44120", accounts = listOf(
+                AccountUi("com.google|deep@gmail.com", "Google · deep@gmail.com"), AccountUi("device", "Phone (this device only)"),
+            ), accountKey = "com.google|deep@gmail.com"), NewContactActions(), p)
+        }
+    },
+    "24_settings" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p -> SettingsScreen(SettingsPage.MAIN, settingsState, SettingsActions(), p) }
+    },
+    "25_settings_caller_id" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p -> SettingsScreen(SettingsPage.CALLER_ID, settingsState, SettingsActions(), p) }
+    },
+    "26_settings_quick_responses" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p -> SettingsScreen(SettingsPage.QUICK_RESPONSES, settingsState, SettingsActions(), p) }
+    },
+    "27_block_filter" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            BlockFilterScreen(listOf(
+                BlockedNumberUi(1, "+91140", "Telemarketing series (TRAI 140)", true),
+                BlockedNumberUi(2, "+14155550199", "Spoofed IRS caller", false),
+                BlockedNumberUi(3, "+919988776655", null, false),
+            ), 12, "Balanced", BlockFilterActions(), p)
+        }
+    },
+    "28_recently_deleted" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            RecentlyDeletedScreen(listOf(
+                TrashItemUi("JM-OFFERS", "JM-OFFERS", "Flat 60% OFF on everything! Shop now…", 4, "Yesterday", 29),
+                TrashItemUi("+919811122233", "Priya (Clinic)", "Confirmed for Thursday 4 PM, thanks!", 12, "Dec 2", 21),
+            ), TrashActions(), p)
+        }
+    },
+    "29_messages_settings" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p -> SettingsScreen(SettingsPage.MESSAGES, settingsState, SettingsActions(), p) }
+    },
+    "30_recordings" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            DialerHomeScreen(
+                false, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.RECORDINGS, sampleCalls.filter { matchesCallFilter(it, ActivityFilterUi.RECORDINGS) }, playingId = 1), RecentsActions(), menu, p,
+            )
+        }
+    },
+    "31_incoming_swipe" to {
+        InCallScreen(InCallUiState(label = "+91 80 4567 1200", number = "+91 80 4567 1200", phase = InCallPhase.RINGING, riskScore = 0.31,
+            reason = "Caller ID not verified", gesture = com.altercall.domain.AnswerGesture.SWIPE,
+            quickResponses = com.altercall.domain.QuickResponses.DEFAULTS), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+)
+
+private fun shots(): List<Pair<String, @Composable () -> Unit>> = baseShots() + newShots()
+
+private fun baseShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     "00_disclosure" to { ProminentDisclosure({}, {}) },
     "01_dialer" to {
         MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
             DialerHomeScreen(
-                DialerMode.KEYPAD, {}, false, {},
+                true, {}, false, {},
                 DialerUiState(input = "98765 4", query = "", contacts = listOf(
                     ContactUi(1, "Mom", "+91 98765 43210"), ContactUi(2, "Arjun Mehta", "+91 98765 40021"),
                 )), KeypadActions(),
-                ActivityUiState(), RecentsActions(), menu, p,
+                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, missedCount = 1), RecentsActions(), menu, p,
             )
         }
     },
     "02_recents" to {
         MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
             DialerHomeScreen(
-                DialerMode.RECENTS, {}, false, {}, DialerUiState(), KeypadActions(),
-                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, expandedId = 1, transcript = transcript), RecentsActions(), menu, p,
+                false, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, expandedId = 1, transcript = transcript, missedCount = 1), RecentsActions(), menu, p,
             )
         }
     },

@@ -3,9 +3,17 @@ package com.altercall.presentation
 import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
+import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import android.text.format.DateFormat
+import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
@@ -13,6 +21,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -31,46 +42,92 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.altercall.presentation.ui.model.DialerMode
+import com.altercall.presentation.ui.components.LocalPhotoLoader
+import com.altercall.presentation.ui.components.PhotoLoader
 import com.altercall.presentation.ui.model.HeaderAction
+import com.altercall.presentation.ui.model.MessagesFilterUi
+import com.altercall.presentation.ui.model.SettingId
+import com.altercall.presentation.ui.model.SettingsPage
 import com.altercall.presentation.ui.model.Tab
+import com.altercall.presentation.ui.screens.BlockFilterActions
+import com.altercall.presentation.ui.screens.BlockFilterScreen
+import com.altercall.presentation.ui.screens.ContactDetailActions
+import com.altercall.presentation.ui.screens.ContactDetailScreen
+import com.altercall.presentation.ui.screens.ContactsActions
+import com.altercall.presentation.ui.screens.ContactsScreen
 import com.altercall.presentation.ui.screens.DialerHomeScreen
 import com.altercall.presentation.ui.screens.KeypadActions
 import com.altercall.presentation.ui.screens.MainScaffold
 import com.altercall.presentation.ui.screens.MessagesActions
 import com.altercall.presentation.ui.screens.MessagesScreen
+import com.altercall.presentation.ui.screens.NewContactActions
+import com.altercall.presentation.ui.screens.NewContactScreen
+import com.altercall.presentation.ui.screens.RecentlyDeletedScreen
 import com.altercall.presentation.ui.screens.RecentsActions
 import com.altercall.presentation.ui.screens.RulesScreen
+import com.altercall.presentation.ui.screens.SettingsActions
+import com.altercall.presentation.ui.screens.SettingsScreen
 import com.altercall.presentation.ui.screens.ShieldScreen
 import com.altercall.presentation.ui.screens.ThreadActions
 import com.altercall.presentation.ui.screens.ThreadScreen
+import com.altercall.presentation.ui.screens.TrashActions
 import com.altercall.presentation.ui.screens.VaultScreen
 import com.altercall.presentation.ui.screens.VoiceActions
 import com.altercall.presentation.viewmodel.ActivityViewModel
+import com.altercall.presentation.viewmodel.ContactDetailViewModel
+import com.altercall.presentation.viewmodel.ContactEvent
+import com.altercall.presentation.viewmodel.ContactsViewModel
 import com.altercall.presentation.viewmodel.DialerViewModel
 import com.altercall.presentation.viewmodel.MessagesViewModel
+import com.altercall.presentation.viewmodel.NewContactViewModel
 import com.altercall.presentation.viewmodel.RulesViewModel
+import com.altercall.presentation.viewmodel.SettingsViewModel
 import com.altercall.presentation.viewmodel.ShieldViewModel
 import com.altercall.presentation.viewmodel.ThreadViewModel
 import com.altercall.presentation.viewmodel.VaultViewModel
 import com.altercall.security.BiometricGate
 import com.altercall.security.SecureScreen
 import com.altercall.telecom.AppRole
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 private const val THREAD = "thread"
 private const val THREAD_ROUTE = "$THREAD?key={key}&to={to}&body={body}"
+private const val CONTACTS = "contacts"
+private const val CONTACTS_ROUTE = "$CONTACTS?add={add}"
+private const val CONTACT = "contact"
+private const val CONTACT_ROUTE = "$CONTACT/{id}"
+private const val CONTACT_NEW = "contact_new"
+private const val CONTACT_NEW_ROUTE = "$CONTACT_NEW?number={number}"
+private const val SETTINGS = "settings"
+private const val SETTINGS_ROUTE = "$SETTINGS?page={page}"
+private const val BLOCK_FILTER = "msg_block"
+private const val TRASH = "msg_trash"
 
 private fun threadRoute(key: String? = null, to: String? = null, body: String? = null) = buildString {
     append(THREAD).append('?')
     append(listOfNotNull(key?.let { "key=" + Uri.encode(it) }, to?.let { "to=" + Uri.encode(it) }, body?.let { "body=" + Uri.encode(it) }).joinToString("&"))
 }
 
+private fun contactsRoute(add: String? = null) = if (add == null) CONTACTS else "$CONTACTS?add=" + Uri.encode(add)
+private fun newContactRoute(number: String? = null) = if (number.isNullOrBlank()) CONTACT_NEW else "$CONTACT_NEW?number=" + Uri.encode(number)
+private fun settingsRoute(page: SettingsPage = SettingsPage.MAIN) = "$SETTINGS?page=${page.name}"
+
+/** Settings rows that open another page of the hub. */
+private val PAGE_FOR = mapOf(
+    SettingId.CALLER_ID to SettingsPage.CALLER_ID, SettingId.ACCESSIBILITY to SettingsPage.ACCESSIBILITY,
+    SettingId.ASSISTED to SettingsPage.ASSISTED_DIALING, SettingId.RECORDING to SettingsPage.CALL_RECORDING,
+    SettingId.DISPLAY to SettingsPage.DISPLAY, SettingId.QUICK to SettingsPage.QUICK_RESPONSES,
+    SettingId.SOUNDS to SettingsPage.SOUNDS, SettingId.VOICEMAIL to SettingsPage.VOICEMAIL, SettingId.HELP to SettingsPage.HELP,
+)
+
 /**
  * Five state-preserving tabs, left to right: Messages · Shield · Dialer (centre, start) · Rules · Vault.
  * startDestination is DIALER and the selected-tab fallback is DIALER, so on cold launch the
  * bottom bar highlights Dialer on the very first frame (no Shield → Dialer flicker).
+ * Sub-screens (a conversation, contacts, settings, Block & filter, Recently deleted) hide the bar.
  */
 @Composable
 fun AppNavHost(activity: MainActivity) {
@@ -79,7 +136,8 @@ fun AppNavHost(activity: MainActivity) {
     val route = entry?.destination?.route
     val current = when {
         route == null -> Tab.DIALER
-        route.startsWith(THREAD) -> Tab.MESSAGES
+        route.startsWith(THREAD) || route == BLOCK_FILTER || route == TRASH -> Tab.MESSAGES
+        route.startsWith(SETTINGS) && entry?.arguments?.getString("page") == SettingsPage.MESSAGES.name -> Tab.MESSAGES
         else -> Tab.entries.firstOrNull { it.name == route } ?: Tab.DIALER
     }
     fun go(t: Tab) = nav.navigate(t.name) {
@@ -88,10 +146,29 @@ fun AppNavHost(activity: MainActivity) {
     }
 
     val snackbar = remember { SnackbarHostState() }
+    // Toasts outlive the screen that sent them (e.g. "Moved to Recently deleted" while the thread closes).
+    val appScope = rememberCoroutineScope()
+    fun toast(text: String) { appScope.launch { snackbar.showSnackbar(text) } }
+
     val main: MainViewModel = hiltViewModel()
     val unread by main.unread.collectAsStateWithLifecycle()
     val requestRole = rememberRoleFlow(activity, main.roles, snackbar) { main.refresh() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { main.refresh() }
+
+    // One CALL_PHONE request for every "call this number" outside the keypad.
+    var pendingCall by remember { mutableStateOf<String?>(null) }
+    val callPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val n = pendingCall; pendingCall = null
+        if (ok && n != null) main.call(n) else if (!ok) toast("Callion needs the phone permission to place calls")
+    }
+    fun call(number: String) { if (!main.call(number)) { pendingCall = number; callPermission.launch(Manifest.permission.CALL_PHONE) } }
+
+    fun open(intent: Intent, fallback: Intent? = null) {
+        try { activity.startActivity(intent) } catch (_: ActivityNotFoundException) {
+            fallback?.let { runCatching { activity.startActivity(it) }.onFailure { toast("This phone has no screen for that") } } ?: toast("This phone has no screen for that")
+        } catch (_: SecurityException) { toast("Android didn't allow opening that screen") }
+    }
+    fun share(text: String, title: String) = open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), title))
 
     // Deep links from other apps / notifications.
     LaunchedEffect(activity.pendingDial) { if (activity.pendingDial != null) go(Tab.DIALER) }
@@ -113,9 +190,20 @@ fun AppNavHost(activity: MainActivity) {
         HeaderAction("Privacy audit") { go(Tab.VAULT) },
     )
 
+    // Contact photos: decoded on demand from the contacts provider, cached in memory only.
+    val photoLoader = remember {
+        val cache = LruCache<String, ImageBitmap>(96)
+        PhotoLoader { uri ->
+            cache.get(uri) ?: withContext(Dispatchers.IO) {
+                runCatching { activity.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) }?.asImageBitmap() }.getOrNull()
+            }?.also { cache.put(uri, it) }
+        }
+    }
+
+    CompositionLocalProvider(LocalPhotoLoader provides photoLoader) {
     MainScaffold(
         selected = current, onSelect = ::go, snackbarHostState = snackbar,
-        showBottomBar = route?.startsWith(THREAD) != true,
+        showBottomBar = route == null || Tab.entries.any { it.name == route },
         badges = mapOf(Tab.MESSAGES to unread),
     ) { padding ->
         NavHost(nav, startDestination = Tab.DIALER.name) {
@@ -125,60 +213,96 @@ fun AppNavHost(activity: MainActivity) {
                 val keypad by dvm.state.collectAsStateWithLifecycle()
                 val recents by avm.state.collectAsStateWithLifecycle()
                 val needPerm by dvm.needsCallPermission.collectAsStateWithLifecycle()
-                var mode by rememberSaveable { mutableStateOf(DialerMode.KEYPAD) }
+                var keypadOpen by rememberSaveable { mutableStateOf(true) }
                 var searching by rememberSaveable { mutableStateOf(false) }
+                var confirmClear by remember { mutableStateOf(false) }
+                val svm: SettingsViewModel = hiltViewModel()
                 val scope = rememberCoroutineScope()
                 val callPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) dvm.call() }
                 LaunchedEffect(needPerm) { if (needPerm) { dvm.needsCallPermission.value = false; callPerm.launch(Manifest.permission.CALL_PHONE) } }
-                LaunchedEffect(activity.pendingDial) { activity.pendingDial?.let { dvm.prefill(it); mode = DialerMode.KEYPAD; activity.pendingDial = null } }
-                if (mode == DialerMode.RECENTS) SecureScreen() // transcripts on screen → no screenshots / recents thumbnail
+                LaunchedEffect(activity.pendingDial) { activity.pendingDial?.let { dvm.prefill(it); keypadOpen = true; activity.pendingDial = null } }
+                LaunchedEffect(Unit) { avm.events.collect { toast(it) } }
+                LaunchedEffect(Unit) { svm.events.collect { toast(it) } }
+                // A transcript is on screen only while a call is expanded: no screenshots / recents thumbnail then.
+                if (recents.expandedId != null) SecureScreen()
                 DialerHomeScreen(
-                    mode = mode, onMode = { mode = it; searching = false; dvm.query(""); avm.setQuery("") },
+                    keypadOpen = keypadOpen, onKeypadOpen = { keypadOpen = it },
                     searching = searching,
                     onSearchToggle = { searching = !searching; if (!searching) { dvm.query(""); avm.setQuery("") } },
                     keypad = keypad,
                     keypadActions = KeypadActions(
-                        onDigit = { dvm.digit(it) }, onLongZero = dvm::longZero, onBackspace = dvm::backspace, onCall = dvm::call,
-                        onQuery = dvm::query, onPickContact = { dvm.pick(it); searching = false; dvm.query("") },
+                        onDigit = { dvm.digit(it) }, onLongZero = dvm::longZero, onBackspace = dvm::backspace, onClear = dvm::clear,
+                        onCall = dvm::call, onQuery = dvm::query, onPickContact = { dvm.pick(it); searching = false; dvm.query("") },
+                        onCreateContact = { nav.navigate(newContactRoute(it)) },
+                        onAddToContact = { nav.navigate(contactsRoute(add = it)) },
+                        onSendMessage = { nav.navigate(threadRoute(to = it)) },
+                        onVoicemail = dvm::voicemail,
+                        onOpenContacts = { nav.navigate(contactsRoute()) },
                     ),
                     recents = recents,
                     recentsActions = RecentsActions(
                         onFilter = avm::setFilter, onQuery = avm::setQuery, onToggle = avm::toggle,
                         onUnlock = { scope.launch { if (!BiometricGate.isAvailable(activity) || BiometricGate.authenticate(activity)) avm.markUnlocked() } },
                         onAllow = { avm.allow(it) }, onBlock = { avm.block(it) },
+                        onCallBack = { it.number?.let(dvm::callNumber) },
+                        onMessage = { it.number?.let { n -> nav.navigate(threadRoute(to = n)) } },
+                        onAddContact = { nav.navigate(newContactRoute(it.number)) },
+                        onPlay = { avm.togglePlay(it) },
                     ),
-                    menu = listOf(HeaderAction("Call history") { mode = DialerMode.RECENTS }) + sharedMenu +
-                        HeaderAction("Test the AI screener") { go(Tab.VAULT) },
+                    menu = listOf(
+                        HeaderAction("Contacts") { nav.navigate(contactsRoute()) },
+                        HeaderAction("Settings") { nav.navigate(settingsRoute()) },
+                        HeaderAction("Blocked numbers") { nav.navigate(BLOCK_FILTER) },
+                    ) + sharedMenu + HeaderAction("Test the AI screener") { go(Tab.VAULT) } +
+                        HeaderAction("Clear call history", destructive = true) { confirmClear = true },
                     contentPadding = padding,
+                )
+                if (confirmClear) AlertDialog(
+                    onDismissRequest = { confirmClear = false },
+                    title = { Text("Clear call history?") },
+                    text = { Text("Every call in Callion's history and its screening transcript is deleted from this phone.") },
+                    confirmButton = { TextButton(onClick = { confirmClear = false; svm.action(SettingId.CLEAR_HISTORY) }) { Text("Clear") } },
+                    dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
                 )
             }
             composable(Tab.MESSAGES.name) {
                 SecureScreen()
                 val vm: MessagesViewModel = hiltViewModel()
                 val state by vm.state.collectAsStateWithLifecycle()
-                var confirmDeleteSpam by remember { mutableStateOf(false) }
+                var confirmDelete by remember { mutableStateOf(false) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshRole() }
-                LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                BackHandler(enabled = state.selecting) { vm.exitSelection() }
                 MessagesScreen(
                     state,
                     MessagesActions(
                         onFilter = vm::setFilter, onQuery = vm::setQuery, onSearchToggle = vm::toggleSearch,
                         onOpen = { nav.navigate(threadRoute(key = it.key)) }, onCompose = { nav.navigate(threadRoute()) },
                         onSetDefault = { requestRole(AppRole.SMS) }, onImport = { vm.importExisting() },
+                        onLongPress = { vm.startSelection(it.key) }, onToggleSelect = vm::toggleSelected, onSelectAll = vm::selectAll,
+                        onExitSelection = vm::exitSelection, onDeleteSelected = { confirmDelete = true },
+                        onMarkReadSelected = { vm.markSelectedRead() }, onMarkUnreadSelected = { vm.markSelectedUnread() },
+                        onFavouriteSelected = { vm.favouriteSelected() },
                     ),
                     menu = listOf(
+                        HeaderAction("Edit / Manage") { vm.startSelection() },
+                        HeaderAction("Favourites") {
+                            if (state.favouriteCount == 0) toast("No favourites yet: touch and hold a conversation, then tap the star")
+                            else vm.setFilter(MessagesFilterUi.FAVOURITES)
+                        },
+                        HeaderAction("Block & filter") { nav.navigate(BLOCK_FILTER) },
+                        HeaderAction("Recently deleted") { nav.navigate(TRASH) },
+                        HeaderAction("Settings") { nav.navigate(settingsRoute(SettingsPage.MESSAGES)) },
                         HeaderAction("Mark all as read") { vm.markAllRead() },
-                        HeaderAction("Import from Android SMS store") { vm.importExisting() },
-                        HeaderAction("Copy to Android SMS store") { vm.exportToSystem() },
-                    ) + sharedMenu + HeaderAction("Delete all spam", destructive = true) { confirmDeleteSpam = true },
+                    ),
                     contentPadding = padding,
                 )
-                if (confirmDeleteSpam) AlertDialog(
-                    onDismissRequest = { confirmDeleteSpam = false },
-                    title = { Text("Delete all spam?") },
-                    text = { Text("Conversations filed as spam are permanently removed from the encrypted store. Threads you've replied to are kept.") },
-                    confirmButton = { TextButton(onClick = { confirmDeleteSpam = false; vm.deleteSpam() }) { Text("Delete") } },
-                    dismissButton = { TextButton(onClick = { confirmDeleteSpam = false }) { Text("Cancel") } },
+                if (confirmDelete) AlertDialog(
+                    onDismissRequest = { confirmDelete = false },
+                    title = { Text(if (state.selected.size == 1) "Delete conversation?" else "Delete ${state.selected.size} conversations?") },
+                    text = { Text("They move to Recently deleted, where you can restore them for 30 days. Scheduled messages in them are cancelled.") },
+                    confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteSelected() }) { Text("Delete") } },
+                    dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
                 )
             }
             composable(
@@ -197,7 +321,7 @@ fun AppNavHost(activity: MainActivity) {
                 LaunchedEffect(Unit) {
                     vm.events.collect { e ->
                         when (e) {
-                            is ThreadViewModel.Event.Toast -> snackbar.showSnackbar(e.text)
+                            is ThreadViewModel.Event.Toast -> toast(e.text)
                             ThreadViewModel.Event.Closed -> nav.popBackStack()
                             ThreadViewModel.Event.PickCustomTime -> pickDateTime(activity) { vm.scheduleAt(it) }
                         }
@@ -213,6 +337,10 @@ fun AppNavHost(activity: MainActivity) {
                         onRecipient = vm::setRecipient, onPickRecipient = vm::pickRecipient,
                         onOpenContacts = vm::openPicker, onCloseContacts = vm::closePicker, onContactsQuery = vm::setPickerQuery,
                         onGrantContacts = { contactsPerm.launch(Manifest.permission.READ_CONTACTS) },
+                        onRemoveRecipient = vm::removeRecipient, onAddRecipientText = vm::addRecipientText,
+                        onPickerTab = vm::setPickerTab, onPickerToggle = vm::togglePicked, onPickerToggleGroup = vm::toggleGroup,
+                        onPickerDone = vm::pickerDone, onCreateGroup = { vm.createGroup(it) }, onDeleteGroup = { vm.deleteGroup(it) },
+                        onShareContact = vm::openSharePicker,
                     ),
                     padding,
                     picker = picker,
@@ -220,9 +348,179 @@ fun AppNavHost(activity: MainActivity) {
                 if (confirmDelete) AlertDialog(
                     onDismissRequest = { confirmDelete = false },
                     title = { Text("Delete conversation?") },
-                    text = { Text("All messages in this conversation are removed from the encrypted store, including scheduled ones.") },
+                    text = { Text("It moves to Recently deleted, where you can restore it for 30 days. Scheduled messages in it are cancelled.") },
                     confirmButton = { TextButton(onClick = { confirmDelete = false; vm.delete() }) { Text("Delete") } },
                     dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                )
+            }
+            composable(BLOCK_FILTER) {
+                val vm: SettingsViewModel = hiltViewModel()
+                val blocked by vm.blocked.collectAsStateWithLifecycle()
+                val s by vm.state.collectAsStateWithLifecycle()
+                var confirmSpam by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                BlockFilterScreen(
+                    blocked, s.spamTexts, listOf("Strict", "Balanced", "Contacts only")[s.sensitivity.ordinal],
+                    BlockFilterActions(
+                        onBack = { nav.popBackStack() }, onBlock = { vm.block(it) }, onUnblock = { vm.unblock(it) },
+                        onSensitivity = { nav.navigate(settingsRoute(SettingsPage.CALLER_ID)) },
+                        onDeleteSpam = { confirmSpam = true },
+                        onSystemBlocked = {
+                            open(activity.getSystemService(TelecomManager::class.java)?.createManageBlockedNumbersIntent() ?: Intent(Settings.ACTION_SETTINGS))
+                        },
+                    ),
+                    padding,
+                )
+                if (confirmSpam) AlertDialog(
+                    onDismissRequest = { confirmSpam = false },
+                    title = { Text("Delete all spam?") },
+                    text = { Text("Conversations filed as spam are permanently removed from the encrypted store. Threads you've replied to are kept.") },
+                    confirmButton = { TextButton(onClick = { confirmSpam = false; vm.action(SettingId.DELETE_SPAM) }) { Text("Delete") } },
+                    dismissButton = { TextButton(onClick = { confirmSpam = false }) { Text("Cancel") } },
+                )
+            }
+            composable(TRASH) {
+                SecureScreen()
+                val vm: SettingsViewModel = hiltViewModel()
+                val trash by vm.trash.collectAsStateWithLifecycle()
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                RecentlyDeletedScreen(
+                    trash,
+                    TrashActions(onBack = { nav.popBackStack() }, onRestore = { vm.restore(it) }, onDeleteForever = { vm.deleteForever(it) }, onEmpty = { vm.emptyTrash() }),
+                    padding,
+                )
+            }
+            composable(
+                SETTINGS_ROUTE,
+                arguments = listOf(navArgument("page") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { e ->
+                val page = e.arguments?.getString("page")?.let { p -> SettingsPage.entries.firstOrNull { it.name == p } } ?: SettingsPage.MAIN
+                val vm: SettingsViewModel = hiltViewModel()
+                val s by vm.state.collectAsStateWithLifecycle()
+                val callPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) vm.callVoicemail() }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                SettingsScreen(
+                    page, s,
+                    SettingsActions(
+                        onBack = { nav.popBackStack() },
+                        onNav = { id ->
+                            val sub = PAGE_FOR[id]
+                            if (sub != null) nav.navigate(settingsRoute(sub)) else when (id) {
+                                SettingId.BLOCKED, SettingId.BLOCK_FILTER -> nav.navigate(BLOCK_FILTER)
+                                SettingId.TRASH -> nav.navigate(TRASH)
+                                SettingId.SHIELD -> go(Tab.SHIELD)
+                                SettingId.PRIVACY -> go(Tab.VAULT)
+                                SettingId.CALLING_ACCOUNTS -> open(Intent(TelecomManager.ACTION_CHANGE_PHONE_ACCOUNTS), Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                                SettingId.TTY, SettingId.HEARING_AID ->
+                                    open(Intent(TelecomManager.ACTION_SHOW_CALL_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                SettingId.RINGTONE -> open(Intent(Settings.ACTION_SOUND_SETTINGS))
+                                SettingId.VOICEMAIL_SETTINGS ->
+                                    open(Intent(TelephonyManager.ACTION_CONFIGURE_VOICEMAIL), Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS))
+                                SettingId.SMS_DEFAULT -> if (!s.smsRoleHeld) requestRole(AppRole.SMS)
+                                    else open(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                                SettingId.SMS_NOTIFICATIONS ->
+                                    open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
+                            }
+                        },
+                        onToggle = { id, on -> vm.toggle(id, on) },
+                        onChoice = { id, i -> vm.choose(id, i) },
+                        onAction = { id ->
+                            if (!vm.action(id)) when (id) {
+                                SettingId.CALL_VOICEMAIL -> if (vm.canCall()) vm.callVoicemail() else callPerm.launch(Manifest.permission.CALL_PHONE)
+                                SettingId.FEEDBACK -> share("Callion ${s.appVersion} (Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL})\n\nMy feedback:\n", "Send feedback")
+                            }
+                        },
+                        onQuickResponses = { vm.setQuickResponses(it) },
+                    ),
+                    padding,
+                )
+            }
+            composable(
+                CONTACTS_ROUTE,
+                arguments = listOf(navArgument("add") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { e ->
+                val add = e.arguments?.getString("add")
+                val vm: ContactsViewModel = hiltViewModel()
+                val state by vm.state.collectAsStateWithLifecycle()
+                val readPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.load() }
+                val writePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.onWritePermission(it) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+                LaunchedEffect(Unit) {
+                    vm.events.collect { ev ->
+                        when (ev) {
+                            is ContactEvent.Toast -> toast(ev.text)
+                            ContactEvent.NeedWrite -> writePerm.launch(Manifest.permission.WRITE_CONTACTS)
+                            is ContactEvent.Saved -> { nav.popBackStack(); nav.navigate("$CONTACT/${ev.contactId}") }
+                            ContactEvent.Done -> nav.popBackStack()
+                        }
+                    }
+                }
+                ContactsScreen(
+                    state,
+                    ContactsActions(
+                        onBack = { nav.popBackStack() }, onQuery = vm::setQuery, onToggleFilter = vm::toggleFilter,
+                        onOpen = { c -> if (add != null) vm.addNumber(c.id, add) else nav.navigate("$CONTACT/${c.id}") },
+                        onCreate = { nav.navigate(newContactRoute(add)) },
+                        onCall = { call(it) },
+                        onGrant = { readPerm.launch(Manifest.permission.READ_CONTACTS) },
+                    ),
+                    padding,
+                    addingNumber = add,
+                )
+            }
+            composable(CONTACT_ROUTE, arguments = listOf(navArgument("id") { type = NavType.StringType })) {
+                val vm: ContactDetailViewModel = hiltViewModel()
+                val c by vm.state.collectAsStateWithLifecycle()
+                val writePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.onWritePermission(it) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+                LaunchedEffect(Unit) {
+                    vm.events.collect { ev ->
+                        when (ev) {
+                            is ContactEvent.Toast -> toast(ev.text)
+                            ContactEvent.NeedWrite -> writePerm.launch(Manifest.permission.WRITE_CONTACTS)
+                            else -> Unit
+                        }
+                    }
+                }
+                ContactDetailScreen(
+                    c,
+                    ContactDetailActions(
+                        onBack = { nav.popBackStack() },
+                        onCall = { call(it) },
+                        onMessage = { nav.navigate(threadRoute(to = it)) },
+                        onShare = { share(vm.shareText(), "Share contact") },
+                        onToggleFavourite = { vm.toggleFavourite() },
+                        onViewContact = { vm.lookupUri()?.let { open(Intent(Intent.ACTION_VIEW, it)) } },
+                        onEdit = { vm.lookupUri()?.let { open(Intent(Intent.ACTION_EDIT, it)) } },
+                        onBlock = { vm.block(it) },
+                        onEmail = { open(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(it)))) },
+                    ),
+                    padding,
+                )
+            }
+            composable(
+                CONTACT_NEW_ROUTE,
+                arguments = listOf(navArgument("number") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) {
+                val vm: NewContactViewModel = hiltViewModel()
+                val state by vm.state.collectAsStateWithLifecycle()
+                val writePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.onWritePermission(it) }
+                LaunchedEffect(Unit) {
+                    vm.events.collect { ev ->
+                        when (ev) {
+                            is ContactEvent.Toast -> toast(ev.text)
+                            ContactEvent.NeedWrite -> writePerm.launch(Manifest.permission.WRITE_CONTACTS)
+                            is ContactEvent.Saved -> { nav.popBackStack(); nav.navigate("$CONTACT/${ev.contactId}") }
+                            ContactEvent.Done -> nav.popBackStack()
+                        }
+                    }
+                }
+                NewContactScreen(
+                    state,
+                    NewContactActions(onBack = { nav.popBackStack() }, onChange = vm::change, onAccount = vm::setAccount, onSave = { vm.save() }),
+                    padding,
                 )
             }
             composable(Tab.SHIELD.name) {
@@ -249,7 +547,7 @@ fun AppNavHost(activity: MainActivity) {
                 val vm: RulesViewModel = hiltViewModel()
                 val state by vm.state.collectAsStateWithLifecycle()
                 val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importModel) }
-                LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
                 RulesScreen(
                     state, { t, p, l -> vm.add(t, p, l) }, { vm.delete(it) },
                     { n, g -> vm.saveScript(n, g) }, { vm.setRetention(it) }, { vm.setBiometric(it) }, padding,
@@ -273,6 +571,7 @@ fun AppNavHost(activity: MainActivity) {
             }
         }
     }
+    }
 }
 
 /** Platform date → time pickers for "Schedule send › Pick date & time…". */
@@ -286,4 +585,3 @@ private fun pickDateTime(context: Context, onPicked: (Long) -> Unit) {
         datePicker.minDate = now.timeInMillis - 1_000
     }.show()
 }
-

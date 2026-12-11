@@ -19,12 +19,16 @@ import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 @HiltViewModel
-class InCallViewModel @Inject constructor(private val calls: CallManager) : ViewModel() {
+class InCallViewModel @Inject constructor(
+    private val calls: CallManager,
+    settings: com.altercall.data.prefs.SettingsRepository,
+) : ViewModel() {
 
     private val ticker = flow { while (true) { emit(System.currentTimeMillis()); delay(1_000) } }
 
-    val state: StateFlow<InCallUiState> = combine(calls.call, calls.live, ticker) { c, live, now ->
+    val state: StateFlow<InCallUiState> = combine(calls.call, calls.live, ticker, settings.settings) { c, live, now, st ->
         if (c == null) InCallUiState(phase = InCallPhase.ENDED) else InCallUiState(
+            gesture = st.gesture, quickResponses = st.quickResponses, showSpamId = st.showSpamId,
             label = c.label, number = c.number,
             phase = when (c.state) {
                 CallUiState.RINGING -> InCallPhase.RINGING
@@ -54,6 +58,7 @@ class InCallViewModel @Inject constructor(private val calls: CallManager) : View
 
     fun answer() = calls.answer()
     fun decline() = calls.decline()
+    fun reply(text: String) = calls.declineWithMessage(text)
     fun hangUp() = calls.hangUp()
     fun takeOver() = calls.takeOver()
     fun mute() = calls.toggleMute()

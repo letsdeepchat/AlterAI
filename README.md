@@ -5,10 +5,15 @@ on-device spam shield in front of both. Kotlin, Jetpack Compose (Material 3), Hi
 Telecom + Telephony APIs, LiteRT, sherpa-onnx (Kokoro/Piper neural voice), SQLCipher + Android Keystore.
 No `INTERNET` permission: the app cannot open a socket.
 
-* **Dialer** (start tab): T9 keypad with contact search, Recents with AI verdicts and transcripts,
-  filter pills *All · Non-spam · Spam · Recordings*, search and a bulk-action menu.
+* **Dialer** (start tab): one screen with the T9 keypad over the call history (incoming, outgoing,
+  missed). A typed number offers *Create new contact · Add to a contact · Send a message*. Filter
+  pills *All · Missed · Contacts · Non-spam · Spam · Recordings*; a recording replays the screened
+  conversation aloud from its transcript. Contacts (create, choose the account, Phone / Email /
+  Company toggles, share, favourite) and a Settings hub (Call Assist, General, Advanced, Management).
 * **Messages:** full default-SMS app. Threads, unread counts, conversation view, scheduled send,
-  delivery reports, notification reply, offline smishing filter, encrypted storage.
+  delivery reports, notification reply, offline smishing filter, encrypted storage. New message has
+  recipient chips and a *+* contact picker with Contacts and Groups tabs (bulk send = one text per
+  person). Menu: Edit / Manage, Favourites, Block & filter, Recently deleted (30 days), Settings.
 * **Shield:** master toggle, sensitivity, the three Android roles, today's stats, offline readiness
   (including the neural voice integrity check).
 * **Rules:** allow/block lists, number series, AI greeting script, voice style and speed.
@@ -33,6 +38,16 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
 | Disclosure | SMS setup | Live AI screening | Take over | Incoming |
 |---|---|---|---|---|
 | ![](docs/screenshots/00_disclosure.png) | ![](docs/screenshots/06_messages_setup.png) | ![](docs/screenshots/12_live_screening.png) | ![](docs/screenshots/13_takeover.png) | ![](docs/screenshots/14_incoming.png) |
+
+New in 1.0.6:
+
+| Edit / Manage | New message | Picker: contacts | Picker: groups | Recently deleted |
+|---|---|---|---|---|
+| ![](docs/screenshots/16_messages_select.png) | ![](docs/screenshots/17_new_message.png) | ![](docs/screenshots/18_picker_contacts.png) | ![](docs/screenshots/19_picker_groups.png) | ![](docs/screenshots/28_recently_deleted.png) |
+
+| Contacts | Contact | Create contact | Phone settings | Block & filter |
+|---|---|---|---|---|
+| ![](docs/screenshots/20_contacts.png) | ![](docs/screenshots/22_contact_detail.png) | ![](docs/screenshots/23_new_contact.png) | ![](docs/screenshots/24_settings_full.png) | ![](docs/screenshots/27_block_filter.png) |
 
 ## Architecture
 
@@ -81,9 +96,17 @@ Rendered from the real `presentation/ui/**` Compose code with `tools/ui-preview`
 * **sherpa-onnx callback contract**: the JNI looks the TTS callback up as
   `invoke([F)Ljava/lang/Integer;`. Kotlin 2 lambdas don't have that method, which made 1.0.1 abort
   (SIGABRT) on its first synthesis. Always pass `SherpaChunkCallback`, never a lambda.
-* The old Activity tab is now **Dialer › Recents**: same call history, AI verdicts and transcripts,
-  behind the header pills. "Recordings" means AI-screened calls with an on-device transcript; no
-  call audio is recorded (Android doesn't allow third-party apps to capture the call downlink).
+* The call history lives under the Dialer's keypad (1.0.6 dropped the Keypad / Recents tabs).
+  It is Callion's own encrypted log of the calls it handled, incoming and outgoing; the system call
+  log is never read. "Recordings" means AI-screened calls with an on-device transcript, which the Play button
+  replays in two voices; no call audio is recorded (Android doesn't allow third-party apps to
+  capture the call downlink).
+* **Call teardown** (`AlterInCallService.endSession` / `teardownAll`): on `STATE_DISCONNECTED` or
+  `onCallRemoved`, whichever comes first, the callback is unregistered, the session is dropped,
+  the screener and its voice output are released, `CallManager` publishes `null` (idle) so
+  `InCallActivity` calls `finishAndRemoveTask()`, and the call and foreground-service
+  notifications are cancelled, then cancelled again 750 ms later in case a late `notify` raced the
+  first cancel (Android 15 otherwise keeps a dead call notification).
 * **Role flow** (`presentation/RoleFlow.kt`, used by Shield and Messages):
   1. `RoleDisclosureDialog` with the exact prominent-disclosure sentence, then "Continue".
   2. `RoleManager.createRequestRoleIntent` through an `ActivityResultLauncher`, timed.

@@ -8,12 +8,15 @@ import com.altercall.ai.sms.SmsLabel
 import com.altercall.ai.sms.SmsSpamClassifier
 import com.altercall.data.local.SmsBox
 import com.altercall.data.local.SmsMessageEntity
+import com.altercall.data.repository.ContactsDirectory
 import com.altercall.data.repository.ContactsLookup
 import com.altercall.data.repository.CountryCodeProvider
 import com.altercall.data.repository.RuleRepository
 import com.altercall.data.repository.SmsRepository
 import com.altercall.domain.RuleType
+import com.altercall.presentation.ui.model.ContactGroupUi
 import com.altercall.presentation.ui.model.ContactPickerUi
+import com.altercall.presentation.ui.model.PickerTab
 import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.filterContacts
 import com.altercall.presentation.ui.model.MessageStatusUi
@@ -62,11 +65,14 @@ class ThreadViewModel @Inject constructor(
     private val roles: RoleHelper,
     private val outgoing: OutgoingCalls,
     private val notifications: SmsNotifications,
+    private val directory: ContactsDirectory,
 ) : ViewModel() {
 
     private val key = MutableStateFlow<String?>(handle.get<String>("key")?.takeIf { it.isNotBlank() })
     private val draft = MutableStateFlow(handle.get<String>("body").orEmpty())
     private val recipient = MutableStateFlow(handle.get<String>("to").orEmpty())
+    /** New message: recipients added as chips from suggestions, the + picker or a group. */
+    private val recipients = MutableStateFlow<List<ContactUi>>(emptyList())
     private val roleHeld = MutableStateFlow(roles.isHeld(AppRole.SMS))
     private val _events = Channel<Event>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
@@ -93,6 +99,7 @@ class ThreadViewModel @Inject constructor(
     private val suggestions = recipient.debounce(150).map { q ->
         if (key.value != null || q.length < 2 || q == chosen) emptyList()
         else withContext(Dispatchers.IO) { contacts.search(q, 8) }.map { ContactUi(it.id, it.name, it.number) }
+            .filter { c -> recipients.value.none { sameNumber(it.number, c.number) } }
     }
     private val header = key.flatMapLatest { k ->
         if (k == null) flowOf<Triple<String, String?, SenderKind>>(Triple("", null, SenderKind.UNKNOWN))
@@ -104,8 +111,8 @@ class ThreadViewModel @Inject constructor(
     }
 
     val state: StateFlow<ThreadUiState> = combine(
-        key, messages, combine(draft, recipient, suggestions) { d, r, s -> Triple(d, r, s) }, roleHeld, header,
-    ) { k, list, (d, r, s), held, (address, name, kind) ->
+        combine(key, recipients) { k, rs -> k to rs }, messages, combine(draft, recipient, suggestions) { d, r, s -> Triple(d, r, s) }, roleHeld, header,
+    ) { (k, rs), list, (d, r, s), held, (address, name, kind) ->
         val inbound = list.lastOrNull { it.box == SmsBox.INBOX || it.box == SmsBox.MMS_PLACEHOLDER }
         ThreadUiState(
             key = k,
@@ -116,7 +123,7 @@ class ThreadViewModel @Inject constructor(
             roleHeld = held,
             isBusiness = kind == SenderKind.ALPHANUMERIC || kind == SenderKind.SHORT_CODE,
             canCall = kind == SenderKind.PHONE_NUMBER || kind == SenderKind.CONTACT,
-            isNew = k == null, recipient = r, suggestions = s, draft = d,
+            isNew = k == null, recipient = r, suggestions = s, draft = d, recipients = rs,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadUiState(isNew = key.value == null, draft = draft.value, recipient = recipient.value))
 
@@ -127,29 +134,115 @@ class ThreadViewModel @Inject constructor(
 
     fun setDraft(v: String) { draft.value = v }
     fun setRecipient(v: String) { recipient.value = v }
-    fun pickRecipient(c: ContactUi) { chosen = c.number; recipient.value = c.number; closePicker() }
 
-    // ── Contacts picker (To: field › contacts button) ────────────────────────────────────────
+    /** A suggestion tapped under the To: field becomes a recipient chip. */
+    fun pickRecipient(c: ContactUi) {
+        chosen = c.number
+        addRecipients(listOf(c))
+        recipient.value = ""
+        closePicker()
+    }
+
+    fun removeRecipient(c: ContactUi) { recipients.value = recipients.value.filterNot { sameNumber(it.number, c.number) } }
+
+    /** Keyboard "Done" in the To: field: a typed number becomes a chip. */
+    fun addRecipientText() {
+        val t = recipient.value.trim()
+        if (t.count(Char::isDigit) < 3) return
+        addRecipients(listOf(ContactUi(0, t, t)))
+        recipient.value = ""
+    }
+
+    private fun addRecipients(list: List<ContactUi>) {
+        val cur = recipients.value.toMutableList()
+        list.forEach { c -> if (cur.none { sameNumber(it.number, c.number) }) cur += c }
+        recipients.value = cur.take(MAX_RECIPIENTS)
+    }
+
+    // ── + picker (Contacts / Groups tabs) ────────────────────────────────────────────────────
     // Contacts are read on demand into this ViewModel's memory only, never stored.
-    private val pickerOpen = MutableStateFlow(false)
+    private enum class PickerMode { RECIPIENTS, SHARE }
+    private val pickerOpen = MutableStateFlow<PickerMode?>(null)
     private val pickerQuery = MutableStateFlow("")
+    private val pickerTab = MutableStateFlow(PickerTab.CONTACTS)
+    private val pickerSelected = MutableStateFlow<Set<String>>(emptySet())
     private val allContacts = MutableStateFlow<List<ContactUi>?>(null)
+    private val deviceGroups = MutableStateFlow<List<ContactGroupUi>>(emptyList())
+    private val appGroups = repo.observeGroups().map { list ->
+        list.map { g -> ContactGroupUi("app:${g.id}", g.name, SmsRepository.decodeMembers(g.members).map { (n, name) -> ContactUi(0, name, n) }) }
+    }
 
     /** Null while the sheet is closed. */
-    val picker: StateFlow<ContactPickerUi?> = combine(pickerOpen, pickerQuery, allContacts) { open, q, all ->
-        if (!open) null
-        else if (!contacts.hasPermission()) ContactPickerUi(query = q, loading = false, needsPermission = true)
-        else ContactPickerUi(query = q, contacts = filterContacts(all.orEmpty(), q), total = all?.size ?: 0, loading = all == null)
+    val picker: StateFlow<ContactPickerUi?> = combine(
+        combine(pickerOpen, pickerQuery, pickerTab) { o, q, t -> Triple(o, q, t) }, allContacts, pickerSelected, appGroups, deviceGroups,
+    ) { (open, q, tab), all, sel, app, device ->
+        when {
+            open == null -> null
+            !contacts.hasPermission() -> ContactPickerUi(query = q, loading = false, needsPermission = true)
+            else -> ContactPickerUi(
+                query = q, contacts = filterContacts(all.orEmpty(), q), total = all?.size ?: 0, loading = all == null,
+                tab = if (open == PickerMode.SHARE) PickerTab.CONTACTS else tab, selected = sel, groups = app + device,
+                multi = open == PickerMode.RECIPIENTS, title = if (open == PickerMode.SHARE) "Share a contact" else "Add recipients",
+            )
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    fun openPicker() {
+    fun openPicker() = open(PickerMode.RECIPIENTS)
+    fun openSharePicker() = open(PickerMode.SHARE)
+
+    private fun open(mode: PickerMode) {
         pickerQuery.value = ""
-        pickerOpen.value = true
+        pickerTab.value = PickerTab.CONTACTS
+        pickerSelected.value = if (mode == PickerMode.RECIPIENTS) recipients.value.map { it.number }.toSet() else emptySet()
+        pickerOpen.value = mode
         loadContacts()
     }
 
-    fun closePicker() { pickerOpen.value = false }
+    fun closePicker() { pickerOpen.value = null }
     fun setPickerQuery(q: String) { pickerQuery.value = q }
+    fun setPickerTab(t: PickerTab) { pickerTab.value = t }
+
+    fun togglePicked(c: ContactUi) {
+        if (pickerOpen.value == PickerMode.SHARE) {
+            // Share a contact: insert "Name: number" into the message being written.
+            val card = "${c.name}: ${c.number}"
+            draft.value = if (draft.value.isBlank()) card else draft.value.trimEnd() + "\n" + card
+            closePicker(); return
+        }
+        val sel = pickerSelected.value
+        pickerSelected.value = if (c.number in sel) sel - c.number else sel + c.number
+    }
+
+    /** Ticks every member of a group, or unticks them all if they already are. */
+    fun toggleGroup(g: ContactGroupUi) {
+        val numbers = g.members.map { it.number }.toSet()
+        val sel = pickerSelected.value
+        pickerSelected.value = if (sel.containsAll(numbers)) sel - numbers else sel + numbers
+    }
+
+    /** "Add N": the ticked people become recipient chips (and unticked ones are removed). */
+    fun pickerDone() {
+        val sel = pickerSelected.value
+        val known = (allContacts.value.orEmpty() + deviceGroups.value.flatMap { it.members } + recipients.value)
+        val keep = recipients.value.filter { it.number in sel }
+        val added = sel.filter { n -> keep.none { it.number == n } }.map { n -> known.firstOrNull { it.number == n } ?: ContactUi(0, n, n) }
+        recipients.value = emptyList()
+        addRecipients(keep + added)
+        closePicker()
+    }
+
+    fun createGroup(name: String) = viewModelScope.launch {
+        val sel = pickerSelected.value
+        if (name.isBlank() || sel.size < 2) return@launch
+        val known = allContacts.value.orEmpty() + recipients.value
+        repo.addGroup(name, sel.map { n -> n to (known.firstOrNull { it.number == n }?.name ?: n) })
+        pickerTab.value = PickerTab.GROUPS
+        _events.send(Event.Toast("Group \"${name.trim()}\" saved"))
+    }
+
+    fun deleteGroup(g: ContactGroupUi) = viewModelScope.launch {
+        g.id.removePrefix("app:").toLongOrNull()?.takeIf { g.id.startsWith("app:") }?.let { repo.deleteGroup(it) }
+    }
 
     /** After the READ_CONTACTS prompt: load (or show the permission state again). */
     fun onContactsPermission(granted: Boolean) {
@@ -160,18 +253,25 @@ class ThreadViewModel @Inject constructor(
     private fun loadContacts() {
         if (!contacts.hasPermission()) return
         viewModelScope.launch {
-            allContacts.value = withContext(Dispatchers.IO) { contacts.search("", PICKER_LIMIT) }
-                .filter { it.number.isNotBlank() }
-                .map { ContactUi(it.id, it.name.ifBlank { it.number }, it.number) }
+            val all = withContext(Dispatchers.IO) { directory.all() }
+            val flat = all.flatMap { c -> c.phones.map { p -> ContactUi(c.id, c.name.ifBlank { p }, p, c.photoThumbUri) } }
+            allContacts.value = flat
+            deviceGroups.value = withContext(Dispatchers.IO) { directory.deviceGroups() }.map { g ->
+                ContactGroupUi("device:${g.id}", g.title, flat.filter { it.id in g.contactIds }.distinctBy { it.id }, deviceLabel = true)
+            }.filter { it.members.isNotEmpty() }
         }
     }
 
+    /** One recipient: the conversation opens. Several (bulk): a separate SMS to each, then back to the list. */
     fun send() = viewModelScope.launch {
         val text = draft.value.trim().ifEmpty { return@launch }
-        val to = targetAddress() ?: return@launch
+        val to = targets() ?: return@launch
         draft.value = ""
-        sender.send(to, text)
-        if (key.value == null) key.value = repo.threadKey(to)
+        to.forEach { sender.send(it, text) }
+        if (key.value == null) {
+            if (to.size == 1) key.value = repo.threadKey(to.first())
+            else { _events.send(Event.Toast("Sent to ${to.size} people")); _events.send(Event.Closed) }
+        }
     }
 
     fun schedule(option: ScheduleOption) = viewModelScope.launch {
@@ -181,12 +281,14 @@ class ThreadViewModel @Inject constructor(
 
     fun scheduleAt(at: Long) = viewModelScope.launch {
         val text = draft.value.trim().ifEmpty { return@launch }
-        val to = targetAddress() ?: return@launch
+        val to = targets() ?: return@launch
         if (at <= System.currentTimeMillis() + 30_000) { _events.send(Event.Toast("Pick a time in the future")); return@launch }
         draft.value = ""
-        sender.schedule(to, text, at)
-        if (key.value == null) key.value = repo.threadKey(to)
-        _events.send(Event.Toast("Scheduled for " + WHEN.format(Date(at))))
+        to.forEach { sender.schedule(it, text, at) }
+        _events.send(Event.Toast("Scheduled for " + WHEN.format(Date(at)) + if (to.size > 1) " to ${to.size} people" else ""))
+        if (key.value == null) {
+            if (to.size == 1) key.value = repo.threadKey(to.first()) else _events.send(Event.Closed)
+        }
     }
 
     fun retry(id: Long) = viewModelScope.launch { sender.sendNow(id) }
@@ -212,15 +314,23 @@ class ThreadViewModel @Inject constructor(
     fun delete() = viewModelScope.launch {
         val k = key.value ?: return@launch
         repo.scheduled().filter { it.threadKey == k }.forEach { sender.cancelScheduled(it.id) }
-        repo.deleteThread(k)
+        repo.trashThread(k) // Messages › Recently deleted keeps it 30 days
+        _events.send(Event.Toast("Moved to Recently deleted"))
         _events.send(Event.Closed)
     }
 
-    private suspend fun targetAddress(): String? {
-        key.value?.let { k -> return repo.latestInbound(k)?.address ?: k }
-        val r = recipient.value.trim()
-        if (r.isEmpty()) { _events.send(Event.Toast("Add a recipient")); return null }
-        return r
+    private suspend fun targets(): List<String>? {
+        key.value?.let { k -> return listOf(repo.latestInbound(k)?.address ?: k) }
+        val typed = recipient.value.trim().takeIf { it.isNotEmpty() }
+        val all = (recipients.value.map { it.number } + listOfNotNull(typed)).distinctBy { it.filter(Char::isDigit).takeLast(10).ifEmpty { it } }
+        if (all.isEmpty()) { _events.send(Event.Toast("Add a recipient")); return null }
+        recipient.value = ""
+        return all
+    }
+
+    private fun sameNumber(a: String, b: String): Boolean {
+        val da = a.filter(Char::isDigit); val db = b.filter(Char::isDigit)
+        return if (da.length >= 7 && db.length >= 7) da.takeLast(10) == db.takeLast(10) else a.trim().equals(b.trim(), ignoreCase = true)
     }
 
     private fun List<SmsMessageEntity>.toUi(): List<MessageUi> {
@@ -254,7 +364,7 @@ class ThreadViewModel @Inject constructor(
     }
 
     companion object {
-        private const val PICKER_LIMIT = 5_000
+        private const val MAX_RECIPIENTS = 100
         private val TIME = SimpleDateFormat("h:mm a", Locale.getDefault())
         private val DAY = SimpleDateFormat("EEEE, MMM d", Locale.getDefault())
         private val WHEN = SimpleDateFormat("EEE MMM d, h:mm a", Locale.getDefault())

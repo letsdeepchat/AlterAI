@@ -29,6 +29,7 @@ class TranscriptPurgeWorker @AssistedInject constructor(
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
         calls.purgeOlderThan(cutoff)
         sms.purgeSpamOlderThan(cutoff) // filtered spam texts follow the same retention; real conversations are kept
+        sms.purgeTrash() // Messages › Recently deleted: gone for good after ${SmsRepository.TRASH_DAYS} days
         Result.success()
     }.getOrElse { Result.retry() }
 

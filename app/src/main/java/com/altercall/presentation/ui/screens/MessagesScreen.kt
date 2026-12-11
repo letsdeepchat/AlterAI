@@ -1,7 +1,9 @@
 package com.altercall.presentation.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,13 +23,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +60,8 @@ import com.altercall.presentation.ui.model.MessagesFilterUi
 import com.altercall.presentation.ui.model.MessagesUiState
 import com.altercall.presentation.ui.model.ThreadItemUi
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.largeFont
+import com.altercall.presentation.ui.components.cappedSp
 
 class MessagesActions(
     val onFilter: (MessagesFilterUi) -> Unit = {},
@@ -58,6 +71,15 @@ class MessagesActions(
     val onCompose: () -> Unit = {},
     val onSetDefault: () -> Unit = {},
     val onImport: () -> Unit = {},
+    // Edit / Manage (long-press a conversation, or ⋮ › Edit / Manage)
+    val onLongPress: (ThreadItemUi) -> Unit = {},
+    val onToggleSelect: (String) -> Unit = {},
+    val onSelectAll: () -> Unit = {},
+    val onExitSelection: () -> Unit = {},
+    val onDeleteSelected: () -> Unit = {},
+    val onMarkReadSelected: () -> Unit = {},
+    val onMarkUnreadSelected: () -> Unit = {},
+    val onFavouriteSelected: () -> Unit = {},
 )
 
 /** Messages tab: encrypted SMS inbox with spam filtering, unread counts and scheduled sends. */
@@ -70,7 +92,8 @@ fun MessagesScreen(
 ) {
     Box(Modifier.fillMaxSize().padding(contentPadding)) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            AppHeader(
+            if (state.selecting) SelectionBar(state, actions)
+            else AppHeader(
                 title = "Messages",
                 subtitle = when {
                     state.busy != null -> state.busy
@@ -81,12 +104,14 @@ fun MessagesScreen(
                 onSearchToggle = actions.onSearchToggle, actions = menu, searchHint = "Search messages",
             )
             FilterPills(
-                MessagesFilterUi.entries, state.filter, { it.label }, actions.onFilter,
+                MessagesFilterUi.entries.filter { it != MessagesFilterUi.FAVOURITES || state.favouriteCount > 0 || state.filter == it },
+                state.filter, { it.label }, actions.onFilter,
                 count = { f ->
                     when (f) {
                         MessagesFilterUi.ALL -> state.totalUnread.takeIf { it > 0 }
                         MessagesFilterUi.SPAM -> state.spamCount.takeIf { it > 0 }
                         MessagesFilterUi.SCHEDULED -> state.scheduledCount.takeIf { it > 0 }
+                        MessagesFilterUi.FAVOURITES -> state.favouriteCount.takeIf { it > 0 }
                         MessagesFilterUi.NON_SPAM -> null
                     }
                 },
@@ -94,10 +119,16 @@ fun MessagesScreen(
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!state.roleHeld) item { SetupCard(state.roleAvailable, actions.onSetDefault) }
                 if (state.threads.isEmpty()) item { EmptyCard(state, actions.onImport) }
-                items(state.threads, key = { it.key }) { ThreadRow(it) { actions.onOpen(it) } }
+                items(state.threads, key = { it.key }) { t ->
+                    ThreadRow(
+                        t, selecting = state.selecting, selected = t.key in state.selected,
+                        onClick = { if (state.selecting) actions.onToggleSelect(t.key) else actions.onOpen(t) },
+                        onLongClick = { if (state.selecting) actions.onToggleSelect(t.key) else actions.onLongPress(t) },
+                    )
+                }
             }
         }
-        if (state.roleHeld) {
+        if (state.roleHeld && !state.selecting) {
             ExtendedFloatingActionButton(
                 onClick = actions.onCompose,
                 icon = { Icon(Icons.Filled.Edit, null) }, text = { Text("New message") },
@@ -105,6 +136,39 @@ fun MessagesScreen(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             )
         }
+    }
+}
+
+/** Edit / Manage: replaces the header while conversations are ticked. */
+@Composable
+private fun SelectionBar(state: MessagesUiState, actions: MessagesActions) {
+    val n = state.selected.size
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = actions.onExitSelection) { Icon(Icons.Filled.Close, "Done") }
+            Text(if (n == 0) "Select conversations" else "$n selected", style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            IconButton(onClick = actions.onSelectAll) { Icon(Icons.Filled.SelectAll, "Select all") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SelectionAction(Icons.Filled.StarBorder, "Favourite", n > 0, AlterColors.Amber, actions.onFavouriteSelected, Modifier.weight(1f))
+            SelectionAction(Icons.Filled.Drafts, "Read", n > 0, AlterColors.TextPrimary, actions.onMarkReadSelected, Modifier.weight(1f))
+            SelectionAction(Icons.Filled.MarkEmailUnread, "Unread", n > 0, AlterColors.TextPrimary, actions.onMarkUnreadSelected, Modifier.weight(1f))
+            SelectionAction(Icons.Filled.Delete, "Delete", n > 0, AlterColors.Crimson, actions.onDeleteSelected, Modifier.weight(1f))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SelectionAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, tint: Color, onClick: () -> Unit, modifier: Modifier) {
+    val c = if (enabled) tint else AlterColors.TextMuted
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).background(AlterColors.Card).combinedClickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = c, modifier = Modifier.size(20.dp))
+        Text(label, color = c, style = MaterialTheme.typography.labelMedium, fontSize = cappedSp(12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -140,6 +204,7 @@ private fun EmptyCard(state: MessagesUiState, onImport: () -> Unit) {
                 state.query.isNotBlank() -> "No messages match \"${state.query}\""
                 state.filter == MessagesFilterUi.SPAM -> "No spam — nice and quiet"
                 state.filter == MessagesFilterUi.SCHEDULED -> "Nothing scheduled"
+                state.filter == MessagesFilterUi.FAVOURITES -> "No favourites yet. Long-press a conversation and tap the star."
                 else -> "No conversations yet"
             },
             style = MaterialTheme.typography.titleMedium,
@@ -153,15 +218,25 @@ private fun EmptyCard(state: MessagesUiState, onImport: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ThreadRow(t: ThreadItemUi, onClick: () -> Unit) {
+private fun ThreadRow(t: ThreadItemUi, selecting: Boolean, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val spam = t.label == SmsLabel.SPAM
     val unread = if (spam) 0 else t.unread // spam never shouts for attention
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (selected) AlterColors.Emerald.copy(alpha = 0.12f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 6.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(t)
+        if (selecting) {
+            Box(
+                Modifier.size(46.dp).clip(CircleShape)
+                    .background(if (selected) AlterColors.Emerald else Color.Transparent)
+                    .border(2.dp, if (selected) AlterColors.Emerald else AlterColors.Outline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { if (selected) Icon(Icons.Filled.Check, "Selected", tint = AlterColors.Background) }
+        } else Avatar(t)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -170,7 +245,9 @@ private fun ThreadRow(t: ThreadItemUi, onClick: () -> Unit) {
                     fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.Medium,
                     color = if (spam) AlterColors.TextSecondary else AlterColors.TextPrimary, modifier = Modifier.weight(1f, fill = false),
                 )
-                labelPill(t.label)?.let { (txt, c) -> Spacer(Modifier.width(6.dp)); Pill(txt, c) }
+                if (t.favourite) { Spacer(Modifier.width(4.dp)); Icon(Icons.Filled.Star, "Favourite", tint = AlterColors.Amber, modifier = Modifier.size(16.dp)) }
+                // The avatar already shows the category; at the largest font sizes the tag gives its space to the name.
+                if (!largeFont()) labelPill(t.label)?.let { (txt, c) -> Spacer(Modifier.width(6.dp)); Pill(txt, c, Modifier.widthIn(max = 120.dp)) }
             }
             Text(
                 (if (t.outgoingLast) "You: " else "") + t.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis,

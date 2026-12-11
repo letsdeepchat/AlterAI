@@ -2,6 +2,7 @@ package com.altercall.data.local
 
 import android.content.Context
 import android.util.Log
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -14,8 +15,10 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [CallRecordEntity::class, ScreeningRuleEntity::class, TranscriptTurnEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // 1 → 2 (1.0.6): call_records.direction. Generated from schemas/…/1.json and 2.json.
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 abstract class AlterCallDatabase : RoomDatabase() {
     abstract fun calls(): CallRecordDao

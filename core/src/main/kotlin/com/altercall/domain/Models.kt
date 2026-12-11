@@ -66,6 +66,11 @@ data class IntentResult(
     val extractedName: String? = null,
 )
 
-enum class CallOutcome { ALLOWED, BLOCKED, AI_REJECTED, AI_ESCALATED, USER_TOOK_OVER, MESSAGE_TAKEN, MISSED, FAILED_OPEN }
+/**
+ * How a call ended up. ALLOWED is also an answered incoming call or a placed outgoing one; MISSED is an
+ * incoming call that rang (or was screened) and was never answered; DECLINED is one the user rejected.
+ * Stored by name in the call history, so values may be added but never renamed.
+ */
+enum class CallOutcome { ALLOWED, BLOCKED, AI_REJECTED, AI_ESCALATED, USER_TOOK_OVER, MESSAGE_TAKEN, MISSED, FAILED_OPEN, DECLINED }
 
 enum class Speaker { AI, CALLER, SYSTEM }

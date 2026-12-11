@@ -2,6 +2,9 @@ package com.altercall.data.repository
 
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.data.local.DatabaseHolder
+import com.altercall.data.local.MessageGroupEntity
+import com.altercall.data.local.ThreadMetaEntity
+import com.altercall.data.local.TrashThreadRow
 import com.altercall.data.local.MessagesDatabase
 import com.altercall.data.local.SmsBox
 import com.altercall.data.local.SmsMessageEntity
@@ -50,7 +53,37 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     suspend fun deleteSpamThreads() = dao().deleteSpamThreads()
     suspend fun purgeSpamOlderThan(cutoff: Long) = dao().purgeSpamOlderThan(cutoff)
 
+    // ── Edit / Manage, Favourites, Recently deleted, Groups (1.0.6) ──
+    suspend fun markThreadUnread(key: String) = dao().markThreadUnread(key)
+    /** Moves the conversation to Recently deleted (kept [TRASH_DAYS] days). */
+    suspend fun trashThread(key: String) = dao().trashThread(key, System.currentTimeMillis())
+    suspend fun restoreThread(key: String) = dao().restoreThread(key)
+    suspend fun deleteForever(key: String) = dao().deleteTrashThread(key)
+    suspend fun emptyTrash() = dao().emptyTrash()
+    suspend fun purgeTrash(now: Long = System.currentTimeMillis()) = dao().purgeTrashOlderThan(now - TRASH_DAYS * 86_400_000L)
+    fun observeTrash(): Flow<List<TrashThreadRow>> = dbFlow { it.sms().observeTrash() }
+
+    fun observeFavourites(): Flow<List<ThreadMetaEntity>> = dbFlow { it.sms().observeMeta() }
+    suspend fun setFavourite(key: String, favourite: Boolean) = dao().upsertMeta(ThreadMetaEntity(key, favourite))
+
+    fun observeGroups(): Flow<List<MessageGroupEntity>> = dbFlow { it.sms().observeGroups() }
+    suspend fun addGroup(name: String, members: List<Pair<String, String>>) = dao().insertGroup(
+        MessageGroupEntity(name = name.trim().take(60), members = encodeMembers(members), createdAt = System.currentTimeMillis()),
+    )
+    suspend fun deleteGroup(id: Long) = dao().deleteGroup(id)
+
     companion object {
+        const val TRASH_DAYS = 30
+
+        /** Group members as "number<TAB>name" lines; tabs and newlines in names are flattened. */
+        fun encodeMembers(members: List<Pair<String, String>>) =
+            members.joinToString("\n") { (number, name) -> number.trim() + "\t" + name.replace('\t', ' ').replace('\n', ' ').trim() }
+
+        fun decodeMembers(s: String): List<Pair<String, String>> = s.lines().filter { it.isNotBlank() }.map { line ->
+            val number = line.substringBefore('\t').trim()
+            number to line.substringAfter('\t', "").trim().ifEmpty { number }
+        }
+
         /** spamReason values written when the user labels a thread; they act as sticky per-sender rules. */
         const val USER_SPAM = "Marked as spam by you"
         const val USER_NOT_SPAM = "Marked as not spam by you"

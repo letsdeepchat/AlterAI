@@ -51,6 +51,8 @@ fun AppHeader(
     onSearchToggle: () -> Unit,
     actions: List<HeaderAction>,
     searchHint: String = "Search",
+    /** Extra icon buttons between search and the three-dot menu (e.g. Dialer › Contacts). */
+    extra: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -78,6 +80,7 @@ fun AppHeader(
                 )
             }
             IconButton(onClick = onSearchToggle) { Icon(Icons.Filled.Search, "Search", tint = AlterColors.TextPrimary) }
+            extra?.invoke()
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More", tint = AlterColors.TextPrimary) }
@@ -102,7 +105,11 @@ fun <T> FilterPills(
     onSelect: (T) -> Unit,
     count: (T) -> Int? = { null },
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+    // Keep the selected pill in view (e.g. Recordings, chosen from the end of a long row).
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val index = options.indexOf(selected)
+    androidx.compose.runtime.LaunchedEffect(index) { if (index > 0) listState.animateScrollToItem((index - 1).coerceAtLeast(0)) }
+    LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
         items(options) { o ->
             val n = count(o)
             val isSpam = label(o) == "Spam"

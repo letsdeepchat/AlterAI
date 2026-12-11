@@ -46,6 +46,8 @@ data class SmsVerdict(val label: SmsLabel, val score: Double, val reasons: List<
  *
  * Bank / UPI / OTP / delivery alerts are labelled TRANSACTIONAL and are never spam unless they also
  * carry a scam signal; "credited" in a lure ("₹100 cashback credited, claim now") no longer counts.
+ * 1.0.6 (VERSION 3): money "credited" that must be claimed / collected / unlocked is a lure on its own,
+ * with or without a link, unless it comes from a registered -S/-T/-G header.
  */
 class SmsSpamClassifier {
 
@@ -74,6 +76,9 @@ class SmsSpamClassifier {
         val collectScam = text.contains("collect request") && (text.contains("approve") || text.contains("accept"))
         val taskScam = TASK_CHANNEL.any { text.contains(it) } && TASK_LURE.any { text.contains(it) }
         val callBack = lures.isNotEmpty() && MOBILE_IN_BODY.containsMatchIn(s.body) && kind == SenderKind.PHONE_NUMBER
+        // "₹100 credited to your PhonePe wallet, claim now": money that has to be claimed, collected or
+        // unlocked. A real credit or cashback never needs an action from you to arrive.
+        val moneyLure = AMOUNT.containsMatchIn(text) && CREDIT_WORDS.any { text.contains(it) } && CLAIM_CUES.any { text.contains(it) }
         // A brand named next to a link that isn't the brand's own domain (and not sent from its header).
         val impersonated = if (trustedSender || hosts.isEmpty()) null else BRANDS.entries.firstOrNull { (_, b) ->
             b.mentions.any { text.contains(it) } &&
@@ -93,6 +98,7 @@ class SmsSpamClassifier {
         if (collectScam) ev += 2.5 to "Asks you to approve a UPI collect request (that sends money out)"
         if (taskScam) ev += 1.0 to "Work-from-home / task job pitched over WhatsApp or Telegram"
         if (callBack) ev += 1.0 to "Urges you to call a mobile number"
+        if (moneyLure) ev += 2.5 to "Says money was credited but asks you to claim or collect it (real credits need no action)"
         if (promos.isNotEmpty()) ev += (0.7 * promos.size.coerceAtMost(4)) to "Promotional wording (\"${promos.first().trim()}\")"
         if (promos.size >= 3) ev += 0.8 to "Reads like an advertisement (${promos.size} sales phrases)"
         if (optOut) ev += 1.5 to "Marketing opt-out line (STOP / unsubscribe)"
@@ -123,8 +129,13 @@ class SmsSpamClassifier {
 
         // A scam signal disqualifies the "Bank · OTP" label, whatever banking words the message uses.
         val scam = upiPinScam || collectScam || impersonated != null || ((shortened || rawIp) && lures.isNotEmpty()) ||
+            (moneyLure && !trustedSender) ||
             (lures.isNotEmpty() && !trustedSender && (urls.isNotEmpty() || kind == SenderKind.PHONE_NUMBER || kind == SenderKind.EMAIL || kind == SenderKind.UNKNOWN))
         val promotional = dlt == DltCategory.PROMOTIONAL || optOut || promos.size >= 2
+        // An advert from a business sender ID (3+ sales phrases, nothing transactional) is filed as spam
+        // whatever its score: unsolicited promotions belong in the Spam tab, not in Non-spam.
+        val advert = promos.size >= 3 && !transactional && !trustedSender && !s.userHasReplied &&
+            (kind == SenderKind.ALPHANUMERIC || kind == SenderKind.SHORT_CODE || kind == SenderKind.EMAIL)
         val (spamAt, suspiciousAt) = when (sensitivity) {
             Sensitivity.STRICT -> 0.55 to 0.35
             Sensitivity.BALANCED -> 0.75 to 0.5
@@ -135,7 +146,7 @@ class SmsSpamClassifier {
             // Service / transactional / government headers carry real alerts: never auto-filed as spam
             // without a hard scam signal (an impersonation or a PIN request).
             trustedSender && !scam -> if (score >= suspiciousAt) SmsLabel.SUSPICIOUS else SmsLabel.CLEAN
-            score >= spamAt -> SmsLabel.SPAM
+            score >= spamAt || advert -> SmsLabel.SPAM
             score >= suspiciousAt -> SmsLabel.SUSPICIOUS
             else -> SmsLabel.CLEAN
         }
@@ -148,7 +159,7 @@ class SmsSpamClassifier {
     companion object {
         private const val PRIOR = -2.0
         /** Bump when the rules change: stored messages are re-sorted once with the new rules. */
-        const val VERSION = 2
+        const val VERSION = 3
 
         fun senderKind(sender: String, isContact: Boolean): SenderKind {
             val t = sender.trim()
@@ -184,7 +195,8 @@ class SmsSpamClassifier {
             "verify your", "account suspended", "account will be", "suspended", "will be blocked", "blocked today", "kyc",
             "update your pan", "pan card", "aadhaar", "deactivated", "you have won", "you've won", "you won", "winner", "prize",
             "lottery", "kbc", "claim", "free gift", "gift card", "scratch card", "redeem", "reward", "urgent", "act now",
-            "final notice", "last chance", "click", "tap the link", "loan approved", "pre-approved", "refund", "delivery failed",
+            "final notice", "last chance", "click", "tap the link", "before it expires", "expires soon", "expire soon",
+            "scan the qr", "scan qr", "unlock your", "loan approved", "pre-approved", "refund", "delivery failed",
             "redelivery", "customs", "clearance fee", "unpaid toll", "outstanding toll", "expire today", "expiring today",
             "confirm your", "unusual activity", "will be disconnected", "power will be", "bill was not updated", "electricity officer",
             "job offer", "part time", "part-time", "work from home", "earn rs", "earn ₹", "daily income", "per day",
@@ -213,6 +225,17 @@ class SmsSpamClassifier {
         private val UPI_PIN_SCAM = Regex("""(enter|share|type|use|input)\b.{0,25}\bpin\b.{0,50}\b(receive|get|accept|credit|claim)|\b(receive|get|accept|claim)\b.{0,50}\b(enter|share|type|input)\b.{0,25}\bpin\b""")
         private val TASK_CHANNEL = listOf("whatsapp", "telegram", "t.me/")
         private val TASK_LURE = listOf("job", "earn", "task", "income", "salary", "part time", "part-time", "like videos", "liking")
+        /** A money amount: "₹100", "Rs.100", "Rs 1,000", "INR 500". */
+        private val AMOUNT = Regex("""(₹|\brs\.?|\binr)\s?\d""")
+        private val CREDIT_WORDS = listOf(
+            "credited", "credit hua", "received", "cashback", "reward", "has been added", "added to your", "you won", "you have won",
+            "you've won", "won ", "prize", "bonus", "deposited",
+        )
+        /** Actions a lure asks for before the "credited" money is yours. "Check balance" is not one: real alerts say it. */
+        private val CLAIM_CUES = listOf(
+            "claim", "redeem", "collect it", "collect now", "collect your", "to collect", "accept", "scratch", "unlock", "withdraw",
+            "tap to", "tap here", "click", "open the link", "scan the qr", "scan qr", "before it expires", "expires today", "expiring",
+        )
         /** An Indian mobile number written in the message body. */
         private val MOBILE_IN_BODY = Regex("""(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)""")
         private val BRANDS = mapOf(

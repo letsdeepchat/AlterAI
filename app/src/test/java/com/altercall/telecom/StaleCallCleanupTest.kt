@@ -70,7 +70,10 @@ class StaleCallCleanupTest {
 
     @Test fun `in-call screen sees the call as gone from state alone`() = runBlocking {
         val calls = CallManager()
-        val vm = InCallViewModel(calls)
+        val store = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create {
+            java.io.File(context.cacheDir, "incall-test-${System.nanoTime()}.preferences_pb")
+        }
+        val vm = InCallViewModel(calls, com.altercall.data.prefs.SettingsRepository(store))
         assertThat(vm.callGone.first()).isTrue()          // opened with no call at all
         assertThat(vm.noLiveCall()).isTrue()
         calls.publish(CallUi("Rahul", null, CallUiState.RINGING))

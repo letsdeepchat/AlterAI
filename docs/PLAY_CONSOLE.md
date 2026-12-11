@@ -93,6 +93,7 @@ You still need these elsewhere in App content:
 | `READ_CALL_LOG` / `WRITE_CALL_LOG` / `PROCESS_OUTGOING_CALLS` | **No** (stripped) | None. The app keeps its own encrypted log and never reads the system call log |
 | `INTERNET`, `ACCESS_NETWORK_STATE`, `AD_ID` | **No** (stripped) | None |
 | `READ_CONTACTS` | Yes | Prominent disclosure (in-app, before the request) |
+| `WRITE_CONTACTS` (1.0.6) | Yes | None. A normal runtime permission, asked for only when the user taps Save on *Create contact*, picks a contact in *Add to a contact*, or taps *Add to favorites*. Callion writes to Android's contacts and keeps no copy |
 | `RECORD_AUDIO` | Yes | Prominent disclosure (in-app, before the request) |
 | `CALL_PHONE` | Yes | Requested only when the user taps Call in the Dialer |
 | `USE_FULL_SCREEN_INTENT` | Yes | **Full-screen intent declaration → "Calling"**. Auto-granted only to calling apps on Android 14+ |
@@ -172,16 +173,22 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
 
 ## 4. Privacy policy: required statements
 
-1. What is processed: incoming caller number, caller-ID presentation, carrier verification
-   status, contact display names (looked up in memory), caller speech during AI screening, and
-   the sender, text and time of SMS/MMS messages while Callion is the default SMS app.
+1. What is processed: incoming and outgoing call numbers, caller-ID presentation, carrier
+   verification status, contact display names and photos (looked up in memory), caller speech
+   during AI screening, and the sender, text and time of SMS/MMS messages while Callion is the
+   default SMS app.
+   Contacts you create, numbers you add to a contact and favourites you set are written to
+   Android's own contacts, in the account you choose (for example your Google account, which
+   then syncs them as it does for any contacts app). Callion keeps no copy.
 2. Where: only on the device. The app has no internet permission.
 3. Storage: call records, transcripts, rules and messages are stored in SQLCipher AES-256
    databases. Their key is wrapped by a non-exportable Android Keystore key. Messages are copied
    to Android's shared SMS store only when the user taps "Copy to Android SMS store".
 4. Retention: call transcripts and spam texts are kept 7, 30 or 90 days (user-selectable),
    enforced by a daily on-device purge job. Normal conversations are kept until the user deletes
-   them.
+   them; deleted conversations stay in Messages › Recently deleted for 30 days, then are erased.
+   Messaging groups (names and member numbers) stay in the encrypted messages database until the
+   user deletes them.
 5. Sharing: none. There are no third-party SDKs, analytics, ads or crash reporting.
 6. Deletion: Vault › Wipe everything, or uninstall the app.
 

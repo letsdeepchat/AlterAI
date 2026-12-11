@@ -47,6 +47,8 @@ class CallManager {
     // Each returns false when there was no live call to act on (the caller then clears stale UI).
     fun answer(): Boolean = svc?.answerFocused() ?: false
     fun decline(): Boolean = svc?.declineFocused() ?: false
+    /** Decline the ringing call and text the caller [text] (a quick response). */
+    fun declineWithMessage(text: String): Boolean = svc?.declineWithMessage(text) ?: false
     fun hangUp(): Boolean = svc?.hangUpFocused() ?: false
     fun takeOver(): Boolean = svc?.takeOver() ?: false
     internal fun notificationAction(action: String, key: Long): Boolean = svc?.notificationAction(action, key) ?: false
