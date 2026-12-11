@@ -12,11 +12,13 @@ object CallLabels {
      * @param scheme the call handle's scheme ("tel", "sip", "voicemail") or null when there is no handle
      * @param number the handle's number, blank treated as missing
      * @param contactName the saved contact's name, blank treated as missing
+     * @param networkName the name the network presents (CNAP), used when the number isn't a contact
      */
-    fun label(scheme: String?, number: String?, contactName: String?, conference: Boolean = false): String = when {
+    fun label(scheme: String?, number: String?, contactName: String?, conference: Boolean = false, networkName: String? = null): String = when {
         conference -> CONFERENCE
         scheme == "voicemail" -> VOICEMAIL
         !contactName.isNullOrBlank() -> contactName.trim()
+        !networkName.isNullOrBlank() -> networkName.trim()
         !number.isNullOrBlank() -> number.trim()
         else -> CallNotifications.UNKNOWN_CALLER
     }

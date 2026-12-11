@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.altercall.presentation.ui.model.InCallPhase
 import com.altercall.presentation.ui.model.InCallUiState
+import com.altercall.presentation.ui.model.OtherCallUi
+import com.altercall.presentation.ui.model.ConferenceMemberUi
+import com.altercall.presentation.ui.model.SimOptionUi
 import com.altercall.telecom.CallManager
 import com.altercall.telecom.CallUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -29,7 +32,12 @@ class InCallViewModel @Inject constructor(
     val state: StateFlow<InCallUiState> = combine(calls.call, calls.live, ticker, settings.settings) { c, live, now, st ->
         if (c == null) InCallUiState(phase = InCallPhase.ENDED) else InCallUiState(
             gesture = st.gesture, quickResponses = st.quickResponses, showSpamId = st.showSpamId,
-            label = c.label, number = c.number,
+            label = c.label, number = c.number, callerInfo = c.info,
+            otherCalls = c.multi.others.map { OtherCallUi(it.label, it.status) },
+            participants = c.multi.participants.map { ConferenceMemberUi(it.key, it.label, it.canSeparate, it.canDisconnect) },
+            canSwap = c.multi.canSwap, canMerge = c.multi.canMerge, canAddCall = c.multi.canAddCall,
+            waitingBehind = c.multi.waitingBehind,
+            sims = c.sims.map { SimOptionUi(it.id, it.label) },
             phase = when (c.state) {
                 CallUiState.RINGING -> InCallPhase.RINGING
                 CallUiState.DIALING -> InCallPhase.DIALING
@@ -65,4 +73,10 @@ class InCallViewModel @Inject constructor(
     fun speaker() = calls.toggleSpeaker()
     fun hold() = calls.toggleHold()
     fun dtmf(c: Char) = calls.dtmf(c)
+    fun swap() = calls.swap()
+    fun merge() = calls.merge()
+    fun answerWaiting(endCurrent: Boolean) = calls.answerWaiting(endCurrent)
+    fun separate(key: Long) = calls.separate(key)
+    fun endParticipant(key: Long) = calls.endParticipant(key)
+    fun selectSim(id: String) = calls.selectSim(id)
 }

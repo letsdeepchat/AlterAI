@@ -35,6 +35,22 @@ class CallSignalsMapper(private val cc: CountryCodeProvider) {
             else -> CallDirection.UNKNOWN
         }
         val e164 = if (presentation == Presentation.ALLOWED) cc.normalize(raw) else null
-        return CallSignals(raw, e164, presentation, verification, direction, isContact(raw), details.creationTimeMillis)
+        return CallSignals(raw, e164, presentation, verification, direction, isContact(raw), details.creationTimeMillis,
+            networkName = networkName(details.callerDisplayName, details.callerDisplayNamePresentation, raw))
+    }
+
+    companion object {
+        /**
+         * The caller's name from the network (CNAP: in India, the KYC name telcos show on 4G/5G since November 2026),
+         * or null when the caller restricted it, it is missing, or it only repeats the number.
+         */
+        fun networkName(name: String?, presentation: Int, number: String?): String? {
+            if (presentation != TelecomManager.PRESENTATION_ALLOWED) return null
+            val n = name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val digits = n.filter { it.isDigit() }
+            if (digits.length >= 6 && n.count { it.isLetter() } == 0) return null // a number, not a name
+            if (number != null && digits.isNotEmpty() && number.filter { it.isDigit() }.endsWith(digits)) return null
+            return n
+        }
     }
 }

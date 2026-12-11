@@ -49,6 +49,16 @@ New in 1.0.6:
 |---|---|---|---|---|
 | ![](docs/screenshots/20_contacts.png) | ![](docs/screenshots/22_contact_detail.png) | ![](docs/screenshots/23_new_contact.png) | ![](docs/screenshots/24_settings_full.png) | ![](docs/screenshots/27_block_filter.png) |
 
+New in 1.0.8:
+
+| Caller ID (unknown number) | 1600 service line | Call waiting | On hold + Swap |
+|---|---|---|---|
+| ![](docs/screenshots/32_unknown_caller_id.png) | ![](docs/screenshots/33_service_line.png) | ![](docs/screenshots/34_call_waiting.png) | ![](docs/screenshots/35_on_hold_swap.png) |
+
+| Conference | Choose SIM | Add call |
+|---|---|---|
+| ![](docs/screenshots/36_conference.png) | ![](docs/screenshots/37_choose_sim.png) | ![](docs/screenshots/38_one_call_add.png) |
+
 ## Architecture
 
 ```
@@ -111,6 +121,28 @@ New in 1.0.6:
   caller has no name. Voicemail calls have an empty number, so 1.0.6 crashed when you called voicemail. Every call
   now has a name (Voicemail, Conference call, the contact, the number or "Unknown caller"), and if Android still
   rejects the style, the notification falls back to plain buttons.
+* **Several calls at once** (`MultiCall`, 1.0.8): `MultiCall.plan` turns the live Telecom calls into what the
+  call screen offers, and is unit-tested on its own.
+  * A second incoming call plays the call-waiting tone instead of the ringtone, and offers
+    *Decline*, *Hold & answer* (Telecom holds the current call) or *End & answer*.
+  * With one call on hold, a bar at the top shows it with *Swap* (`Call.unhold()` on the held call).
+  * *Merge* appears when the network allows it (`CAPABILITY_MERGE_CONFERENCE`, or a conferenceable call),
+    and uses `Call.conference()` or `mergeConference()`. A conference lists its people with *Private*
+    (`splitFromConference`) and *End*, each shown only when the carrier allows it.
+  * *Add call* opens the dialer with the first call still live; Telecom holds it when the new call starts.
+  * Dual-SIM phones set to "Ask every time" show a *Call using* SIM picker
+    (`STATE_SELECT_PHONE_ACCOUNT` → `phoneAccountSelected`).
+  * Conference legs are not logged as separate calls, and AI screening never offers these controls.
+* **Offline caller ID** (`CallerInfo`, `NumberSeries`, 1.0.8): no server, no lookup, nothing leaves the phone.
+  * *Name from your network*: the caller name the carrier sends with the call
+    (`Call.Details.callerDisplayName`, CNAP). India's DoT requires it on 4G/5G from November 2026, and other
+    carriers send it where they support it. It is shown only when presentation is allowed and it is not just the
+    number, and it is saved with the call so Recents shows it too.
+  * *Introduced as …*: the name and reason an unknown caller gave the AI on an earlier screened call.
+  * *TRAI series*: 1600xx (banks, insurers, government) and 1601xx (other businesses) are labelled as service
+    lines and always ring. TRAI forbids tagging or filtering them, so `SpamRiskEngine` allows them before any
+    prefix rule (an exact number the user blocked still blocks). 140xx promotional numbers are labelled and
+    add to the spam score.
 * **Role flow** (`presentation/RoleFlow.kt`, used by Shield and Messages):
   1. `RoleDisclosureDialog` with the exact prominent-disclosure sentence, then "Continue".
   2. `RoleManager.createRequestRoleIntent` through an `ActivityResultLauncher`, timed.
@@ -231,7 +263,7 @@ privileged system app. The code works within them and does not fake around them.
    background-activity-start exemption. Validate this on Android 14 to 16 devices, because
    OEM behaviour varies.
 6. **Call waiting is never auto-answered.** Answering would put the user's active call on hold.
-   The second call rings normally.
+   The second call plays the call-waiting tone and waits for *Hold & answer* or *End & answer*.
 7. **Default SMS app duties.** As the SMS role holder Callion receives `SMS_DELIVER`, must handle
    "respond via message" and `SENDTO`, and Android no longer writes our sent messages to its
    shared store. Callion keeps all of them in its own encrypted database instead (see Messages).
@@ -244,6 +276,12 @@ privileged system app. The code works within them and does not fake around them.
    `RECEIVE_MMS`/`RECEIVE_WAP_PUSH` must be *declared* (the role can only grant declared
    permissions). They are granted when the user picks Callion as SMS app and revoked when they
    pick another. The app never calls `requestPermissions` for them.
+10. **No call recording and no call-audio noise filter.** Both need the call's audio stream
+    (`AudioSource.VOICE_CALL`/`VOICE_DOWNLINK`, `CAPTURE_AUDIO_OUTPUT`), which only the phone maker's own dialer
+    gets. Play bans the accessibility-service workaround. Noise suppression on calls is done by the phone's
+    voice hardware already. ("Recordings" in Recents are the on-device transcripts of AI-screened calls.)
+11. **No online caller-name lookup.** A Truecaller-style directory needs a server, the `INTERNET` permission
+    (which the manifest strips) and a new Data safety declaration. Callion's caller ID stays offline.
 
 ## On-device model (placeholder)
 

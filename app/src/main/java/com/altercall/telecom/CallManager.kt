@@ -19,7 +19,15 @@ data class CallUi(
     val reason: String? = null,
     val summary: String? = null,
     val recordId: Long? = null,
+    /** Offline caller ID lines: network name, number series, earlier introduction. */
+    val info: List<String> = emptyList(),
+    /** Other calls, conference participants and what can be done with them. */
+    val multi: MultiCall.Plan = MultiCall.Plan(),
+    /** Dual-SIM with "Ask every time": the SIMs this call can be placed from. */
+    val sims: List<SimChoice> = emptyList(),
 )
+
+data class SimChoice(val id: String, val label: String)
 
 /**
  * Process-wide bridge between the bound InCallService and the UI (InCallActivity, notifications).
@@ -55,5 +63,12 @@ class CallManager {
     fun toggleMute() = svc?.toggleMute()
     fun toggleSpeaker() = svc?.toggleSpeaker()
     fun toggleHold() = svc?.toggleHold()
+    fun swap(): Boolean = svc?.swap() ?: false
+    fun merge(): Boolean = svc?.merge() ?: false
+    /** Answer the waiting call; [endCurrent] hangs up the call you're on first, otherwise Android holds it. */
+    fun answerWaiting(endCurrent: Boolean): Boolean = svc?.answerWaiting(endCurrent) ?: false
+    fun separate(key: Long): Boolean = svc?.separate(key) ?: false
+    fun endParticipant(key: Long): Boolean = svc?.endParticipant(key) ?: false
+    fun selectSim(id: String): Boolean = svc?.selectSim(id) ?: false
     fun dtmf(c: Char) = svc?.dtmf(c)
 }

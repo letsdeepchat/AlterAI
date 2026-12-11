@@ -17,7 +17,12 @@ data class CallSignals(
     val direction: CallDirection,
     val isContact: Boolean,
     val timestampMs: Long,
-)
+    /** The caller's name as the network presents it (CNAP), when the caller allows it. Display only, never a trust signal. */
+    val networkName: String? = null,
+) {
+    /** India's regulated 1600 / 1601 / 140 series, from the number as received. */
+    val series: NumberSeries? get() = NumberSeries.classify(rawHandle ?: e164)
+}
 
 enum class RuleType { ALLOW, BLOCK, PREFIX_BLOCK, PREFIX_ALLOW }
 
@@ -41,7 +46,7 @@ enum class Sensitivity {
 /** Final routing decision produced by [com.altercall.ai.SpamRiskEngine]. */
 enum class ScreeningDecision { ALLOW, SCREEN_WITH_AI, BLOCK }
 
-enum class SignalSource { CONTACT, ALLOWLIST, BLOCKLIST, PREFIX_RULE, STIR_SHAKEN, PRESENTATION, BURST, ML_MODEL, SENSITIVITY }
+enum class SignalSource { CONTACT, ALLOWLIST, BLOCKLIST, PREFIX_RULE, STIR_SHAKEN, PRESENTATION, BURST, ML_MODEL, SENSITIVITY, NUMBER_SERIES }
 
 data class RiskContribution(val source: SignalSource, val delta: Double, val reason: String)
 

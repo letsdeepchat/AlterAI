@@ -54,6 +54,13 @@ class ScreeningCoordinator(
 
     fun contactName(raw: String?): String? = contacts.match(raw)?.displayName?.takeIf { it.isNotBlank() }
 
+    /** "Ravi · Delivery": how this number introduced itself to the AI screener on an earlier call, if it ever did. */
+    suspend fun lastIntroduction(e164: String?): String? {
+        e164 ?: return null
+        val r = runCatching { calls.lastIntroduction(e164) }.getOrNull() ?: return null
+        return CallerInfo.introduction(r.callerStatedName, r.intent)
+    }
+
     /** E.164 for the call history, or null when [raw] isn't a phone number. */
     fun normalize(raw: String?): String? = cc.normalize(raw)
 
@@ -61,6 +68,7 @@ class ScreeningCoordinator(
         CallRecordEntity(
             e164 = e.signals.e164 ?: e.signals.rawHandle?.takeIf { it.isNotBlank() },
             displayName = e.contactName,
+            networkName = e.signals.networkName.takeIf { e.contactName == null },
             startedAt = e.signals.timestampMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
             durationMs = durationMs,
             mode = mode,

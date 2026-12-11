@@ -1,5 +1,6 @@
 package com.altercall.ai
 
+import com.altercall.domain.NumberSeries
 import com.altercall.domain.CallSignals
 import com.altercall.domain.Presentation
 import com.altercall.domain.RiskContribution
@@ -66,6 +67,14 @@ class SpamRiskEngine(
             contributions += RiskContribution(SignalSource.BLOCKLIST, 10.0, "On your blocklist")
             return done(ScreeningDecision.BLOCK, 1.0)
         }
+        // ---- 2b. Regulated service lines -----------------------------------------------
+        // TRAI: 1600 / 1601 service and transactional calls must not be tagged, blocked or filtered, so no series
+        // rule, model score or AI screen applies to them. Only blocking that exact number (above) can stop one.
+        signals.series?.takeIf { it.protectedService }?.let {
+            contributions += RiskContribution(SignalSource.NUMBER_SERIES, -10.0, it.label)
+            return done(ScreeningDecision.ALLOW, 0.0)
+        }
+
         if (e164 != null) {
             rules.blockedPrefix(e164)?.let { prefix ->
                 if (rules.allowedPrefix(e164)?.let { it.length > prefix.length } != true) {
@@ -83,6 +92,7 @@ class SpamRiskEngine(
         }
 
         if (e164 != null) rules.allowedPrefix(e164)?.let { add(SignalSource.PREFIX_RULE, -2.5, "Trusted series $it") }
+        if (signals.series == NumberSeries.PROMOTIONAL_140) add(SignalSource.NUMBER_SERIES, 1.2, NumberSeries.PROMOTIONAL_140.label)
 
         when (signals.verification) {
             VerificationStatus.FAILED -> add(SignalSource.STIR_SHAKEN, 2.0, "Carrier verification FAILED (likely spoofed)")

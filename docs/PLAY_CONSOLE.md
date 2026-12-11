@@ -103,6 +103,11 @@ You still need these elsewhere in App content:
 | `RoleManager.ROLE_DIALER` | Requested | None, but the app must act as a real dialer: it handles `ACTION_DIAL` and has a full in-call UI |
 | `RoleManager.ROLE_SMS` | Requested | Covered by the SMS declaration. The app must be a complete SMS app: it handles `SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE` and `SENDTO` |
 
+1.0.8 adds no permission and no declaration. Call waiting, hold, swap, merge, conference and the SIM picker use the
+`InCallService` that the dialer role already grants, and the caller ID (network caller name, TRAI 1600/1601/140
+series, "introduced as") is read from the call itself and the app's own database. The Data safety answers above
+stay the same.
+
 ### SMS permissions declaration text
 
 Core functionality: **Default SMS handler**.

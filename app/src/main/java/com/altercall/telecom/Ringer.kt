@@ -7,6 +7,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
@@ -29,8 +30,19 @@ class Ringer(private val context: Context) {
     private var flip: FlipDetector? = null
 
     /** True while a ringtone or vibration is running (flip and the announcement check it). */
-    val isRinging get() = ringtone?.isPlaying == true || vibrating
+    val isRinging get() = ringtone?.isPlaying == true || vibrating || waitingTone != null
     private var vibrating = false
+    private var waitingTone: ToneGenerator? = null
+
+    /**
+     * Call waiting: you're already on a call, so a soft repeating beep plays in the call audio instead of the
+     * ringtone and vibration (which would blast over the person you're talking to).
+     */
+    fun startCallWaiting() {
+        stop()
+        waitingTone = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70) }.getOrNull()
+            ?.apply { startTone(ToneGenerator.TONE_SUP_CALL_WAITING) }
+    }
 
     fun start(vibrate: Boolean = true, flipToSilence: Boolean = false) {
         stop()
@@ -68,6 +80,7 @@ class Ringer(private val context: Context) {
     fun silence() {
         ringtone?.stop(); ringtone = null
         vibrator?.cancel(); vibrating = false
+        waitingTone?.let { runCatching { it.stopTone(); it.release() } }; waitingTone = null
         stopFlip()
     }
 

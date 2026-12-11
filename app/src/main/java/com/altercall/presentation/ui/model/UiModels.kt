@@ -237,7 +237,24 @@ data class InCallUiState(
     val quickResponses: List<String> = emptyList(),
     /** Settings › Caller ID & spam › See caller and spam ID. */
     val showSpamId: Boolean = true,
+    /** Offline caller ID for non-contacts: "Name from your network", "1600 series", "Introduced as Ravi · Delivery…". */
+    val callerInfo: List<String> = emptyList(),
+    /** Other calls (usually the one on hold), shown as a bar above this one. */
+    val otherCalls: List<OtherCallUi> = emptyList(),
+    /** People in this conference call. */
+    val participants: List<ConferenceMemberUi> = emptyList(),
+    val canSwap: Boolean = false,
+    val canMerge: Boolean = false,
+    val canAddCall: Boolean = false,
+    /** This call is ringing while you're on a call with [waitingBehind]: Hold & answer / End & answer. */
+    val waitingBehind: String? = null,
+    /** Dual-SIM "Ask every time": pick the SIM to place this call from. */
+    val sims: List<SimOptionUi> = emptyList(),
 )
+
+data class OtherCallUi(val label: String, val status: String)
+data class ConferenceMemberUi(val key: Long, val label: String, val canSeparate: Boolean, val canEnd: Boolean)
+data class SimOptionUi(val id: String, val label: String)
 
 // ───────────────────────────── Messages ─────────────────────────────
 

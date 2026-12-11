@@ -39,6 +39,8 @@ data class CallRecordEntity(
     val summary: String? = null,
     /** Added in schema 2 (1.0.6): outgoing calls are logged too. Rows from 1.0.5 and earlier are incoming. */
     @ColumnInfo(defaultValue = "INCOMING") val direction: CallDirection = CallDirection.INCOMING,
+    /** Added in schema 3 (1.0.8): the caller's name as the network presented it (CNAP), for numbers that aren't contacts. */
+    val networkName: String? = null,
 )
 
 @Entity(

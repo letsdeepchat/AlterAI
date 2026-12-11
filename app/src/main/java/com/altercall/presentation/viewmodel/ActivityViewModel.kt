@@ -1,5 +1,6 @@
 package com.altercall.presentation.viewmodel
 
+import com.altercall.telecom.CallLabels
 import android.media.AudioAttributes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -140,14 +141,15 @@ class ActivityViewModel @Inject constructor(
 
     private fun CallRecordEntity.toUi() = CallItemUi(
         id = id,
-        title = displayName ?: callerStatedName?.let { "$it (unverified)" } ?: e164 ?: "Hidden number",
+        title = displayName ?: networkName ?: callerStatedName?.let { "$it (unverified)" } ?: e164 ?: "Hidden number",
         number = e164,
         timeLabel = WHEN.format(Date(startedAt)),
         decision = decision, outcome = outcome, riskScore = riskScore, intent = intent,
         reason = topReason, summary = summary,
         durationLabel = durationMs.takeIf { it >= 1000 }?.let { formatDuration(it) },
         direction = direction,
-        isContact = displayName != null,
+        // Voicemail and conference rows carry a fixed label in displayName, but they aren't contacts.
+        isContact = displayName != null && displayName != CallLabels.VOICEMAIL && displayName != CallLabels.CONFERENCE,
         shortTime = MessagesViewModel.timeLabel(startedAt),
         startedAt = startedAt,
     )
