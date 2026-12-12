@@ -4,6 +4,7 @@ import com.altercall.ai.guard.Guardian
 import com.altercall.ai.inbox.AutoReplyRule
 import com.altercall.data.local.GuardianAlertEntity
 import com.altercall.data.local.GuardianEntity
+import androidx.room.withTransaction
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.data.local.AutoReplyLogEntity
 import com.altercall.data.local.AutoReplyRuleEntity
@@ -111,6 +112,38 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     suspend fun guardianAlertsSince(since: Long) = dao().guardianAlertsSince(since)
     fun observeLastGuardianAlert(): Flow<GuardianAlertEntity?> = dbFlow { it.sms().observeLastGuardianAlert() }
 
+    // ── Encrypted backup (1.3.0) ──
+    fun observeBackupCounts() = dbFlow { it.sms().observeBackupCounts() }
+    suspend fun backupSnapshot() = dao().let { d ->
+        BackupSnapshot(d.backupMessages(), d.allMeta(), d.allGroups(), d.guardians(), d.allAutoReplies())
+    }
+
+    /**
+     * Adds what the backup has and this phone doesn't. Messages already here (same conversation, time, box and text)
+     * are skipped, so restoring twice changes nothing. Returns how many messages were added.
+     */
+    suspend fun restore(b: BackupSnapshot): Int {
+        val db = holder.messages()
+        return db.withTransaction {
+            val d = db.sms()
+            val have = d.messageKeys().mapTo(HashSet()) { "${it.threadKey}|${it.timestamp}|${it.box}|${it.body.hashCode()}" }
+            val fresh = b.messages.filter { have.add("${it.threadKey}|${it.timestamp}|${it.box}|${it.body.hashCode()}") }
+                // ids and Android SMS-store ids belong to the old phone
+                .map { it.copy(id = 0, providerId = null) }
+            fresh.chunked(500).forEach { d.insertIgnore(it) }
+            b.meta.forEach { d.upsertMeta(it) }
+            val groupNames = d.allGroups().mapTo(HashSet()) { it.name.lowercase() }
+            b.groups.filter { groupNames.add(it.name.lowercase()) }.forEach { d.insertGroup(it.copy(id = 0)) }
+            val guardians = d.guardians()
+            b.guardians.filter { g -> guardians.none { it.number == g.number } }
+                .take((com.altercall.ai.guard.GuardianAlerts.MAX_GUARDIANS - guardians.size).coerceAtLeast(0))
+                .forEach { d.upsertGuardian(it) }
+            val rules = d.allAutoReplies().mapTo(HashSet()) { it.name.lowercase() }
+            b.autoReplies.filter { rules.add(it.name.lowercase()) }.forEach { d.upsertAutoReply(it.copy(id = 0)) }
+            fresh.size
+        }
+    }
+
     companion object {
         const val TRASH_DAYS = 30
 
@@ -134,3 +167,12 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
         fun AutoReplyRule.toEntity() = AutoReplyRuleEntity(id, name.trim(), message.trim(), startMinute, endMinute, days, missedCalls, texts, contactsOnly, enabled)
     }
 }
+
+/** Everything an encrypted backup carries from the messages store. */
+data class BackupSnapshot(
+    val messages: List<SmsMessageEntity>,
+    val meta: List<ThreadMetaEntity>,
+    val groups: List<MessageGroupEntity>,
+    val guardians: List<GuardianEntity>,
+    val autoReplies: List<AutoReplyRuleEntity>,
+)

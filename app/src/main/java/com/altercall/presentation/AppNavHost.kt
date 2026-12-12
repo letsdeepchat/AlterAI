@@ -84,12 +84,15 @@ import com.altercall.presentation.ui.screens.TrashActions
 import com.altercall.presentation.ui.screens.MoneyScreen
 import com.altercall.presentation.ui.screens.MoneyActions
 import com.altercall.presentation.ui.screens.AutoRepliesScreen
+import com.altercall.presentation.ui.screens.BackupActions
+import com.altercall.presentation.ui.screens.BackupScreen
 import com.altercall.presentation.ui.screens.AutoRepliesActions
 import com.altercall.presentation.ui.screens.AutoReplyDialog
 import com.altercall.presentation.ui.screens.VaultScreen
 import com.altercall.presentation.ui.screens.VoiceActions
 import com.altercall.presentation.guard.ReportLauncher
 import com.altercall.presentation.viewmodel.ActivityViewModel
+import com.altercall.presentation.viewmodel.BackupViewModel
 import com.altercall.presentation.viewmodel.CheckViewModel
 import com.altercall.presentation.viewmodel.ContactDetailViewModel
 import com.altercall.presentation.viewmodel.ContactEvent
@@ -131,6 +134,7 @@ private const val HELPLINES = "helplines"
 private const val FAMILY = "family_safety"
 private const val MONEY = "msg_money"
 private const val AUTO_REPLIES = "msg_auto_replies"
+private const val BACKUP = "msg_backup"
 
 private fun threadRoute(key: String? = null, to: String? = null, body: String? = null) = buildString {
     append(THREAD).append('?')
@@ -340,6 +344,7 @@ fun AppNavHost(activity: MainActivity) {
                     menu = listOf(
                         HeaderAction("Money") { nav.navigate(MONEY) },
                         HeaderAction("Auto-replies & reminders") { nav.navigate(AUTO_REPLIES) },
+                        HeaderAction("Backup & restore") { nav.navigate(BACKUP) },
                         HeaderAction("Edit / Manage") { vm.startSelection() },
                         HeaderAction("Favourites") {
                             if (state.favouriteCount == 0) toast("No favourites yet: touch and hold a conversation, then tap the star")
@@ -443,6 +448,26 @@ fun AppNavHost(activity: MainActivity) {
                 val vm: MoneyViewModel = hiltViewModel()
                 val st by vm.state.collectAsStateWithLifecycle()
                 MoneyScreen(st, MoneyActions(onBack = { nav.popBackStack() }, onMonth = vm::setMonth, onOpen = { nav.navigate(threadRoute(key = it)) }), padding)
+            }
+            composable(BACKUP) {
+                val vm: BackupViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                val restoreUri by vm.restoreUri.collectAsStateWithLifecycle()
+                val restoreError by vm.restoreError.collectAsStateWithLifecycle()
+                val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(com.altercall.data.backup.BackupManager.MIME)) { uri ->
+                    if (uri != null) vm.export(uri) else vm.cancelCreate()
+                }
+                val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::pickedForRestore) }
+                BackupScreen(
+                    st,
+                    BackupActions(
+                        onBack = { nav.popBackStack() },
+                        onCreate = { p -> vm.holdPassword(p); save.launch(vm.suggestedName()) },
+                        onPickRestore = { open.launch(arrayOf("*/*")) },
+                        onRestore = { vm.restore(it) }, onCancelRestore = vm::cancelRestore,
+                    ),
+                    padding, askRestorePassword = restoreUri != null, restoreError = restoreError,
+                )
             }
             composable(AUTO_REPLIES) {
                 val vm: AutoRepliesViewModel = hiltViewModel()

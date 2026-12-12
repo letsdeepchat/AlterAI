@@ -403,6 +403,18 @@ data class FamilyUiState(
     val lastAlert: String? = null,
 )
 
+/** Messages › Backup & restore (1.3.0). */
+data class BackupUiState(
+    /** "1,234 texts in 56 conversations". */
+    val onPhone: String = "",
+    val busy: Boolean = false,
+    /** What busy is doing: "Encrypting…", "Restoring…". */
+    val busyLabel: String = "",
+    /** The last result, shown in a card until the screen closes. */
+    val result: String? = null,
+    val resultOk: Boolean = true,
+)
+
 /** A contact offered while adding a guardian. */
 data class ContactSuggestionUi(val name: String, val number: String)
 

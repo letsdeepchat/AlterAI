@@ -287,9 +287,22 @@ interface SmsDao {
     @Upsert suspend fun upsertGuardian(g: GuardianEntity)
     @Query("DELETE FROM guardians WHERE number = :number") suspend fun deleteGuardian(number: String)
     @Insert suspend fun insertGuardianAlert(a: GuardianAlertEntity): Long
+    // ── Encrypted backup (1.3.0) ──
+    @Query("SELECT * FROM sms_messages WHERE box IN ('INBOX','SENT','FAILED') ORDER BY id") suspend fun backupMessages(): List<SmsMessageEntity>
+    @Query("SELECT threadKey, timestamp, box, body FROM sms_messages") suspend fun messageKeys(): List<MessageKey>
+    @Query("SELECT COUNT(*) AS texts, COUNT(DISTINCT threadKey) AS conversations FROM sms_messages WHERE box IN ('INBOX','SENT','FAILED')")
+    fun observeBackupCounts(): Flow<BackupCounts>
+    @Query("SELECT * FROM thread_meta") suspend fun allMeta(): List<ThreadMetaEntity>
+    @Query("SELECT * FROM message_groups") suspend fun allGroups(): List<MessageGroupEntity>
+    @Query("SELECT * FROM auto_reply_rules") suspend fun allAutoReplies(): List<AutoReplyRuleEntity>
     @Query("SELECT at FROM guardian_alerts WHERE at >= :since AND kind != 'TEST' ORDER BY at DESC") suspend fun guardianAlertsSince(since: Long): List<Long>
     @Query("SELECT * FROM guardian_alerts ORDER BY at DESC LIMIT 1") fun observeLastGuardianAlert(): Flow<GuardianAlertEntity?>
 }
+
+data class BackupCounts(val texts: Int, val conversations: Int)
+
+/** Identity of a stored message, for skipping duplicates on restore. */
+data class MessageKey(val threadKey: String, val timestamp: Long, val box: SmsBox, val body: String)
 
 /** A family guardian (schema 5, 1.3.0): texted when Scam Guard steps in. Kept only in this encrypted file. */
 @Entity(tableName = "guardians")
