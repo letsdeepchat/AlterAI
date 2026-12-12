@@ -121,6 +121,8 @@ class ThreadActions(
     // 1.0.9 Scam Guard
     val onReveal: (Long) -> Unit = {},
     val onReport: (com.altercall.ai.guard.ReportTarget) -> Unit = {},
+    // 1.3.0: a suggested reply goes into the box for the user to edit or send
+    val onQuickReply: (String) -> Unit = {},
 )
 
 /** One conversation. Links are never auto-linked: text is plain, so a smishing URL can't be tapped by accident. */
@@ -340,6 +342,7 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
             Text("Set Callion as the default SMS app to send messages.", style = MaterialTheme.typography.bodySmall,
                 color = AlterColors.Amber, modifier = Modifier.padding(bottom = 6.dp, start = 4.dp))
         }
+        if (state.quickReplies.isNotEmpty()) QuickReplies(state.quickReplies, actions.onQuickReply)
         if (state.isNew && state.recipients.size > 1) {
             Text("Sends a separate text to each of the ${state.recipients.size} people", style = MaterialTheme.typography.bodySmall,
                 color = AlterColors.TextSecondary, modifier = Modifier.padding(bottom = 6.dp, start = 4.dp))
@@ -397,6 +400,24 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
         }
         Spacer(Modifier.height(2.dp))
         if (state.label == SmsLabel.TRANSACTIONAL) Pill("Bank / OTP sender · kept on this phone only", AlterColors.Sky)
+    }
+}
+
+/** Suggested replies, worked out on the phone. A tap fills the box; nothing is sent until the user taps Send. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickReplies(replies: List<String>, onPick: (String) -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        replies.forEach { r ->
+            Box(
+                Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, AlterColors.Emerald.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                    .clickable(onClickLabel = "Use this reply") { onPick(r) }.padding(horizontal = 14.dp, vertical = 8.dp),
+            ) { Text(r, style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextPrimary) }
+        }
     }
 }
 

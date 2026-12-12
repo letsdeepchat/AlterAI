@@ -397,6 +397,7 @@ fun AppNavHost(activity: MainActivity) {
                         onPickerTab = vm::setPickerTab, onPickerToggle = vm::togglePicked, onPickerToggleGroup = vm::toggleGroup,
                         onPickerDone = vm::pickerDone, onCreateGroup = { vm.createGroup(it) }, onDeleteGroup = { vm.deleteGroup(it) },
                         onShareContact = vm::openSharePicker,
+                        onQuickReply = vm::setDraft,
                         onReveal = vm::reveal,
                         onReport = { vm.report(it) },
                     ),

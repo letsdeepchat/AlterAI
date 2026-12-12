@@ -447,4 +447,6 @@ data class ThreadUiState(
     val knownSender: String? = null,
     /** Reports made from Callion so far (shown in the report sheet). */
     val reportsMade: Int = 0,
+    /** 1.3.0: suggested replies to the last personal text, worked out on the phone. Empty when there's nothing to suggest. */
+    val quickReplies: List<String> = emptyList(),
 )
