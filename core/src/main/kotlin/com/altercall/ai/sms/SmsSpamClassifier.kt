@@ -73,7 +73,7 @@ class SmsSpamClassifier {
         val lures = LURES.filter { text.contains(it) }
         val promos = PROMO.filter { text.contains(it) }
         val optOut = OPT_OUT.containsMatchIn(text)
-        val money = MONEY.any { text.contains(it) }
+        val money = MONEY.any { text.contains(it) } || AMOUNT.containsMatchIn(text)
         val upiPinScam = UPI_PIN_SCAM.containsMatchIn(text)
         val collectScam = text.contains("collect request") && (text.contains("approve") || text.contains("accept"))
         val taskScam = TASK_CHANNEL.any { text.contains(it) } && TASK_LURE.any { text.contains(it) }
@@ -88,7 +88,15 @@ class SmsSpamClassifier {
                 !(kind == SenderKind.ALPHANUMERIC && s.sender.uppercase().contains(b.header))
         }?.key
         val transactional = TRANSACTIONAL.any { text.contains(it) } || OTP.containsMatchIn(text) || MASKED_ACCOUNT.containsMatchIn(text)
+        // 1.3.0: named Indian scam scripts. Awareness texts ("TRAI never calls to disconnect…") share their words, so
+        // they count for half and never as a hard scam signal.
+        val awareness = AWARENESS.containsMatchIn(text)
+        val callBackNumber = MOBILE_IN_BODY.containsMatchIn(s.body) && kind != SenderKind.CONTACT
+        val scripts = SCAM_SCRIPTS.filter { it.matches(text, hosts, callBackNumber) }
+        val apk = APK.containsMatchIn(text)
 
+        if (apk && !awareness) ev += 3.5 to "Asks you to install an app file (.apk). Banks, RTO and police never send apps by SMS"
+        scripts.forEach { ev += (if (awareness) it.weight / 2 else it.weight) to it.reason }
         if (urls.isNotEmpty()) ev += 0.9 to "Contains a link"
         if (shortened) ev += 1.6 to "Shortened link hides the destination"
         if (rawIp) ev += 2.2 to "Link points to a raw IP address"
@@ -131,9 +139,14 @@ class SmsSpamClassifier {
 
         // A scam signal disqualifies the "Bank · OTP" label, whatever banking words the message uses.
         val scam = upiPinScam || collectScam || impersonated != null || ((shortened || rawIp) && lures.isNotEmpty()) ||
-            (moneyLure && !trustedSender) ||
+            (moneyLure && !trustedSender) || (apk && !awareness) ||
+            (!trustedSender && !awareness && scripts.any { it.hard }) ||
             (lures.isNotEmpty() && !trustedSender && (urls.isNotEmpty() || kind == SenderKind.PHONE_NUMBER || kind == SenderKind.EMAIL || kind == SenderKind.UNKNOWN))
         val promotional = dlt == DltCategory.PROMOTIONAL || optOut || promos.size >= 2
+        // A named scam script (TRAI disconnection, digital arrest, AnyDesk, an .apk…) from a sender that isn't a contact,
+        // a conversation or a registered service header is spam even without a link: these scripts work by phone call.
+        val knownScript = (apk || scripts.any { it.hard }) && !awareness && !trustedSender &&
+            kind != SenderKind.CONTACT && !s.userHasReplied
         // An advert from a business sender ID (3+ sales phrases, nothing transactional) is filed as spam
         // whatever its score: unsolicited promotions belong in the Spam tab, not in Non-spam.
         val advert = promos.size >= 3 && !transactional && !trustedSender && !s.userHasReplied &&
@@ -148,7 +161,7 @@ class SmsSpamClassifier {
             // Service / transactional / government headers carry real alerts: never auto-filed as spam
             // without a hard scam signal (an impersonation or a PIN request).
             trustedSender && !scam -> if (score >= suspiciousAt) SmsLabel.SUSPICIOUS else SmsLabel.CLEAN
-            score >= spamAt || advert -> SmsLabel.SPAM
+            score >= spamAt || advert || knownScript -> SmsLabel.SPAM
             score >= suspiciousAt -> SmsLabel.SUSPICIOUS
             else -> SmsLabel.CLEAN
         }
@@ -158,10 +171,36 @@ class SmsSpamClassifier {
 
     private data class Brand(val mentions: List<String>, val domains: List<String>, val header: String)
 
+    /**
+     * A named scam script: every cue group must match (whole words; a trailing `*` matches any ending). With
+     * [needsContact] it only counts when the text links to a site outside [official] or gives a mobile number to call.
+     */
+    private class ScamScript(
+        val reason: String,
+        val weight: Double,
+        cueGroups: List<List<String>>,
+        val needsContact: Boolean = false,
+        val official: List<String> = emptyList(),
+        /** Disqualifies the bank / OTP label and files the text as spam with other evidence. */
+        val hard: Boolean = true,
+    ) {
+        private val groups = cueGroups.map { g ->
+            Regex("(?<![a-z0-9])(?:" + g.joinToString("|") { c ->
+                if (c.endsWith("*")) Regex.escape(c.dropLast(1)) + "[a-z]*" else Regex.escape(c)
+            } + ")(?![a-z0-9])")
+        }
+
+        fun matches(text: String, hosts: List<String>, callBackNumber: Boolean): Boolean {
+            if (!groups.all { it.containsMatchIn(text) }) return false
+            if (!needsContact) return true
+            return callBackNumber || hosts.any { h -> official.none { d -> h == d || h.endsWith(".$d") } }
+        }
+    }
+
     companion object {
         private const val PRIOR = -2.0
         /** Bump when the rules change: stored messages are re-sorted once with the new rules. */
-        const val VERSION = 3
+        const val VERSION = 4
 
         fun senderKind(sender: String, isContact: Boolean): SenderKind {
             val t = sender.trim()
@@ -207,6 +246,10 @@ class SmsSpamClassifier {
             "confirm your", "unusual activity", "will be disconnected", "power will be", "bill was not updated", "electricity officer",
             "job offer", "part time", "part-time", "work from home", "earn rs", "earn ₹", "daily income", "per day",
             "investment", "stock tips", "guaranteed return", "double your money",
+            // Hinglish and Hindi (1.3.0)
+            "inaam", "inam jeet", "jeet gaye", "jeeta hai", "jeete hai", "turant", "band ho jayega", "band ho jaega",
+            "band kar diya jayega", "khata band", "kyc update kar", "kyc karwa", "bijli kat", "bijli kaat", "lottery lagi",
+            "इनाम", "लॉटरी", "तुरंत", "बंद हो जाएगा", "बंद कर दिया जाएगा", "केवाईसी", "खाता बंद", "कट जाएगा", "क्लिक करें", "जीती है", "जीता है",
         )
         private val PROMO = listOf(
             "% off", "flat ", "sale", "offer", "discount", "cashback", "shop now", "buy now", "order now", "book now", "coupon",
@@ -217,12 +260,13 @@ class SmsSpamClassifier {
             "nearest store", "visit our store", "buy 1 get 1", "buy one get one", "play now", "deposit",
         )
         private val OPT_OUT = Regex("""\b(unsubscribe|opt[ -]?out|optout|sms stop|stop to \d{3,6}|to stop (receiving|these)|reply stop)\b""")
-        private val MONEY = listOf("$", "₹", "rs.", "rs ", "inr", "usd", "bitcoin", "crypto", "usdt", "investment", "earn ", "profit", "lakh", "crore")
+        /** Money words. "rs" and "inr" are matched by [AMOUNT] instead: as substrings they hit "hours " and "inrush". */
+        private val MONEY = listOf("$", "₹", "usd", "bitcoin", "crypto", "usdt", "investment", "earn ", "profit", "lakh", "crore", "लाख", "करोड़")
         private val TRANSACTIONAL = listOf(
             "otp", "one time password", "one-time password", "verification code", "security code", "is your code",
             "debited", "credited", "a/c", "acct", "txn", "avl bal", "available balance", "upi", "neft", "imps", "rtgs",
             "ref no", "refno", "out for delivery", "has been delivered", "order #", "appointment", "received from",
-            "successful", "is due on", "has been processed",
+            "successful", "is due on", "has been processed", "ओटीपी", "डेबिट", "क्रेडिट",
         )
         /** Masked account / card numbers as banks print them: "XX1234", "**1234", "A/C X1234". */
         private val MASKED_ACCOUNT = Regex("""(?i)(?:\b[x]{1,4}|\*{2,4})\d{3,4}\b""")
@@ -259,6 +303,97 @@ class SmsSpamClassifier {
             "Airtel" to Brand(listOf("airtel"), listOf("airtel.in", "i.airtel.in"), "AIRTEL"),
             "Jio" to Brand(listOf("jio "), listOf("jio.com", "jio.in"), "JIO"),
             "electricity board" to Brand(listOf("electricity"), listOf("gov.in", "nic.in"), "EB"),
+        )
+        /** "file.apk", "app.apk", or "download / install the apk". */
+        private val APK = Regex("""\.apk\b|\b(download|install)\b.{0,30}\bapk\b|\bapk\b.{0,30}\b(download|install)""")
+        /** Warnings from banks, police or TRAI that quote the scam to warn you about it. */
+        private val AWARENESS = Regex("""\bnever (ask|asks|call|calls|send|sends|share|disconnect|block|install|arrest|join|pay|click)|\bbeware\b|\bfraud alert\b|\bbe alert\b|\breport (it|such|cyber|fraud|at|on)\b|sancharsaathi|\bchakshu\b|\bsaavdhan\b|सावधान""")
+        private val GOV = listOf("gov.in", "nic.in")
+        private val BANK_DOMAINS = listOf(
+            "sbi.co.in", "onlinesbi.sbi", "sbicard.com", "hdfcbank.com", "icicibank.com", "axisbank.com", "kotak.com",
+            "yesbank.in", "indusind.com", "bankofbaroda.in", "pnbindia.in", "americanexpress.com", "bank.in",
+        )
+        private val SCAM_SCRIPTS = listOf(
+            ScamScript(
+                "Fake traffic e-challan: real challans are paid only on parivahan.gov.in", 2.2,
+                listOf(listOf("challan*", "e-challan*", "traffic fine", "traffic violation", "चालान", "rto")),
+                needsContact = true, official = GOV + "parivahan.gov.in",
+            ),
+            ScamScript(
+                "Fake TRAI / DoT disconnection threat: TRAI never disconnects numbers by SMS or call", 2.5,
+                listOf(
+                    listOf("trai", "department of telecom*", "telecom department", "dot officer", "telecom regulatory"),
+                    listOf("disconnect*", "block*", "deactivat*", "suspend*", "band", "बंद", "illegal"),
+                ),
+            ),
+            ScamScript(
+                "Digital arrest scam: police, CBI and customs never arrest or settle cases over a call", 2.5,
+                listOf(
+                    listOf("digital arrest", "arrest warrant", "cbi", "ncb", "narcotics", "enforcement directorate", "cyber crime", "cybercrime",
+                        "crime branch", "mumbai police", "delhi police", "money laundering", "customs officer"),
+                    listOf("parcel", "courier", "fedex", "dhl", "drugs", "passport*", "aadhaar", "warrant", "video call", "skype", "arrest*", "seized"),
+                ),
+            ),
+            ScamScript(
+                "Asks you to install a screen-sharing app (AnyDesk, TeamViewer): it lets them see your OTPs and PIN", 2.5,
+                listOf(listOf("anydesk", "any desk", "teamviewer", "team viewer", "quicksupport", "quick support", "rustdesk", "airdroid", "screen sharing", "screen share")),
+            ),
+            ScamScript(
+                "Fake electricity disconnection: boards don't cut power over SMS or ask you to call a mobile", 2.0,
+                listOf(
+                    listOf("electricity", "bijli", "बिजली", "power supply", "power bill", "light bill", "eb bill"),
+                    listOf("disconnect*", "cut", "kat", "kaat", "कट", "tonight", "not updated", "previous month", "आज रात"),
+                ),
+                needsContact = true, official = GOV,
+            ),
+            ScamScript(
+                "Parcel \"on hold\" / address scam: couriers don't ask for fees or details through a link", 1.8,
+                listOf(
+                    listOf("parcel", "package", "courier", "shipment", "consignment", "speed post"),
+                    listOf("customs", "on hold", "held", "incomplete address", "address is incomplete", "due to incomplete", "undeliver*",
+                        "redeliver*", "clearance", "pending fee", "delivery fee", "update your address", "update address"),
+                ),
+                needsContact = true,
+                official = GOV + listOf("indiapost.gov.in", "bluedart.com", "delhivery.com", "dtdc.in", "dtdc.com", "ecomexpress.in", "amazon.in",
+                    "amzn.in", "flipkart.com", "xpressbees.com", "shadowfax.in", "ekartlogistics.com"),
+            ),
+            ScamScript(
+                "Reward points \"expiring\" through a link that isn't the bank's: a common card-phishing script", 1.8,
+                listOf(listOf("reward points", "rewards points", "reward point", "reward pts"), listOf("expir*", "redeem*", "today", "lapse*")),
+                needsContact = true, official = BANK_DOMAINS,
+            ),
+            ScamScript(
+                "Tax refund through a link: refunds go straight to your bank, with nothing to verify", 1.8,
+                listOf(listOf("income tax refund", "tax refund", "it refund", "refund approved", "refund has been approved", "refund of rs", "refund of ₹")),
+                needsContact = true, official = GOV + "incometax.gov.in",
+            ),
+            ScamScript(
+                "Stock / IPO tips group promising guaranteed returns: the most common investment scam", 1.8,
+                listOf(
+                    listOf("stock market", "stock tips", "share market", "ipo", "intraday", "trading", "crypto", "forex", "vip group", "block trade"),
+                    listOf("guarantee*", "assured", "profit*", "returns", "whatsapp", "telegram"),
+                ),
+                hard = false,
+            ),
+            ScamScript(
+                "Paid review / like job over WhatsApp or Telegram: the task scam that ends with a \"deposit\"", 1.5,
+                listOf(
+                    listOf("review*", "rating*", "like video*", "liking", "youtube", "subscribe channel*", "5-star", "5 star"),
+                    listOf("earn*", "salary", "income", "per day", "daily", "commission"),
+                ),
+                hard = false,
+            ),
+            ScamScript(
+                "Loan with no CIBIL check or documents from an unregistered sender: often a predatory loan app", 1.2,
+                listOf(listOf("loan"), listOf("no cibil", "without cibil", "cibil free", "no documents", "without documents", "no paperwork")),
+                needsContact = true, hard = false,
+            ),
+            ScamScript(
+                "Fake 5G / eSIM upgrade: operators never ask for a code or a link to upgrade a SIM", 2.0,
+                listOf(listOf("5g", "esim", "e-sim", "sim upgrade", "sim swap", "sim card upgrade"), listOf("upgrade*", "activate*", "swap"),
+                    listOf("code", "otp", "reply", "click", "link")),
+                needsContact = true, official = listOf("jio.com", "airtel.in", "myvi.in", "bsnl.co.in"),
+            ),
         )
         private val CAPS_RATIO: (String) -> Double = { b ->
             val letters = b.filter { it.isLetter() }
