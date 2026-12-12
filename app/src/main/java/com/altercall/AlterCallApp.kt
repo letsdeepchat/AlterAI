@@ -46,6 +46,7 @@ class AlterCallApp : Application(), Configuration.Provider {
         // A call notification left by a process that died mid-call would otherwise stay in the shade.
         runCatching { com.altercall.telecom.CallCleanup.sweepIfNoCall(this, callManager) }
         runCatching { TranscriptPurgeWorker.schedule(this) }
+        runCatching { com.altercall.data.work.ReminderWorker.schedule(this) } // 1.1.0; the worker itself honours the Reminders switch
         CrashLog.breadcrumb("Application.onCreate: done")
         // Warm the encrypted DB + model off the main thread so the first screened call
         // doesn't pay the Keystore unwrap / mmap cost inside Telecom's 5 s window.

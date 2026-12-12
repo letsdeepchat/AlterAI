@@ -37,7 +37,38 @@ class SmsNotifications(private val context: Context) {
             NotificationChannel(CH_SEND_STATUS, context.getString(R.string.channel_send_status), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
+            NotificationChannel(CH_REMINDERS, context.getString(R.string.channel_reminders), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = context.getString(R.string.channel_reminders_desc)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
         ))
+    }
+
+    /**
+     * 1.1.0 morning reminder: one notification listing bills due soon and texts waiting for a reply. Private on the lock
+     * screen ("Reminders" only). Tapping opens Messages, where the same items sit in "Needs you".
+     */
+    fun reminders(nudges: List<com.altercall.ai.inbox.Nudge>) {
+        if (!nm.areNotificationsEnabled()) return
+        if (nudges.isEmpty()) { nm.cancel(TAG_REMINDERS, 1); return }
+        val title = if (nudges.size == 1) nudges[0].title else "${nudges.size} things need you today"
+        // One item: its detail ("From HDFC Bank") under the title. Several: one line each.
+        val style: Notification.Style = if (nudges.size == 1) Notification.BigTextStyle().bigText(nudges[0].detail)
+        else Notification.InboxStyle().setBigContentTitle(title).also { st -> nudges.take(5).forEach { st.addLine(it.title) } }
+        val publicVersion = Notification.Builder(context, CH_REMINDERS).setSmallIcon(R.drawable.ic_stat_message).setContentTitle("Reminders").build()
+        val n = Notification.Builder(context, CH_REMINDERS)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setContentTitle(title)
+            .setContentText(if (nudges.size == 1) nudges[0].detail else nudges.joinToString(" · ") { it.title })
+            .setStyle(style)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setContentIntent(openThreadPI(if (nudges.size == 1) nudges[0].threadKey else null))
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setColor(0xFFF59E0B.toInt())
+            .build()
+        runCatching { nm.notify(TAG_REMINDERS, 1, n) }
     }
 
     /** Conversation notification with inline reply + mark-read. [recent] is newest-first. */
@@ -138,8 +169,10 @@ class SmsNotifications(private val context: Context) {
         const val CH_MESSAGES = "messages"
         const val CH_SPAM = "spam_messages"
         const val CH_SEND_STATUS = "send_status"
+        const val CH_REMINDERS = "reminders"
         private const val TAG_THREAD = "sms_thread"
         private const val TAG_SPAM = "sms_spam"
         private const val TAG_FAILED = "sms_failed"
+        private const val TAG_REMINDERS = "sms_reminders"
     }
 }

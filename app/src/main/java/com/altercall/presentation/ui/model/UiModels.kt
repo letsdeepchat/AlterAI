@@ -266,7 +266,21 @@ data class SimOptionUi(val id: String, val label: String)
 
 // ───────────────────────────── Messages ─────────────────────────────
 
-enum class MessagesFilterUi(val label: String) { ALL("All"), NON_SPAM("Non-spam"), SPAM("Spam"), SCHEDULED("Scheduled"), FAVOURITES("Favourites") }
+/** Messages filters; the middle ones are the 1.1.0 smart folders (see InboxCategorizer). */
+enum class MessagesFilterUi(val label: String, val category: com.altercall.ai.inbox.InboxCategory? = null) {
+    ALL("All"),
+    PERSONAL("Personal", com.altercall.ai.inbox.InboxCategory.PERSONAL),
+    TRANSACTIONS("Transactions", com.altercall.ai.inbox.InboxCategory.TRANSACTIONS),
+    OTP("OTPs", com.altercall.ai.inbox.InboxCategory.OTP),
+    UPDATES("Updates", com.altercall.ai.inbox.InboxCategory.UPDATES),
+    PROMOTIONS("Offers", com.altercall.ai.inbox.InboxCategory.PROMOTIONS),
+    SPAM("Spam", com.altercall.ai.inbox.InboxCategory.SPAM),
+    SCHEDULED("Scheduled"),
+    FAVOURITES("Favourites"),
+}
+
+/** A "Needs you" card at the top of Messages: a bill due soon, or a text waiting for a reply. */
+data class NudgeUi(val key: String, val bill: Boolean, val title: String, val detail: String, val threadKey: String)
 
 data class ThreadItemUi(
     val key: String,
@@ -280,6 +294,8 @@ data class ThreadItemUi(
     val isBusiness: Boolean,
     val outgoingLast: Boolean,
     val favourite: Boolean = false,
+    /** Smart folder (1.1.0). */
+    val category: com.altercall.ai.inbox.InboxCategory = com.altercall.ai.inbox.InboxCategory.PERSONAL,
 )
 
 data class MessagesUiState(
@@ -297,6 +313,77 @@ data class MessagesUiState(
     /** Edit / Manage mode: threads ticked for bulk delete / read / unread / favourite. */
     val selecting: Boolean = false,
     val selected: Set<String> = emptySet(),
+    // ── Smart inbox (1.1.0) ──
+    val nudges: List<NudgeUi> = emptyList(),
+    /** Conversations per smart folder; empty folders are hidden from the filter row. */
+    val folderCounts: Map<MessagesFilterUi, Int> = emptyMap(),
+    /** Unread per smart folder, shown on its pill. */
+    val folderUnread: Map<MessagesFilterUi, Int> = emptyMap(),
+    /** "Driving auto-reply is on until 7:00 PM" while a rule is active. */
+    val autoReplyNow: String? = null,
+)
+
+/** Messages › Money: one debit or credit read from a bank, card, UPI or wallet text. */
+data class MoneyTxnUi(
+    val id: Long,
+    val threadKey: String,
+    val title: String,
+    val subtitle: String,
+    val amount: String,
+    val credit: Boolean,
+    val dateLabel: String,
+)
+
+/** Where the money went: one payee and its share of the month's spending. */
+data class PayeeUi(val name: String, val amount: String, val fraction: Float, val count: Int)
+
+data class MoneyUiState(
+    val loading: Boolean = true,
+    /** "Dec 2026", newest first; only months that have transactions. */
+    val months: List<String> = emptyList(),
+    val month: Int = 0,
+    val spent: String = "₹0",
+    val received: String = "₹0",
+    val spentCount: Int = 0,
+    val receivedCount: Int = 0,
+    val payees: List<PayeeUi> = emptyList(),
+    val txns: List<MoneyTxnUi> = emptyList(),
+    /** Texts scanned (inbound, not spam, last 3 months), to explain an empty screen. */
+    val scanned: Int = 0,
+)
+
+/** Messages › Auto-replies & reminders. */
+data class AutoReplyUi(
+    val id: Long,
+    val name: String,
+    val message: String,
+    val schedule: String,
+    val triggers: String,
+    val enabled: Boolean,
+    val activeNow: Boolean,
+)
+
+data class AutoRepliesUiState(
+    val rules: List<AutoReplyUi> = emptyList(),
+    /** Presets not yet added (by name). */
+    val presets: List<String> = emptyList(),
+    val reminders: Boolean = true,
+    val repliesToday: Int = 0,
+    val canSend: Boolean = true,
+)
+
+/** The rule being edited in the Auto-replies dialog. Minutes are counted from midnight; days bit 0 = Monday. */
+data class AutoReplyDraft(
+    val id: Long = 0,
+    val name: String = "",
+    val message: String = "",
+    val startMinute: Int = 18 * 60,
+    val endMinute: Int = 19 * 60,
+    val days: Int = 0b0011111,
+    val missedCalls: Boolean = true,
+    val texts: Boolean = true,
+    val contactsOnly: Boolean = true,
+    val enabled: Boolean = true,
 )
 
 /** Messages › Recently deleted. */

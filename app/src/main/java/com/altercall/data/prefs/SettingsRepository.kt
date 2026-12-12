@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.altercall.ai.GreetingScriptInput
 import com.altercall.ai.ScreeningStateMachine
 import com.altercall.domain.AnnounceMode
@@ -50,6 +51,11 @@ data class AppSettings(
     val otpGuard: Boolean = true,
     /** Also guard calls with saved contacts (a contact's phone can be lost or their voice cloned). */
     val guardContacts: Boolean = false,
+    // ── Smart inbox (1.1.0) ──
+    /** One morning notification about bills due soon and texts waiting for a reply. */
+    val reminders: Boolean = true,
+    /** "Needs you" cards the user dismissed (Nudge keys), so they don't come back. */
+    val dismissedNudges: Set<String> = emptySet(),
 ) {
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
@@ -83,6 +89,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             nameFormat = enumOr(p[NAME_FORMAT], NameFormat.FIRST_FIRST),
             otpGuard = p[OTP_GUARD] ?: true,
             guardContacts = p[GUARD_CONTACTS] ?: false,
+            reminders = p[REMINDERS] ?: true,
+            dismissedNudges = p[DISMISSED] ?: emptySet(),
         )
     }
 
@@ -119,6 +127,12 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setNameFormat(v: NameFormat) = store.edit { it[NAME_FORMAT] = v.name }
     suspend fun setOtpGuard(v: Boolean) = store.edit { it[OTP_GUARD] = v }
     suspend fun setGuardContacts(v: Boolean) = store.edit { it[GUARD_CONTACTS] = v }
+    suspend fun setReminders(v: Boolean) = store.edit { it[REMINDERS] = v }
+    /** Keeps the newest 100 dismissals; keys carry the message time, so older ones can't match anything still shown. */
+    suspend fun dismissNudge(key: String) = store.edit {
+        val kept = ((it[DISMISSED] ?: emptySet()) + key).sortedByDescending { k -> k.substringAfterLast('|').toLongOrNull() ?: 0L }.take(100)
+        it[DISMISSED] = kept.toSet()
+    }
 
     private companion object {
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
@@ -145,6 +159,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val NAME_FORMAT = stringPreferencesKey("name_format")
         val OTP_GUARD = booleanPreferencesKey("otp_guard")
         val GUARD_CONTACTS = booleanPreferencesKey("guard_contacts")
+        val REMINDERS = booleanPreferencesKey("reminders")
+        val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
         const val SEP = "\u001F"
 
         inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =

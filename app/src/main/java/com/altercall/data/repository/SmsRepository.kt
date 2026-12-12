@@ -1,6 +1,10 @@
 package com.altercall.data.repository
 
+import com.altercall.ai.inbox.AutoReplyRule
 import com.altercall.ai.sms.SmsLabel
+import com.altercall.data.local.AutoReplyLogEntity
+import com.altercall.data.local.AutoReplyRuleEntity
+import com.altercall.data.local.InboundText
 import com.altercall.data.local.DatabaseHolder
 import com.altercall.data.local.MessageGroupEntity
 import com.altercall.data.local.ThreadMetaEntity
@@ -13,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 
 /** Encrypted local message store (messages.db). The single source of truth for the Messages tab. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -81,6 +86,18 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     suspend fun inboundCount(key: String) = dao().inboundCount(key)
     suspend fun spamCount(key: String) = dao().spamCount(key)
 
+    // ── Smart inbox (1.1.0) ──
+    fun observeInboundSince(since: Long): Flow<List<InboundText>> = dbFlow { it.sms().observeInboundSince(since) }
+    suspend fun inboundSince(since: Long) = dao().inboundSince(since)
+    fun observeAutoReplies(): Flow<List<AutoReplyRule>> = dbFlow { db -> db.sms().observeAutoReplies().map { list -> list.map { it.toRule() } } }
+    suspend fun enabledAutoReplies(): List<AutoReplyRule> = dao().enabledAutoReplies().map { it.toRule() }
+    suspend fun saveAutoReply(r: AutoReplyRule): Long = dao().upsertAutoReply(r.toEntity())
+    suspend fun setAutoReplyEnabled(id: Long, enabled: Boolean) = dao().setAutoReplyEnabled(id, enabled)
+    suspend fun deleteAutoReply(id: Long) = dao().deleteAutoReply(id)
+    suspend fun lastAutoReply(number: String) = dao().lastAutoReply(number)
+    suspend fun logAutoReply(number: String, at: Long, rule: String) = dao().logAutoReply(AutoReplyLogEntity(number, at, rule))
+    fun observeAutoRepliesSince(since: Long): Flow<Int> = dbFlow { it.sms().observeAutoRepliesSince(since) }
+
     companion object {
         const val TRASH_DAYS = 30
 
@@ -99,5 +116,8 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
         /** Reasons that record a decision (the user's or a rule's): re-sorting never overrides them. */
         fun isDecision(reason: String?) = reason == USER_SPAM || reason == USER_NOT_SPAM ||
             reason == "Blocked by your rule" || reason == "Allowed by your rule"
+
+        fun AutoReplyRuleEntity.toRule() = AutoReplyRule(id, name, message, startMinute, endMinute, days, missedCalls, texts, contactsOnly, enabled)
+        fun AutoReplyRule.toEntity() = AutoReplyRuleEntity(id, name.trim(), message.trim(), startMinute, endMinute, days, missedCalls, texts, contactsOnly, enabled)
     }
 }

@@ -26,6 +26,7 @@ interface SmsEntryPoint {
     fun sender(): SmsSender
     fun repo(): SmsRepository
     fun notifications(): SmsNotifications
+    fun autoReplier(): com.altercall.inbox.AutoReplier
     @ApplicationScope fun scope(): CoroutineScope
 }
 
@@ -65,7 +66,9 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             grouped.forEach { (address, parts) ->
                 val body = parts.joinToString("") { it.displayMessageBody ?: it.messageBody ?: "" }
                 val ts = parts.first().timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
-                ingest.onSms(address, body, ts, subId)
+                val id = ingest.onSms(address, body, ts, subId)
+                // 1.1.0: "Driving" etc. Only while a rule is on; never for spam, blocked numbers or businesses.
+                context.smsDeps().autoReplier().onText(id)
             }
         }
     }
