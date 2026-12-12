@@ -172,7 +172,7 @@ fun FamilySafetyScreen(
 }
 
 @Composable
-private fun AddGuardianDialog(
+internal fun AddGuardianDialog(
     suggestions: List<ContactSuggestionUi>,
     onSearch: (String) -> Unit,
     onAdd: (String, String) -> Unit,

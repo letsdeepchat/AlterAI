@@ -137,7 +137,7 @@ fun BackupScreen(
 }
 
 @Composable
-private fun PasswordDialog(
+internal fun PasswordDialog(
     title: String,
     confirmLabel: String,
     needConfirm: Boolean,
@@ -157,7 +157,7 @@ private fun PasswordDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary) }
                 OutlinedTextField(
                     pass, { pass = it }, label = { Text("Password") }, singleLine = true, visualTransformation = vt,
