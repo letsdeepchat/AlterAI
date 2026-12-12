@@ -247,7 +247,7 @@ fun CheckScreen(state: CheckUiState, actions: CheckActions, contentPadding: Padd
             }
             state.result?.let { r ->
                 item {
-                    RiskCard(r.risk, title = "${r.kind.label}: ${r.risk.level.label}", onReport = actions.onReport.takeIf { r.risk.level >= RiskLevel.MEDIUM })
+                    RiskCard(r.risk, compact = true, title = "${r.kind.label}: ${r.risk.level.label}", onReport = actions.onReport.takeIf { r.risk.level >= RiskLevel.MEDIUM })
                 }
                 val facts = state.localFacts + r.facts
                 if (facts.isNotEmpty()) item {
