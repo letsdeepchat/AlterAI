@@ -46,9 +46,9 @@ class BackupManager @Inject constructor(
         val json = JSONObject(String(BackupCrypto.decrypt(bytes, password), Charsets.UTF_8))
         if (json.optString("app") != APP) throw BackupCrypto.NotABackup()
         val snap = decode(json)
-        val added = repo.restore(snap)
+        val (added, threads) = repo.restore(snap)
         json.optJSONObject("settings")?.let { restoreSettings(it) }
-        summary(snap, added)
+        summary(snap, added).copy(conversations = threads)
     }
 
     private fun summary(s: BackupSnapshot, messages: Int) = Summary(

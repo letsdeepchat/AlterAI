@@ -19,7 +19,11 @@ object GuardianAlerts {
     const val MAX_PER_DAY = 5
     const val MIN_GAP_MS = 10 * 60_000L
 
-    /** "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam. Please call Asha now." */
+    /**
+     * "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam.
+     * Please call Asha now." The text goes out from the owner's own number, so without a name it is written in the
+     * first person: "Callion: I got a one-time code … Please call me now."
+     */
     fun alert(owner: String?, kind: SensitiveKind, callerNumber: String?, at: Long, tz: TimeZone = TimeZone.getDefault()): String {
         val who = ownerName(owner)
         val what = when (kind) {
@@ -29,17 +33,20 @@ object GuardianAlerts {
         }
         val tail = callerNumber?.filter { it.isDigit() }?.takeLast(4)?.takeIf { it.length == 4 }
         val from = if (tail != null) "an unknown number ending $tail" else "an unknown number"
-        val callWho = if (who == DEFAULT_OWNER) "them" else who
-        return "Callion: ${who.replaceFirstChar { it.uppercase() }} got $what during a call from $from at ${clock(at, tz)}. " +
-            "It may be a scam. Please call $callWho now."
+        val (subject, callWho) = if (who == null) "I" to "me" else who to who
+        return "Callion: $subject got $what during a call from $from at ${clock(at, tz)}. It may be a scam. Please call $callWho now."
     }
 
     /** Sent once when the user taps "Send a test text", so the guardian knows what the alerts are. */
     fun invite(owner: String?): String {
         val who = ownerName(owner)
-        val subject = if (who == DEFAULT_OWNER) "Your family member" else who
-        return "Callion: $subject added you as a family guardian. If a scam call is suspected on their phone, " +
-            "you'll get a text asking you to call them. Codes and messages are never shared."
+        return if (who == null) {
+            "Callion: I've added you as my family guardian. If a scam call is suspected on my phone, " +
+                "you'll get a text asking you to call me. Codes and messages are never shared."
+        } else {
+            "Callion: $who added you as a family guardian. If a scam call is suspected on their phone, " +
+                "you'll get a text asking you to call them. Codes and messages are never shared."
+        }
     }
 
     /** True when another alert may go out now, given the times of earlier ones. */
@@ -56,12 +63,10 @@ object GuardianAlerts {
         return t.count { it.isDigit() } in 10..15
     }
 
-    private const val DEFAULT_OWNER = "your family member"
-
-    private fun ownerName(owner: String?): String {
+    /** The owner's name, or null when none is set ("the owner" is the screener's placeholder until the user types one). */
+    private fun ownerName(owner: String?): String? {
         val n = owner?.trim().orEmpty()
-        // "the owner" is the screener's placeholder until the user types a name.
-        return if (n.isEmpty() || n.equals("the owner", ignoreCase = true)) DEFAULT_OWNER else n.take(24)
+        return if (n.isEmpty() || n.equals("the owner", ignoreCase = true)) null else n.take(24).replaceFirstChar { it.uppercase() }
     }
 
     private fun clock(t: Long, tz: TimeZone): String {

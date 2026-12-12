@@ -58,7 +58,9 @@ class FamilyViewModel @Inject constructor(
             ownerName = owner,
             preview = GuardianAlerts.alert(owner, SensitiveKind.OTP, SAMPLE_CALLER, System.currentTimeMillis()),
             lastAlert = last?.let {
-                val whenText = DateUtils.getRelativeTimeSpanString(it.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                val now = System.currentTimeMillis()
+                val whenText = if (now - it.at < 60_000) "just now"
+                    else DateUtils.getRelativeTimeSpanString(it.at, now, DateUtils.MINUTE_IN_MILLIS)
                 val what = if (it.kind == "TEST") "Test text" else "Last alert"
                 "$what $whenText, to ${it.sentTo}"
             },

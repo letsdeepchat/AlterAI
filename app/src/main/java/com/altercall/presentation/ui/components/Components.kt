@@ -277,8 +277,10 @@ const val ELDER_FONT_BOOST = 1.2f
  */
 @Composable
 fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) {
-    if (!enabled) { content(); return }
+    // Always the same provider, so switching elder mode only rescales text. Branching here would make Compose
+    // rebuild everything inside, which resets navigation back to the start screen.
     val d = LocalDensity.current
-    val scaled = androidx.compose.ui.unit.Density(d.density, (d.fontScale * ELDER_FONT_BOOST).coerceAtMost(2f))
+    val boost = if (enabled) ELDER_FONT_BOOST else 1f
+    val scaled = androidx.compose.ui.unit.Density(d.density, (d.fontScale * boost).coerceAtMost(maxOf(2f, d.fontScale)))
     androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaled, content = content)
 }

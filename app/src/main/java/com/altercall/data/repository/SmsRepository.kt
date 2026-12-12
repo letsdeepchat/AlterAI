@@ -120,9 +120,9 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
 
     /**
      * Adds what the backup has and this phone doesn't. Messages already here (same conversation, time, box and text)
-     * are skipped, so restoring twice changes nothing. Returns how many messages were added.
+     * are skipped, so restoring twice changes nothing. Returns how many messages were added, in how many conversations.
      */
-    suspend fun restore(b: BackupSnapshot): Int {
+    suspend fun restore(b: BackupSnapshot): Pair<Int, Int> {
         val db = holder.messages()
         return db.withTransaction {
             val d = db.sms()
@@ -140,7 +140,7 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
                 .forEach { d.upsertGuardian(it) }
             val rules = d.allAutoReplies().mapTo(HashSet()) { it.name.lowercase() }
             b.autoReplies.filter { rules.add(it.name.lowercase()) }.forEach { d.upsertAutoReply(it.copy(id = 0)) }
-            fresh.size
+            fresh.size to fresh.mapTo(HashSet()) { it.threadKey }.size
         }
     }
 

@@ -68,6 +68,7 @@ class BackupViewModel @Inject constructor(
 
     fun restore(p: CharArray) = viewModelScope.launch {
         val uri = _restoreUri.value ?: return@launch
+        _restoreError.value = null
         work.value = work.value.copy(busy = true, busyLabel = "Checking the password and restoring…", result = null)
         val r = runCatching {
             val input = context.contentResolver.openInputStream(uri) ?: error("Couldn't open the file")

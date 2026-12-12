@@ -17,14 +17,16 @@ class FamilyGuardianTest {
 
     @Test fun placeholderNameBecomesNeutral() {
         val s = GuardianAlerts.alert("the owner", SensitiveKind.UPI_REQUEST, null, at, ist)
-        assertThat(s).startsWith("Callion: Your family member got a UPI payment request during a call from an unknown number at 6:14 PM.")
-        assertThat(s).endsWith("Please call them now.")
+        // Sent from the owner's own number, so with no name it speaks for them
+        assertThat(s).startsWith("Callion: I got a UPI payment request during a call from an unknown number at 6:14 PM.")
+        assertThat(s).endsWith("Please call me now.")
         assertThat(s.length).isAtMost(160)
     }
 
     @Test fun inviteExplainsWhatIsNeverShared() {
         assertThat(GuardianAlerts.invite("Asha")).contains("Codes and messages are never shared")
-        assertThat(GuardianAlerts.invite("")).startsWith("Callion: Your family member added you")
+        assertThat(GuardianAlerts.invite("")).startsWith("Callion: I've added you as my family guardian.")
+        assertThat(GuardianAlerts.invite("")).contains("asking you to call me")
     }
 
     @Test fun atMostOneAlertEveryTenMinutesAndFiveADay() {
