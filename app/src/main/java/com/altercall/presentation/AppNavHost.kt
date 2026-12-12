@@ -79,6 +79,11 @@ import com.altercall.presentation.ui.screens.ShieldScreen
 import com.altercall.presentation.ui.screens.ThreadActions
 import com.altercall.presentation.ui.screens.ThreadScreen
 import com.altercall.presentation.ui.screens.TrashActions
+import com.altercall.presentation.ui.screens.MoneyScreen
+import com.altercall.presentation.ui.screens.MoneyActions
+import com.altercall.presentation.ui.screens.AutoRepliesScreen
+import com.altercall.presentation.ui.screens.AutoRepliesActions
+import com.altercall.presentation.ui.screens.AutoReplyDialog
 import com.altercall.presentation.ui.screens.VaultScreen
 import com.altercall.presentation.ui.screens.VoiceActions
 import com.altercall.presentation.guard.ReportLauncher
@@ -89,6 +94,8 @@ import com.altercall.presentation.viewmodel.ContactEvent
 import com.altercall.presentation.viewmodel.ContactsViewModel
 import com.altercall.presentation.viewmodel.DialerViewModel
 import com.altercall.presentation.viewmodel.MessagesViewModel
+import com.altercall.presentation.viewmodel.MoneyViewModel
+import com.altercall.presentation.viewmodel.AutoRepliesViewModel
 import com.altercall.presentation.viewmodel.NewContactViewModel
 import com.altercall.presentation.viewmodel.RulesViewModel
 import com.altercall.presentation.viewmodel.SettingsViewModel
@@ -118,6 +125,8 @@ private const val TRASH = "msg_trash"
 private const val CHECK = "check"
 private const val CHECK_ROUTE = "$CHECK?text={text}"
 private const val HELPLINES = "helplines"
+private const val MONEY = "msg_money"
+private const val AUTO_REPLIES = "msg_auto_replies"
 
 private fun threadRoute(key: String? = null, to: String? = null, body: String? = null) = buildString {
     append(THREAD).append('?')
@@ -320,8 +329,12 @@ fun AppNavHost(activity: MainActivity) {
                         onExitSelection = vm::exitSelection, onDeleteSelected = { confirmDelete = true },
                         onMarkReadSelected = { vm.markSelectedRead() }, onMarkUnreadSelected = { vm.markSelectedUnread() },
                         onFavouriteSelected = { vm.favouriteSelected() },
+                        onOpenKey = { nav.navigate(threadRoute(key = it)) }, onDismissNudge = vm::dismissNudge,
+                        onAutoReplies = { nav.navigate(AUTO_REPLIES) }, onMoney = { nav.navigate(MONEY) },
                     ),
                     menu = listOf(
+                        HeaderAction("Money") { nav.navigate(MONEY) },
+                        HeaderAction("Auto-replies & reminders") { nav.navigate(AUTO_REPLIES) },
                         HeaderAction("Edit / Manage") { vm.startSelection() },
                         HeaderAction("Favourites") {
                             if (state.favouriteCount == 0) toast("No favourites yet: touch and hold a conversation, then tap the star")
@@ -418,6 +431,38 @@ fun AppNavHost(activity: MainActivity) {
                     confirmButton = { TextButton(onClick = { confirmSpam = false; vm.action(SettingId.DELETE_SPAM) }) { Text("Delete") } },
                     dismissButton = { TextButton(onClick = { confirmSpam = false }) { Text("Cancel") } },
                 )
+            }
+            composable(MONEY) {
+                SecureScreen() // amounts, balances and payees: keep them out of screenshots and Recents
+                val vm: MoneyViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                MoneyScreen(st, MoneyActions(onBack = { nav.popBackStack() }, onMonth = vm::setMonth, onOpen = { nav.navigate(threadRoute(key = it)) }), padding)
+            }
+            composable(AUTO_REPLIES) {
+                val vm: AutoRepliesViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                val draft by vm.draft.collectAsStateWithLifecycle()
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                AutoRepliesScreen(
+                    st,
+                    AutoRepliesActions(
+                        onBack = { nav.popBackStack() }, onToggle = { id, on -> vm.toggle(id, on) }, onEdit = { vm.edit(it.id) },
+                        onNew = vm::newRule, onPreset = vm::preset, onReminders = { vm.setReminders(it) },
+                    ),
+                    padding,
+                )
+                draft?.let { d ->
+                    AutoReplyDialog(
+                        d, onChange = vm::change,
+                        onPickTime = { start ->
+                            val m = if (start) d.startMinute else d.endMinute
+                            android.app.TimePickerDialog(ctx, { _, h, min -> vm.setTime(start, h * 60 + min) }, m / 60, m % 60,
+                                android.text.format.DateFormat.is24HourFormat(ctx)).show()
+                        },
+                        onSave = { vm.save() }, onDelete = { vm.delete() }, onDismiss = vm::dismiss,
+                    )
+                }
             }
             composable(TRASH) {
                 SecureScreen()

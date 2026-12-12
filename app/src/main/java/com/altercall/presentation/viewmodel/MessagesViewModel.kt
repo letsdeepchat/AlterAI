@@ -2,13 +2,19 @@ package com.altercall.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.altercall.ai.inbox.AutoReplyPolicy
+import com.altercall.ai.inbox.InboxCategory
+import com.altercall.ai.inbox.NudgeKind
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.ai.sms.SmsSpamClassifier
 import com.altercall.ai.sms.SenderKind
 import com.altercall.data.local.SmsBox
 import com.altercall.data.local.SmsThreadRow
 import com.altercall.data.repository.ContactsLookup
+import com.altercall.data.prefs.SettingsRepository
 import com.altercall.data.repository.SmsRepository
+import com.altercall.inbox.SmartInbox
+import com.altercall.presentation.ui.model.NudgeUi
 import com.altercall.presentation.ui.model.MessagesFilterUi
 import com.altercall.presentation.ui.model.MessagesUiState
 import com.altercall.presentation.ui.model.ThreadItemUi
@@ -22,7 +28,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -43,6 +52,8 @@ class MessagesViewModel @Inject constructor(
     private val bridge: SmsProviderBridge,
     private val notifications: SmsNotifications,
     private val sender: com.altercall.sms.SmsSender,
+    private val smart: SmartInbox,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     private data class Ui(
@@ -59,32 +70,62 @@ class MessagesViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     private val favourites = repo.observeFavourites().map { list -> list.filter { it.favourite }.map { it.threadKey }.toSet() }
-    private val rows = combine(repo.observeThreads(), favourites) { list, fav -> withContext(Dispatchers.IO) { list.map { it.toUi(it.threadKey in fav) } } }
+    private val threadRows = repo.observeThreads()
+    private val rows = combine(threadRows, favourites) { list, fav -> withContext(Dispatchers.IO) { list.map { it.toUi(it.threadKey in fav) } } }
 
-    val state: StateFlow<MessagesUiState> = combine(rows, ui, role) { all, u, r ->
+    /** Ticks once a minute so "auto-reply is on" appears and disappears on time. */
+    private val minute = flow { while (true) { emit(System.currentTimeMillis()); delay(60_000) } }
+
+    /** 1.1.0 "Needs you": bills due soon and personal texts waiting for a reply (off with Reminders). */
+    private val nudges = combine(
+        threadRows, repo.observeInboundSince(System.currentTimeMillis() - SmartInbox.DUE_LOOKBACK_MS), settings.settings, minute.map { it / 3_600_000L }.distinctUntilChanged(),
+    ) { threads, inbound, st, _ ->
+        if (!st.reminders) emptyList()
+        else withContext(Dispatchers.Default) {
+            smart.nudgesFrom(threads, inbound, System.currentTimeMillis(), limit = 8)
+                .filter { it.key !in st.dismissedNudges }.take(3)
+                .map { NudgeUi(it.key, it.kind == NudgeKind.BILL_DUE, it.title, it.detail, it.threadKey) }
+        }
+    }
+
+    private val autoReplyNow = combine(repo.observeAutoReplies(), minute) { rules, now ->
+        AutoReplyPolicy.activeRule(rules, now)?.let { r ->
+            if (r.startMinute == r.endMinute) "\"${r.name}\" auto-reply is on all day" else "\"${r.name}\" auto-reply is on until ${AutoReplyPolicy.clock(r.endMinute)}"
+        }
+    }
+
+    private val extras = combine(nudges, autoReplyNow) { n, a -> n to a }
+
+    val state: StateFlow<MessagesUiState> = combine(rows, ui, role, extras) { all, u, r, (nudgeList, autoNow) ->
         val q = u.query.trim().lowercase()
         val searched = if (q.isEmpty()) all else all.filter { it.title.lowercase().contains(q) || it.snippet.lowercase().contains(q) || it.key.contains(q) }
+        val folders = MessagesFilterUi.entries.filter { it.category != null }
         MessagesUiState(
             filter = u.filter, query = u.query, searching = u.searching,
             threads = searched.filter { t ->
                 when (u.filter) {
                     MessagesFilterUi.ALL -> true
-                    MessagesFilterUi.NON_SPAM -> t.label != SmsLabel.SPAM
-                    MessagesFilterUi.SPAM -> t.label == SmsLabel.SPAM
                     MessagesFilterUi.SCHEDULED -> t.scheduled > 0
                     MessagesFilterUi.FAVOURITES -> t.favourite
+                    else -> t.category == u.filter.category
                 }
             },
             roleHeld = r.held, roleAvailable = r.available,
             totalUnread = all.filter { it.label != SmsLabel.SPAM }.sumOf { it.unread },
-            spamCount = all.count { it.label == SmsLabel.SPAM },
+            spamCount = all.count { it.category == InboxCategory.SPAM },
             scheduledCount = all.sumOf { it.scheduled },
             busy = u.busy,
             favouriteCount = all.count { it.favourite },
             selecting = u.selecting,
             selected = u.selected.filterTo(HashSet()) { k -> all.any { it.key == k } },
+            nudges = nudgeList,
+            folderCounts = folders.associateWith { f -> all.count { it.category == f.category } },
+            folderUnread = folders.associateWith { f -> if (f == MessagesFilterUi.SPAM) 0 else all.filter { it.category == f.category }.sumOf { it.unread } },
+            autoReplyNow = autoNow,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MessagesUiState(roleHeld = role.value.held))
+
+    fun dismissNudge(key: String) = viewModelScope.launch { settings.dismissNudge(key) }
 
     fun refreshRole() { role.value = readRole() }
     fun setFilter(f: MessagesFilterUi) = ui.update { it.copy(filter = f) }
@@ -178,26 +219,30 @@ class MessagesViewModel @Inject constructor(
             isBusiness = name == null && (kind == SenderKind.ALPHANUMERIC || kind == SenderKind.SHORT_CODE),
             outgoingLast = lastBox == SmsBox.SENT || lastBox == SmsBox.OUTBOX || lastBox == SmsBox.FAILED,
             favourite = favourite,
+            category = if (inboundLabel == SmsLabel.SPAM && SmsRepository.isDecision(inboundReason)) InboxCategory.SPAM else smart.category(this, name),
         )
     }
 
     private inline fun MutableStateFlow<Ui>.update(f: (Ui) -> Ui) { value = f(value) }
 
     companion object {
-        private val TIME = SimpleDateFormat("h:mm a", Locale.getDefault())
-        private val DAY = SimpleDateFormat("EEE", Locale.getDefault())
-        private val DATE = SimpleDateFormat("MMM d", Locale.getDefault())
+        /** Formatters follow the phone's current time zone and language (they change when you travel). */
+        private val formats = ConcurrentHashMap<String, SimpleDateFormat>()
+        private fun format(pattern: String, at: Long): String {
+            val key = pattern + "|" + java.util.TimeZone.getDefault().id + "|" + Locale.getDefault()
+            return formats.getOrPut(key) { SimpleDateFormat(pattern, Locale.getDefault()) }.let { f -> synchronized(f) { f.format(Date(at)) } }
+        }
 
         fun timeLabel(at: Long): String {
             val now = Calendar.getInstance()
             val then = Calendar.getInstance().apply { timeInMillis = at }
             val days = ((startOfDay(now) - startOfDay(then)) / 86_400_000L).toInt()
             return when {
-                days < 0 -> DATE.format(Date(at)) + " " + TIME.format(Date(at)) // future (scheduled)
-                days == 0 -> TIME.format(Date(at))
+                days < 0 -> format("MMM d", at) + " " + format("h:mm a", at) // future (scheduled)
+                days == 0 -> format("h:mm a", at)
                 days == 1 -> "Yesterday"
-                days < 7 -> DAY.format(Date(at))
-                else -> DATE.format(Date(at))
+                days < 7 -> format("EEE", at)
+                else -> format("MMM d", at)
             }
         }
 

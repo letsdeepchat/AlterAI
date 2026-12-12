@@ -187,6 +187,10 @@ class SmsSpamClassifier {
             }
         }
 
+        /** Promotional cues in lower-cased text (used by the inbox's Promotions folder). */
+        fun promoCues(lower: String): List<String> = PROMO.filter { lower.contains(it) }
+        fun hasOptOut(lower: String): Boolean = OPT_OUT.containsMatchIn(lower)
+
         private val DLT = Regex("""^[A-Z]{2}-[A-Z0-9]{3,9}(?:-([PSTG]))?$""")
         private val URL = Regex("""(?i)\b((?:https?://|www\.)[^\s<>"]+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|in|io|co|ly|gl|me|gy|it|to|xyz|top|click|link|info|live|shop|online|site|icu|vip|cc|tk|ru|cn)(?:/[^\s<>"]*)?)""")
         private val HOST = Regex("""^(?:https?://)?(?:www\.)?([^/:?#\s]+)""")

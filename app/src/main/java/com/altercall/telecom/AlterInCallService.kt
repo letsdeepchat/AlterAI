@@ -78,6 +78,7 @@ class AlterInCallService : InCallService() {
     @Inject lateinit var voices: VoiceOutputFactory
     @Inject lateinit var neuralTts: NeuralTtsEngine
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
+    @Inject lateinit var autoReplier: com.altercall.inbox.AutoReplier
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val router by lazy { CallAudioRouter(this) }
@@ -650,6 +651,10 @@ class AlterInCallService : InCallService() {
                     final != null -> callLog.insert(unscoredRecord(s, final, talked))
                 }
             }.onFailure { Log.w(TAG, "couldn't log call ${s.key}", it) }
+            // 1.1.0 auto-reply ("I'm driving…"): only for calls that were allowed to ring, not screened or blocked ones.
+            if (final == CallOutcome.MISSED && !s.outgoing && !s.conferencePart) {
+                autoReplier.onMissedCall(s.number, risky = e != null && e.verdict.decision != ScreeningDecision.ALLOW)
+            }
         }
     }
 

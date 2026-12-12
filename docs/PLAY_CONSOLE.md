@@ -123,6 +123,19 @@ Reports to TRAI 1909, Chakshu and 1930 are made by the user: Callion fills in an
 clipboard or opens the dialer, and the user sends them. That is user-initiated sharing with a destination the
 user picks, which the Data safety form does not count as the app sharing data.
 
+1.1.0 (Smart inbox) adds no permission and no declaration, and the Data safety answers stay the same. Smart
+folders, the money inbox, bill reminders and auto-replies all work on the phone from messages Callion already stores.
+Two things to keep in mind:
+
+* **Auto-replies send SMS** with the `SEND_SMS` permission the SMS role already grants, only when the user has
+  created and switched on a rule, only during the times they chose, and only to the person who just called or
+  texted. This is part of being the default SMS handler; the declaration text below now mentions it.
+* **Financial information.** The Money screen reads amounts from bank and UPI texts *on the device*. Nothing is
+  collected or sent, so the Data safety form still says no collection. The privacy policy should say so in one line
+  (see section 4).
+
+A daily reminder uses WorkManager with the existing `RECEIVE_BOOT_COMPLETED`; no exact alarm is needed.
+
 ### SMS permissions declaration text
 
 Core functionality: **Default SMS handler**.
@@ -131,7 +144,9 @@ Core functionality: **Default SMS handler**.
 > the default SMS app, it receives, displays, stores, sends and schedules text messages, shows
 > delivery status, and replies from notifications. Every incoming message is checked on the
 > device by an offline spam classifier, and messages judged as spam or phishing are filed in a
-> separate Spam view. Messages are stored only on the device in an encrypted database; the app
+> separate Spam view. It also sorts texts into folders, shows bank and UPI payments and bills due from those
+> texts, and, only when the user sets up an auto-reply rule (for example "Driving, 6 to 7 PM"), texts back a
+> person who called or messaged during that time. Messages are stored only on the device in an encrypted database; the app
 > has no internet permission, so no message content can leave the device. The SMS permissions
 > are used only while Callion holds the default SMS role and are never requested otherwise.
 
@@ -211,6 +226,10 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
    user deletes them.
 5. Sharing: none. There are no third-party SDKs, analytics, ads or crash reporting.
 6. Deletion: Vault › Wipe everything, or uninstall the app.
+7. Smart inbox (1.1.0): folders, the Money screen (amounts, payees and balances read from bank and UPI texts) and
+   bill reminders are worked out on the device from messages already stored there and are not saved anywhere else.
+   Auto-reply rules and the time of the last automatic reply to each number are kept in the encrypted messages
+   database. An auto-reply is an ordinary text sent from the user's number, only under a rule the user switched on.
 
 ## 5. Pre-submission checklist
 

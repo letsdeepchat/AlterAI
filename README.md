@@ -70,6 +70,12 @@ New in 1.0.9 (Scam Guard):
 |---|---|---|---|---|
 | ![](docs/screenshots/44_check_number.png) | ![](docs/screenshots/45_helplines.png) | ![](docs/screenshots/46_call_risk.png) | ![](docs/screenshots/47_live_risk.png) | ![](docs/screenshots/48_guard_watching.png) |
 
+New in 1.1.0 (Smart inbox):
+
+| Smart folders + Needs you | Transactions folder | Money | Auto-replies | Edit an auto-reply |
+|---|---|---|---|---|
+| ![](docs/screenshots/49_smart_inbox.png) | ![](docs/screenshots/50_folder_transactions.png) | ![](docs/screenshots/51_money.png) | ![](docs/screenshots/52_auto_replies.png) | ![](docs/screenshots/53_auto_reply_edit.png) |
+
 ## Architecture
 
 ```
@@ -216,6 +222,37 @@ Everything runs on the phone; the app still has no `INTERNET` permission. Code: 
 * **Check anything.** Paste, or *Share › Check with Callion* from any app: a number (your own
   history and rules with it), a link (look-alike brand, cheap TLD, shortener, raw IP, punycode,
   `.apk`; the link is never opened) or a whole message.
+
+## Smart inbox (1.1.0)
+
+All on the phone, from the encrypted `messages.db`; the app still has no `INTERNET` permission. Code:
+`core/.../ai/inbox` (pure Kotlin, unit-tested in `SmartInboxTest`) and `app/.../inbox`.
+
+* **Smart folders.** Messages gets Personal, Transactions, OTPs, Updates, Offers and Spam pills next to All,
+  Scheduled and Favourites (`InboxCategorizer`). Contacts and threads you've replied to are Personal; codes are
+  OTPs; debits, credits, bills, EMIs and balances from business senders are Transactions; deliveries and bookings
+  are Updates. Plain marketing (a DLT `-P` header, an opt-out line or sale copy with no scam tactic) goes to Offers
+  even when the filter marked it spam, so Spam keeps only the dangerous ones and anything you marked yourself.
+  Empty folders are hidden.
+* **Money.** Messages › ⋮ › Money (or the card at the top of Transactions) reads bank, card, UPI and wallet texts
+  from the last 3 months (`MoneyParser`): spent and received per month, the top 5 payees and every transaction,
+  each linking back to its text. It is deliberately conservative: OTPs, payment requests, "will be debited", due
+  reminders, failed or reversed payments and "cashback, claim now" lures are not counted. A bank alert and a UPI
+  app's note about the same payment count once (`MoneyDedupe`: same amount and direction, different sender, within
+  10 minutes).
+* **Needs you.** At the top of All: bills, card dues, EMIs, recharges and premiums due today to 3 days ahead
+  (`DueParser` reads dates like 13/12/2026, 13-Dec-26 and 5th Jan), and personal texts that have waited 20 hours to
+  7 days for a reply (`NudgeEngine`). Each can be dismissed. A daily WorkManager job sends one "Reminders"
+  notification around 9 AM (never between 10 PM and 7 AM; private on the lock screen). Switch: Messages › ⋮ ›
+  Auto-replies & reminders › Reminders.
+* **Auto-replies.** Rules such as *Driving* (weekdays 6 to 7 PM), *In a meeting* and *Sleeping* (overnight), or
+  your own: name, message (up to 300 characters), times, days, missed calls and/or texts, contacts only. During a
+  rule Callion texts back a missed call (one that rang, not one it screened or blocked) or a text, as a normal SMS
+  from your number (`AutoReplier`). `AutoReplyPolicy` keeps it safe: ordinary mobile numbers only (never sender
+  IDs, short codes or service numbers), never spam or blocked numbers, contacts only unless you change it, and at
+  most one reply per person every 30 minutes. A banner on Messages shows when a rule is on.
+* **Schema 4** adds two tables (`auto_reply_rules`, `auto_reply_log`) by AutoMigration 3 → 4; existing messages
+  are untouched.
 
 ## Neural voice (Kokoro / Piper via sherpa-onnx)
 

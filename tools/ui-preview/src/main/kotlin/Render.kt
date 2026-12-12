@@ -113,6 +113,58 @@ private val sampleThreads = listOf(
     ThreadItemUi("+919811122233", "Priya (Clinic)", "+91 98111 22233", "Confirmed for Thursday 4 PM, thanks!", "Mon", 0, SmsLabel.CLEAN, 0, false, true),
 )
 
+private val smartThreads = run {
+    val c = com.altercall.ai.inbox.InboxCategory.entries
+    listOf(
+        sampleThreads[0].copy(category = c[0]),
+        sampleThreads[1].copy(category = com.altercall.ai.inbox.InboxCategory.TRANSACTIONS),
+        ThreadItemUi("JD-ICICIT-S", "JD-ICICIT-S", null, "483920 is the OTP for your ICICI Bank card txn of Rs 2,499 at FLIPKART. Do not share it with anyone.", "8:47 AM", 1, SmsLabel.TRANSACTIONAL, 0, true, false, category = com.altercall.ai.inbox.InboxCategory.OTP),
+        sampleThreads[2].copy(category = com.altercall.ai.inbox.InboxCategory.PERSONAL),
+        ThreadItemUi("AX-AIRTEL-S", "AX-AIRTEL-S", null, "Your Airtel postpaid bill of Rs 799 for 98XXXXX210 is due on 14-Dec-2026. Pay via Airtel Thanks app.", "8:30 AM", 0, SmsLabel.TRANSACTIONAL, 0, true, false, category = com.altercall.ai.inbox.InboxCategory.TRANSACTIONS),
+        sampleThreads[4].copy(category = com.altercall.ai.inbox.InboxCategory.UPDATES),
+        ThreadItemUi("VM-MYNTRA-P", "VM-MYNTRA-P", null, "End of Reason Sale! Flat 50-80% off on 5000+ brands. Shop now: myntr.in/x. T&C. To opt out SMS STOP to 56161", "Yesterday", 0, SmsLabel.CLEAN, 0, true, false, category = com.altercall.ai.inbox.InboxCategory.PROMOTIONS),
+        sampleThreads[3].copy(category = com.altercall.ai.inbox.InboxCategory.SPAM),
+        sampleThreads[6].copy(category = com.altercall.ai.inbox.InboxCategory.PERSONAL),
+    )
+}
+
+private val smartState = MessagesUiState(
+    threads = smartThreads, roleHeld = true, totalUnread = 5, spamCount = 1,
+    folderCounts = mapOf(MessagesFilterUi.PERSONAL to 3, MessagesFilterUi.TRANSACTIONS to 2, MessagesFilterUi.OTP to 1, MessagesFilterUi.UPDATES to 1, MessagesFilterUi.PROMOTIONS to 1, MessagesFilterUi.SPAM to 1),
+    folderUnread = mapOf(MessagesFilterUi.PERSONAL to 2, MessagesFilterUi.TRANSACTIONS to 1, MessagesFilterUi.OTP to 1),
+    nudges = listOf(
+        NudgeUi("a", true, "Credit card bill ₹12,340.50 due tomorrow", "From HDFC Bank", "VM-HDFCBK"),
+        NudgeUi("b", true, "Bill ₹799 due in 2 days", "From AIRTEL", "AX-AIRTEL-S"),
+        NudgeUi("c", false, "Reply to Priya (Clinic)?", "Their text from yesterday: Can you confirm Thursday 4 PM?", "+919811122233"),
+    ),
+    autoReplyNow = "\"Driving\" auto-reply is on until 7:00 PM",
+)
+
+private val moneyState = MoneyUiState(
+    loading = false, months = listOf("Dec 2026", "Nov 2026", "Oct 2026"), month = 0,
+    spent = "₹18,742.50", received = "₹85,000", spentCount = 14, receivedCount = 2,
+    payees = listOf(
+        PayeeUi("Rent · Sharma Properties", "₹9,500", 1f, 1), PayeeUi("Swiggy", "₹3,214", 0.34f, 6), PayeeUi("Amazon Pay", "₹2,499", 0.26f, 1),
+        PayeeUi("Reliance Fresh", "₹1,860.50", 0.2f, 3), PayeeUi("Indian Oil", "₹1,000", 0.11f, 1),
+    ),
+    txns = listOf(
+        MoneyTxnUi(1, "VM-HDFCBK", "Swiggy", "HDFC Bank · UPI · ••1234", "\u2212₹412", false, "12 Dec, 1:32 PM"),
+        MoneyTxnUi(2, "AD-KOTAKB", "Kotak Mahindra Bank", "IMPS · ••5678 · Bal ₹1,02,345.67", "+₹80,000", true, "1 Dec, 10:05 AM"),
+        MoneyTxnUi(3, "JD-ICICIT", "Amazon Pay", "ICICI Bank · Card · ••9012", "\u2212₹2,499", false, "9 Dec, 8:48 AM"),
+        MoneyTxnUi(4, "VM-HDFCBK", "Rahul Kumar", "HDFC Bank · UPI · ••1234", "+₹5,000", true, "7 Dec, 9:15 PM"),
+        MoneyTxnUi(5, "VM-HDFCBK", "Rent · Sharma Properties", "HDFC Bank · NEFT · ••1234", "\u2212₹9,500", false, "5 Dec, 11:00 AM"),
+    ),
+    scanned = 412,
+)
+
+private val autoRepliesState = AutoRepliesUiState(
+    rules = listOf(
+        AutoReplyUi(1, "Driving", "I'm driving right now. I'll get back to you when I stop.", "6:00 PM – 7:00 PM · Weekdays", "Missed calls and texts · contacts only", true, true),
+        AutoReplyUi(2, "Sleeping", "I'm asleep. I'll reply in the morning. If it's urgent, call twice.", "11:00 PM – 7:00 AM · Every day", "Missed calls and texts · contacts only", false, false),
+    ),
+    presets = listOf("In a meeting"), reminders = true, repliesToday = 2,
+)
+
 private val threadMessages = listOf(
     MessageUi(1, "Hey! Are we still on for dinner this weekend?", "7:58 PM", false, MessageStatusUi.RECEIVED, "Monday, Dec 8"),
     MessageUi(2, "Yes! Saturday 8 PM at the usual place?", "8:03 PM", true, MessageStatusUi.DELIVERED),
@@ -401,6 +453,28 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     "48_guard_watching" to {
         InCallScreen(InCallUiState(label = "+91 98301 22110", number = "+91 98301 22110", phase = InCallPhase.ACTIVE, elapsedLabel = "02:14",
             guardWatching = true, callerInfo = listOf("Not in your contacts")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    // ── 1.1.0 Smart inbox ──
+    "49_smart_inbox" to {
+        MainScaffold(Tab.MESSAGES, {}, badges = mapOf(Tab.MESSAGES to 5)) { p -> MessagesScreen(smartState, MessagesActions(), menu, p) }
+    },
+    "50_folder_transactions" to {
+        MainScaffold(Tab.MESSAGES, {}, badges = mapOf(Tab.MESSAGES to 5)) { p ->
+            MessagesScreen(smartState.copy(filter = MessagesFilterUi.TRANSACTIONS,
+                threads = smartThreads.filter { it.category == com.altercall.ai.inbox.InboxCategory.TRANSACTIONS }), MessagesActions(), menu, p)
+        }
+    },
+    "51_money" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p -> MoneyScreen(moneyState, MoneyActions(), p) }
+    },
+    "52_auto_replies" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p -> AutoRepliesScreen(autoRepliesState, AutoRepliesActions(), p) }
+    },
+    "53_auto_reply_edit" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            AutoRepliesScreen(autoRepliesState, AutoRepliesActions(), p)
+            AutoReplyDialog(com.altercall.ai.inbox.AutoReplyPresets.DRIVING.toDraft(), {}, {}, {}, {}, {})
+        }
     },
 )
 

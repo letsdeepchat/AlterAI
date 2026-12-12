@@ -137,7 +137,16 @@ data class SmsThreadRow(
     /** Label of the most recent inbound message; null if the thread has none (outgoing-only). */
     val inboundLabel: SmsLabel?,
     val inboundReason: String?,
+    /** 1.1.0: how many messages the user has sent in this thread (a reply makes it Personal). */
+    val sent: Int = 0,
+    /** 1.1.0: body of the most recent inbound message, for the smart folders and the reply nudge. */
+    val inboundBody: String? = null,
+    /** 1.1.0: time of the most recent inbound message. */
+    val inboundAt: Long? = null,
 )
+
+/** An inbound message read for the money inbox and the bill reminders (1.1.0). */
+data class InboundText(val id: Long, val threadKey: String, val address: String, val body: String, val timestamp: Long, val label: SmsLabel)
 
 @Dao
 interface SmsDao {
@@ -150,7 +159,10 @@ interface SmsDao {
           (SELECT COUNT(*) FROM sms_messages u WHERE u.threadKey = m.threadKey AND u.box = 'INBOX' AND u.read = 0) AS unread,
           (SELECT COUNT(*) FROM sms_messages c WHERE c.threadKey = m.threadKey AND c.box = 'SCHEDULED') AS scheduled,
           (SELECT i.label FROM sms_messages i WHERE i.threadKey = m.threadKey AND i.box IN ('INBOX','MMS_PLACEHOLDER') ORDER BY i.timestamp DESC, i.id DESC LIMIT 1) AS inboundLabel,
-          (SELECT i.spamReason FROM sms_messages i WHERE i.threadKey = m.threadKey AND i.box IN ('INBOX','MMS_PLACEHOLDER') ORDER BY i.timestamp DESC, i.id DESC LIMIT 1) AS inboundReason
+          (SELECT i.spamReason FROM sms_messages i WHERE i.threadKey = m.threadKey AND i.box IN ('INBOX','MMS_PLACEHOLDER') ORDER BY i.timestamp DESC, i.id DESC LIMIT 1) AS inboundReason,
+          (SELECT COUNT(*) FROM sms_messages s WHERE s.threadKey = m.threadKey AND s.box = 'SENT') AS sent,
+          (SELECT i.body FROM sms_messages i WHERE i.threadKey = m.threadKey AND i.box = 'INBOX' ORDER BY i.timestamp DESC, i.id DESC LIMIT 1) AS inboundBody,
+          (SELECT i.timestamp FROM sms_messages i WHERE i.threadKey = m.threadKey AND i.box = 'INBOX' ORDER BY i.timestamp DESC, i.id DESC LIMIT 1) AS inboundAt
         FROM sms_messages m
         WHERE m.id = (SELECT x.id FROM sms_messages x WHERE x.threadKey = m.threadKey ORDER BY x.timestamp DESC, x.id DESC LIMIT 1)
         ORDER BY m.timestamp DESC
@@ -254,15 +266,59 @@ interface SmsDao {
     @Query("SELECT COUNT(*) FROM scam_reports WHERE subject = :subject") suspend fun reportsFor(subject: String): Int
     @Query("SELECT COUNT(*) FROM sms_messages WHERE threadKey = :key AND box = 'INBOX'") suspend fun inboundCount(key: String): Int
     @Query("SELECT COUNT(*) FROM sms_messages WHERE threadKey = :key AND box = 'INBOX' AND label = 'SPAM'") suspend fun spamCount(key: String): Int
+
+    // ── Smart inbox (schema 4) ──
+    @Query("SELECT id, threadKey, address, body, timestamp, label FROM sms_messages WHERE box = 'INBOX' AND timestamp >= :since AND label != 'SPAM' ORDER BY timestamp DESC")
+    fun observeInboundSince(since: Long): Flow<List<InboundText>>
+    @Query("SELECT id, threadKey, address, body, timestamp, label FROM sms_messages WHERE box = 'INBOX' AND timestamp >= :since AND label != 'SPAM' ORDER BY timestamp DESC")
+    suspend fun inboundSince(since: Long): List<InboundText>
+    @Query("SELECT * FROM auto_reply_rules ORDER BY startMinute, id") fun observeAutoReplies(): Flow<List<AutoReplyRuleEntity>>
+    @Query("SELECT * FROM auto_reply_rules WHERE enabled = 1 ORDER BY id") suspend fun enabledAutoReplies(): List<AutoReplyRuleEntity>
+    @Upsert suspend fun upsertAutoReply(r: AutoReplyRuleEntity): Long
+    @Query("UPDATE auto_reply_rules SET enabled = :enabled WHERE id = :id") suspend fun setAutoReplyEnabled(id: Long, enabled: Boolean)
+    @Query("DELETE FROM auto_reply_rules WHERE id = :id") suspend fun deleteAutoReply(id: Long)
+    @Query("SELECT lastAt FROM auto_reply_log WHERE number = :number") suspend fun lastAutoReply(number: String): Long?
+    @Upsert suspend fun logAutoReply(e: AutoReplyLogEntity)
+    @Query("SELECT COUNT(*) FROM auto_reply_log WHERE lastAt >= :since") fun observeAutoRepliesSince(since: Long): Flow<Int>
 }
 
+/**
+ * An auto-reply rule (schema 4, 1.1.0), e.g. "Driving" on weekdays from 6 to 7 PM. Minutes are counted from midnight;
+ * [days] is a bit mask with Monday = 1 … Sunday = 64. Kept only in this encrypted file.
+ */
+@Entity(tableName = "auto_reply_rules")
+data class AutoReplyRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val message: String,
+    val startMinute: Int,
+    val endMinute: Int,
+    val days: Int,
+    val missedCalls: Boolean,
+    val texts: Boolean,
+    val contactsOnly: Boolean,
+    val enabled: Boolean,
+)
+
+/** When Callion last auto-replied to a number (schema 4), so one person gets at most one reply every 30 minutes. */
+@Entity(tableName = "auto_reply_log")
+data class AutoReplyLogEntity(
+    @PrimaryKey val number: String,
+    val lastAt: Long,
+    val ruleName: String,
+)
+
 @Database(
-    entities = [SmsMessageEntity::class, SmsTrashEntity::class, ThreadMetaEntity::class, MessageGroupEntity::class, ScamReportEntity::class],
-    version = 3,
+    entities = [
+        SmsMessageEntity::class, SmsTrashEntity::class, ThreadMetaEntity::class, MessageGroupEntity::class, ScamReportEntity::class,
+        AutoReplyRuleEntity::class, AutoReplyLogEntity::class,
+    ],
+    version = 4,
     exportSchema = true,
     // 1 → 2 (1.0.6): Recently deleted, favourites and groups (new tables only).
     // 2 → 3 (1.0.9): sms_messages.guarded (default 0) and the scam_reports table.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    // 3 → 4 (1.1.0): auto_reply_rules and auto_reply_log (new tables only).
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun sms(): SmsDao
