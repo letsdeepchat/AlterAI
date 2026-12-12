@@ -1,5 +1,9 @@
 package com.altercall.telecom
 
+import com.altercall.ai.CallPipeline
+import com.altercall.ai.IntentPrediction
+import com.altercall.ai.IntentPredictor
+import com.altercall.ai.guard.VerifiedDirectory
 import com.altercall.ai.LiteRtSpamModel
 import com.altercall.ai.SpamRiskEngine
 import com.altercall.data.local.CallRecordEntity
@@ -9,12 +13,16 @@ import com.altercall.data.repository.CallLogRepository
 import com.altercall.data.repository.ContactsLookup
 import com.altercall.data.repository.CountryCodeProvider
 import com.altercall.data.repository.RuleRepository
+import com.altercall.data.repository.SmsRepository
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.CallSignals
+import com.altercall.domain.RiskContribution
 import com.altercall.domain.RiskVerdict
 import com.altercall.domain.ScreeningDecision
+import com.altercall.domain.SignalSource
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Shared decision point for Mode A (CallScreeningService) and Mode B (InCallService).
@@ -29,21 +37,32 @@ class ScreeningCoordinator(
     private val contacts: ContactsLookup,
     private val cc: CountryCodeProvider,
     private val calls: CallLogRepository,
+    private val sms: SmsRepository,
 ) {
-    data class Evaluated(val signals: CallSignals, val verdict: RiskVerdict, val contactName: String?)
+    data class Evaluated(val signals: CallSignals, val verdict: RiskVerdict, val contactName: String?) {
+        /** The same verdict with the decision the pipeline actually took, which is what the history and Shield record. */
+        fun routed(step: CallPipeline.Step) = copy(verdict = verdict.copy(decision = step.decision))
+    }
 
     private val recent = ConcurrentHashMap<String, Pair<Long, Evaluated>>()
 
+    /**
+     * Pipeline step 3: the risk engine's raw verdict from the rules and the on-device model. What happens to the call
+     * (ring, decline, AI) is decided by [CallPipeline.route], which also applies the global screening switch.
+     */
     suspend fun evaluate(signals: CallSignals, contactName: String?): Evaluated {
         model.load()
         val s = settings.current()
-        val verdict = if (!s.aiEnabled) {
-            // Master toggle off: still honour explicit block rules, otherwise ring normally.
-            val v = engine.evaluate(signals, rules.snapshot(), config(s.sensitivity))
-            if (v.decision == ScreeningDecision.BLOCK && v.score >= 1.0) v else v.copy(decision = ScreeningDecision.ALLOW)
-        } else engine.evaluate(signals, rules.snapshot(), config(s.sensitivity))
+        val verdict = engine.evaluate(signals, rules.snapshot(), config(s.sensitivity))
         return Evaluated(signals, verdict, contactName).also { e -> key(signals)?.let { recent[it] = System.currentTimeMillis() to e } }
     }
+
+    /** Pipeline step 1: a saved contact rings without being scored. This is only the call-history row for it. */
+    fun contact(signals: CallSignals, contactName: String): Evaluated = Evaluated(
+        signals,
+        RiskVerdict(ScreeningDecision.ALLOW, 0.0, listOf(RiskContribution(SignalSource.CONTACT, -10.0, CallPipeline.CONTACT)), null, 0),
+        contactName,
+    )
 
     /** Verdict from the screening pass for this call, if it happened within the last 30 s. */
     fun cached(signals: CallSignals): Evaluated? {
@@ -61,10 +80,35 @@ class ScreeningCoordinator(
         return CallerInfo.introduction(r.callerStatedName, r.intent)
     }
 
+    /**
+     * Copilot, pre-ring: what this unknown caller is probably calling about, from the number series, the network
+     * name, an earlier screened call and recent texts that mention the number. On-device only; null when the clues
+     * are too thin or the lookups take longer than [PREDICT_BUDGET_MS] (the call must never wait for a badge).
+     */
+    suspend fun predictIntent(signals: CallSignals): IntentPrediction? = withTimeoutOrNull(PREDICT_BUDGET_MS) {
+        runCatching {
+            val e164 = signals.e164
+            val national = e164?.filter { it.isDigit() }?.takeLast(10)
+            val key = e164?.let(sms::threadKey)
+            val texts = if (national == null) emptyList() else sms.inboundSince(System.currentTimeMillis() - 48 * 3_600_000L)
+                .filter { it.threadKey != key && IntentPredictor.mentions(it.body, national) }.map { it.body }
+            IntentPredictor.predict(IntentPredictor.Clues(
+                series = signals.series,
+                helplineOrg = VerifiedDirectory.helplineFor(signals.rawHandle)?.org,
+                networkName = signals.networkName,
+                earlierIntent = e164?.let { calls.lastIntroduction(it)?.intent },
+                textsMentioningNumber = texts,
+                textsFromNumber = key?.let { sms.inboundCount(it) } ?: 0,
+                repliedToNumber = key?.let { sms.hasReplied(it) } ?: false,
+                earlierCalls = e164?.let { calls.countFrom(it) - calls.spamFrom(it) } ?: 0,
+            ))
+        }.getOrNull()
+    }
+
     /** E.164 for the call history, or null when [raw] isn't a phone number. */
     fun normalize(raw: String?): String? = cc.normalize(raw)
 
-    suspend fun log(e: Evaluated, mode: HandlingMode, outcome: CallOutcome, durationMs: Long = 0): Long = calls.insert(
+    suspend fun log(e: Evaluated, mode: HandlingMode, outcome: CallOutcome, durationMs: Long = 0, note: String? = null): Long = calls.insert(
         CallRecordEntity(
             e164 = e.signals.e164 ?: e.signals.rawHandle?.takeIf { it.isNotBlank() },
             displayName = e.contactName,
@@ -79,6 +123,7 @@ class ScreeningCoordinator(
             topReason = e.verdict.topReason,
             verification = e.signals.verification.name,
             presentation = e.signals.presentation.name,
+            note = note,
         ),
     )
 
@@ -89,4 +134,6 @@ class ScreeningCoordinator(
     )
 
     private fun key(s: CallSignals) = s.e164 ?: s.rawHandle?.takeIf { it.isNotBlank() } ?: "hidden"
+
+    private companion object { const val PREDICT_BUDGET_MS = 400L }
 }

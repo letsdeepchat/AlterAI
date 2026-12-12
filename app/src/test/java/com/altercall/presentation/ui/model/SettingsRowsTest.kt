@@ -20,12 +20,24 @@ class SettingsRowsTest {
 
     @Test fun `main page sections and rows`() {
         assertThat(titles(main)).containsExactly(
-            "# Call Assist", "Caller ID & spam",
+            "# Call Assist", "AI call screening", "Caller ID & spam",
             "# General", "Accessibility", "Assisted dialing", "Blocked numbers", "Calling accounts", "Call recording",
             "Display options", "Incoming call gesture", "Quick responses", "Sounds and vibration", "Voicemail",
             "# Advanced", "Caller ID announcement", "Flip to silence",
             "# Management", "Clear call history", "Help and feedback",
         ).inOrder()
+    }
+
+    @Test fun `the call screening switch says what happens to calls either way`() {
+        fun row(on: Boolean) = settingsRows(SettingsPage.MAIN, CallSettingsUi(screenCalls = on))
+            .filterIsInstance<SettingsRow.Toggle>().single { it.id == SettingId.SCREEN_CALLS }
+        assertThat(row(true).checked).isTrue()
+        assertThat(row(true).summary).startsWith("Contacts ring straight away. Unknown callers talk to the AI first")
+        assertThat(row(false).checked).isFalse()
+        assertThat(row(false).summary).isEqualTo("Every call rings straight through. Numbers you blocked are still declined")
+        // The same switch is on the Caller ID & spam page.
+        assertThat(settingsRows(SettingsPage.CALLER_ID, CallSettingsUi()).filterIsInstance<SettingsRow.Toggle>().map { it.id })
+            .contains(SettingId.SCREEN_CALLS)
     }
 
     @Test fun `clear call history asks for confirmation`() {

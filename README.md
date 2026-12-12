@@ -76,6 +76,12 @@ New in 1.1.0 (Smart inbox):
 |---|---|---|---|---|
 | ![](docs/screenshots/49_smart_inbox.png) | ![](docs/screenshots/50_folder_transactions.png) | ![](docs/screenshots/51_money.png) | ![](docs/screenshots/52_auto_replies.png) | ![](docs/screenshots/53_auto_reply_edit.png) |
 
+New in 1.2.0 (call screen, sequential screening, copilot):
+
+| Call controls + Bluetooth | More menu | Note during a call | Intent badge | Screening off | Call summary |
+|---|---|---|---|---|---|
+| ![](docs/screenshots/54_call_controls.png) | ![](docs/screenshots/55_call_more_menu.png) | ![](docs/screenshots/56_call_note.png) | ![](docs/screenshots/57_incoming_intent.png) | ![](docs/screenshots/58_shield_screening_off_full.png) | ![](docs/screenshots/59_call_summary_full.png) |
+
 ## Architecture
 
 ```
@@ -254,11 +260,56 @@ All on the phone, from the encrypted `messages.db`; the app still has no `INTERN
 * **Schema 4** adds two tables (`auto_reply_rules`, `auto_reply_log`) by AutoMigration 3 → 4; existing messages
   are untouched.
 
+## Call screen, sequential screening and copilot (1.2.0)
+
+Everything here runs on the phone; the app still has no `INTERNET` permission. Code: `core/.../ai/CallPipeline`,
+`core/.../ai/IntentPredictor`, `core/.../ai/copilot` (pure Kotlin, unit-tested) and `app/.../telecom`.
+
+* **Call screen.** Mute, Speaker and Hold, then Keypad, Bluetooth and More, stay on screen. Bluetooth moves the
+  call to a headset or car kit and shows its name (`CallEndpoint` on Android 14+, `CallAudioState` before); with no
+  device connected it opens Bluetooth settings. More holds Add call, View contact or Add to contacts, Take a note,
+  Block number (unknown callers, with a confirmation) and Merge when there is no held-call bar. *Record call* is
+  listed but switched off with the reason: Android doesn't let a dialer that isn't part of the system record call
+  audio, so Callion never pretends to. Merge moved onto the held-call bar next to Swap.
+* **Sequential screening.** Every incoming call goes through the same steps, in order, and a step that settles
+  the call means the later ones never run (`CallPipeline`):
+  1. *Identify:* a saved contact rings at once; nothing is scored and nothing of the AI is loaded.
+  2. *Switch:* with call screening off, every call rings. Numbers you blocked are still declined.
+  3. *Rules:* your block list and near-certain spam are declined; your allow list, trusted series and TRAI
+     1600/1601 lines ring; every other caller goes to the AI.
+  4. *Readiness:* no microphone permission, battery saver or another call in progress means the call rings
+     (fail open).
+  5. *Verify:* the neural voice loads while the caller still hears ringing (3.5 s budget, else the system voice),
+     the AI asks who is calling and why, then rings you, takes a message or hangs up. The voice is freed as soon as
+     the AI is done.
+
+  The switch is in Shield (*Screen unknown callers*), Settings › AI call screening and a Quick Settings tile
+  (*AI screening*). It needs the spam filter on; turning screening on turns the filter on too. Sensitivity still
+  sets how readily spam is declined without the AI and how texts are filtered.
+* **Memory.** The neural voice (about 150 to 250 MB) is no longer loaded at app start or when Telecom binds the
+  call service. It is loaded only in step 5, without re-running the speed benchmark, and released after the call.
+  Previews and the simulator unload it after 60 s idle. Shield shows it as *on standby*.
+* **Intent badge.** Before an unknown caller is answered, `IntentPredictor` guesses *Likely delivery*, *Likely bank
+  or finance*, *Likely promotional* or *Likely personal* from clues already on the phone: a text in the last 48 h
+  that mentions the number (also masked, like 98xxxxx210), the number series, a known helpline, what the caller
+  said on an earlier screened call, texts from the number and whether you replied. It shows nothing when the clues
+  are weak, and the badge gives the strongest clue.
+* **Copilot.** Take a note during a call (More › Take a note); it is saved with the call. After a call with a note
+  or an AI-screened part, `CallCopilot` writes a short summary and action items (call back, pay, send, meet,
+  delivery, to-do) with times read from the text ("tomorrow at 5 pm", "by the 20th"), shown as a quiet notification
+  and in Recents. Each action has *Add to calendar* (the calendar app's own new-event screen, no calendar
+  permission) and the summary has *Save to notes* (Android's share sheet). Nothing syncs. For a call the AI flagged
+  as a scam, payment actions are dropped and a warning is shown instead.
+* **What it reads.** Only the screened part of a call: Android doesn't give a third-party dialer the audio of a
+  normal call, so there is no transcript of the conversation after you pick up. Summaries are extractive and
+  rule-based in this release; an on-device LLM is planned for the next one.
+* **Schema 4** of `altercall.db` (the calls database; `messages.db` has its own numbering) adds `call_records.note` by AutoMigration 3 → 4.
+
 ## Neural voice (Kokoro / Piper via sherpa-onnx)
 
-* `NeuralTtsEngine` wraps sherpa-onnx `OfflineTts` on one dedicated thread. It is pre-warmed on
-  `Dispatchers.Default/IO` at app start and again when Telecom binds `AlterInCallService`, so the
-  first word of a screened call doesn't pay the model load.
+* `NeuralTtsEngine` wraps sherpa-onnx `OfflineTts` on one dedicated thread. Since 1.2.0 it loads on demand:
+  for a call, while the caller still hears ringing (`loadForCall`), and it is released when the AI is done. Before
+  1.2.0 it was pre-warmed at app start and kept in memory.
 * **Tier policy:** Kokoro-82M (int8) if it is installed, passes SHA-256 verification and its
   measured real-time factor is ≤ 0.8; otherwise Piper VITS (`en_GB-vctk-medium`, 109 speakers); otherwise the Android
   system voice as a **silent** fallback. Low-RAM phones (< 3 GB) prefer Piper. RTF is benchmarked
@@ -285,7 +336,7 @@ tools/fetch_tts_models.sh   # on a dev/CI machine: sherpa-onnx AAR + Kokoro int8
 
 | Build | Command | Where the models go |
 |---|---|---|
-| Play (AAB) | `./gradlew :app:bundleRelease` | `tts_assets` **install-time asset pack**, installed with the app by Play; no runtime download, no INTERNET |
+| Play (AAB) | `./gradlew :app:bundleRelease` | `tts_assets` **fast-follow asset pack** (1.2.0): Play installs the lean app, then downloads the pack right after on its own. The Play Store app does the transfer (`VoicePack` only finds the files); Callion has no INTERNET permission. The system voice is used until it lands |
 | Sideload APK | `./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a` | inside the APK's assets |
 | Test phone, small APK | `./gradlew :app:assembleDebug`, then Rules › *Import voice model (.zip)* with `build/tts-import/kokoro.zip` | copied into app-private storage after SHA-256 verification |
 | No models | plain build | stub backend; the app speaks with the system voice |
@@ -417,7 +468,7 @@ text model.
 # With the neural voice (see "Getting the engine and models in")
 tools/fetch_tts_models.sh && ./gradlew :app:assembleDebug -PbundleTtsModels=true -Pabis=arm64-v8a
 
-# Signed Play bundle for internal testing (models in the install-time asset pack).
+# Signed Play bundle for internal testing (models in the fast-follow asset pack).
 # Upload key via ALTERCALL_KEYSTORE / _KEYSTORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD;
 # see docs/PLAY_CONSOLE.md › "Internal testing: first upload".
 ./gradlew :app:bundleRelease -PversionCode=1 -PversionName=1.0.0

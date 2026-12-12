@@ -197,6 +197,13 @@ fun AppNavHost(activity: MainActivity) {
 
     // Deep links from other apps / notifications.
     LaunchedEffect(activity.pendingDial) { if (activity.pendingDial != null) go(Tab.DIALER) }
+    LaunchedEffect(activity.pendingCall) { if (activity.pendingCall != null) go(Tab.DIALER) }
+    LaunchedEffect(activity.pendingContact) {
+        val c = activity.pendingContact ?: return@LaunchedEffect
+        activity.pendingContact = null
+        go(Tab.DIALER)
+        nav.navigate(c.contactId?.let { "$CONTACT/$it" } ?: newContactRoute(c.number))
+    }
     LaunchedEffect(activity.pendingThread) {
         val key = activity.pendingThread ?: return@LaunchedEffect
         activity.pendingThread = null
@@ -257,6 +264,8 @@ fun AppNavHost(activity: MainActivity) {
                 val callPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) dvm.call() }
                 LaunchedEffect(needPerm) { if (needPerm) { dvm.needsCallPermission.value = false; callPerm.launch(Manifest.permission.CALL_PHONE) } }
                 LaunchedEffect(activity.pendingDial) { activity.pendingDial?.let { dvm.prefill(it); keypadOpen = true; activity.pendingDial = null } }
+                // A call summary notification: show that call, expanded, above the keypad.
+                LaunchedEffect(activity.pendingCall) { activity.pendingCall?.let { avm.open(it); keypadOpen = false; activity.pendingCall = null } }
                 LaunchedEffect(Unit) { avm.events.collect { toast(it) } }
                 LaunchedEffect(Unit) { svm.events.collect { toast(it) } }
                 // A transcript is on screen only while a call is expanded: no screenshots / recents thumbnail then.
@@ -285,6 +294,10 @@ fun AppNavHost(activity: MainActivity) {
                         onAddContact = { nav.navigate(newContactRoute(it.number)) },
                         onPlay = { avm.togglePlay(it) },
                         onReport = { reportCall = it },
+                        // Copilot: hand an action item to the calendar app, or the summary to any notes app. Callion
+                        // opens their editor with the text filled in; it syncs nothing itself.
+                        onAddToCalendar = { item, action -> open(CopilotExport.calendar(item, action)) },
+                        onShareSummary = { item -> recents.copilot?.let { share(it.asText("Call with ${item.title}"), "Save the summary to") } },
                     ),
                     menu = listOf(
                         HeaderAction("Contacts") { nav.navigate(contactsRoute()) },
@@ -629,6 +642,7 @@ fun AppNavHost(activity: MainActivity) {
                     onToggleOtpGuard = vm::setOtpGuard,
                     onCheck = { nav.navigate(checkRoute()) },
                     onHelplines = { nav.navigate(HELPLINES) },
+                    onToggleScreening = vm::setScreeningOn,
                 )
             }
             composable(CHECK_ROUTE, arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) {

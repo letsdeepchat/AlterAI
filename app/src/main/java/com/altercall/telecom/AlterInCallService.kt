@@ -8,20 +8,22 @@ import android.os.Build
 import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.DisconnectCause
+import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
 import android.telecom.InCallService
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.util.Log
+import com.altercall.ai.CallPipeline
 import com.altercall.ai.IntentClassifier
+import com.altercall.ai.IntentPrediction
 import com.altercall.ai.OfflineStt
 import com.altercall.ai.OfflineVoiceScreener
 import com.altercall.ai.ScreeningCallControl
 import com.altercall.ai.ScreeningStateMachine
 import com.altercall.ai.VoiceActivityDetector
 import com.altercall.ai.guard.VerifiedDirectory
-import com.altercall.ai.tts.NeuralTtsEngine
 import com.altercall.ai.tts.VoiceOutputFactory
 import com.altercall.data.local.CallRecordEntity
 import com.altercall.data.local.HandlingMode
@@ -45,6 +47,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -76,7 +79,7 @@ class AlterInCallService : InCallService() {
     @Inject lateinit var callLog: CallLogRepository
     @Inject lateinit var classifier: IntentClassifier
     @Inject lateinit var voices: VoiceOutputFactory
-    @Inject lateinit var neuralTts: NeuralTtsEngine
+    @Inject lateinit var copilot: PostCallCopilot
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
     @Inject lateinit var autoReplier: com.altercall.inbox.AutoReplier
 
@@ -110,6 +113,12 @@ class AlterInCallService : InCallService() {
         var known = false
         /** Lines under the name on the call screen: network name, number series, how they introduced themselves before. */
         var info: List<String> = emptyList()
+        /** Copilot: what an unknown caller is probably calling about, before anyone speaks. */
+        var predicted: IntentPrediction? = null
+        /** In-call ⋮ › Note: saved with the call when it ends. */
+        var note: String? = null
+        /** The AI loaded the voice for this call (balanced by [releaseAi]). */
+        var voiceHeld = false
         var evaluated: ScreeningCoordinator.Evaluated? = null
         var recordId: Long? = null
         var aiActive = false
@@ -162,9 +171,8 @@ class AlterInCallService : InCallService() {
     override fun onCreate() {
         super.onCreate()
         notifications.createChannels()
-        // Telecom binds us when a call arrives: start loading the neural voice now so it is (usually)
-        // ready by the time the screener speaks. HybridVoiceOutput waits ≤2.5 s, then uses the system voice.
-        neuralTts.prewarm()
+        // 1.2.0: nothing is pre-loaded here. A contact's call never needs the AI; for an unknown caller the
+        // pipeline's last step loads the voice while the phone is still ringing (see startAiScreening).
     }
 
     override fun onCallAdded(call: Call) {
@@ -216,6 +224,7 @@ class AlterInCallService : InCallService() {
             screener?.stop()
             liveJob?.cancel(); liveJob = null
         }
+        releaseAi(s)
         s.aiActive = false; s.escalated = false
         finishSession(s, outcome)
         // Scam Guard keeps watching for a code for a few minutes after a talked-to call ends.
@@ -293,7 +302,19 @@ class AlterInCallService : InCallService() {
     }
 
     override fun onAvailableCallEndpointsChanged(availableEndpoints: MutableList<CallEndpoint>) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) router.onAvailableEndpoints(availableEndpoints)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { router.onAvailableEndpoints(availableEndpoints); publish() }
+    }
+
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { router.onEndpoint(callEndpoint); publish() }
+    }
+
+    @Deprecated("Superseded by onCallEndpointChanged on API 34+, still the only signal before it")
+    @Suppress("DEPRECATION")
+    override fun onCallAudioStateChanged(audioState: CallAudioState?) {
+        audioState ?: return
+        router.onAudioState(audioState)
+        publish()
     }
 
     override fun onDestroy() {
@@ -313,58 +334,79 @@ class AlterInCallService : InCallService() {
 
     // ───────────────────────── incoming ─────────────────────────
 
+    /**
+     * The incoming-call pipeline (see [CallPipeline]): each step runs only if the one before didn't settle the call.
+     * Steps 1–4 are cheap lookups; step 5 (the AI) runs only for an unknown caller and loads its voice on the spot.
+     */
     private fun handleIncoming(s: Session) = scope.launch {
+        // Step 1 · Identify. A saved contact rings now: no scoring, no model, no AI.
         var name: String? = null
         val signals = mapper.map(s.call.details) { raw -> coordinator.contactName(raw).also { name = it } != null }
         s.known = name != null
         s.networkName = signals.networkName.takeIf { name == null }
         s.label = name ?: s.networkName ?: signals.e164 ?: if (signals.e164 == null && s.number.isNullOrBlank()) "Hidden number" else s.number!!
-        val introduction = if (name == null) coordinator.lastIntroduction(signals.e164) else null
+        val contact = name
+        if (contact != null) { // CallPipeline.identify: a contact settles the call here
+            s.evaluated = coordinator.contact(signals, contact)
+            s.info = CallerInfo.lines(nameFromNetwork = false, series = signals.series, introduction = null, helpline = null)
+            ringNormally(s, null)
+            return@launch
+        }
+        val introduction = coordinator.lastIntroduction(signals.e164)
         s.info = CallerInfo.lines(nameFromNetwork = s.networkName != null, series = signals.series, introduction = introduction,
-            helpline = if (name == null) VerifiedDirectory.helplineFor(s.number) else null)
-        val evaluated = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, name) }
-        s.evaluated = evaluated
+            helpline = VerifiedDirectory.helplineFor(s.number))
+        // The intent badge reads texts and earlier calls; it runs alongside scoring so it adds no wait.
+        val predicting = async { coordinator.predictIntent(signals) }
+
+        // Steps 2–3 · Switch and rules: the risk engine's verdict, routed by the global screening switch.
+        val raw = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, null) }
+        s.predicted = predicting.await()
+        val step = CallPipeline.route(raw?.verdict, settings.current().screeningOn)
+        s.evaluated = raw?.routed(step)
         // The caller may have hung up while we were scoring: never ring or answer a call that is gone.
         if (s.ended || stateOf(s.call) != Call.STATE_RINGING) return@launch
-        if (evaluated == null) { ringNormally(s, "Couldn't score in time"); return@launch }
+        Log.i(TAG, "call ${s.key}: ${step.route} (${step.reason})")
 
-        when (evaluated.verdict.decision) {
-            ScreeningDecision.BLOCK -> {
+        when (step.route) {
+            CallPipeline.Route.DECLINE -> {
                 s.outcome = CallOutcome.BLOCKED
                 s.call.reject(false, null)
             }
-            ScreeningDecision.SCREEN_WITH_AI -> {
+            CallPipeline.Route.VERIFY -> {
+                // Step 4 · Readiness. Anything missing → ring instead (fail open).
                 val reason = cannotScreenReason()
                 if (reason == null) startAiScreening(s) else ringNormally(s, reason)
             }
-            ScreeningDecision.ALLOW -> ringNormally(s, null)
+            CallPipeline.Route.RING, CallPipeline.Route.SILENCE ->
+                ringNormally(s, step.reason.takeIf { raw == null })
         }
     }
 
-    /** Spec §2.3 fallbacks: any missing precondition => passive logging + normal ringing. */
-    private suspend fun cannotScreenReason(): String? {
-        if (!settings.current().aiEnabled) return "AI assistant is off"
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "Microphone permission missing"
-        if (getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) return "Battery saver on"
-        if (sessions.values.count { stateOf(it.call) == Call.STATE_ACTIVE || stateOf(it.call) == Call.STATE_HOLDING } > 0) {
-            return "You're on another call" // never auto-answer call-waiting: it would hold the user's call
-        }
-        return null
-    }
+    /** Pipeline step 4: any missing precondition means passive logging and normal ringing. */
+    private fun cannotScreenReason(): String? = CallPipeline.cannotVerify(
+        micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        batterySaver = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true,
+        onAnotherCall = sessions.values.any { stateOf(it.call) == Call.STATE_ACTIVE || stateOf(it.call) == Call.STATE_HOLDING },
+    )
 
     private fun ringNormally(s: Session, fallbackReason: String?) {
         if (s.ended) return
         s.outcome = CallOutcome.ALLOWED
         if (fallbackReason != null && s.evaluated?.verdict?.decision == ScreeningDecision.SCREEN_WITH_AI) s.outcome = CallOutcome.FAILED_OPEN
-        val sub = s.evaluated?.let { e ->
-            if (e.verdict.decision == ScreeningDecision.ALLOW) "Incoming call"
-            else "⚠ ${(e.verdict.score * 100).toInt()}% risk · ${e.verdict.topReason}" + (fallbackReason?.let { " · $it" } ?: "")
-        } ?: "Incoming call"
+        val sub = CallLabels.ringingSubtitle(
+            riskScore = s.evaluated?.verdict?.score, reason = s.evaluated?.verdict?.topReason,
+            verifyWanted = s.evaluated?.verdict?.decision == ScreeningDecision.SCREEN_WITH_AI, fallbackReason = fallbackReason,
+            predicted = s.predicted?.label,
+        )
         postCallNotification(s, notifications.incoming(s.label, sub, escalated = false, callKey = s.key))
         if (stateOf(s.call) == Call.STATE_RINGING) startRinging(s)
         publish()
     }
 
+    /**
+     * Pipeline step 5 · Verify. Runs only for an unknown caller the AI can take now. The voice is loaded here, while
+     * the caller still hears ringing, and given back by [releaseAi] as soon as the AI is done with this call.
+     */
     private fun startAiScreening(s: Session) = scope.launch {
         if (s.ended) return@launch
         s.aiActive = true
@@ -374,6 +416,14 @@ class AlterInCallService : InCallService() {
         startForegroundServiceCompat(s.label, s.key)
         publish()
 
+        // 5a · Load the voice. Not ready in time → the AI starts with the system voice; the call never waits longer.
+        s.voiceHeld = true
+        val neural = voices.loadForCall(VOICE_LOAD_BUDGET_MS)
+        Log.i(TAG, "call ${s.key}: voice ${if (neural) "loaded" else "not ready, system voice"}")
+        if (s.ended) return@launch
+        if (stateOf(s.call) != Call.STATE_RINGING) { releaseAi(s); return@launch }
+
+        // 5b · Answer and talk.
         s.call.answer(VideoProfile.STATE_AUDIO_ONLY)
         if (withTimeoutOrNull(5_000) { s.activeSignal.first { it } } == null) {
             if (!s.ended) failOpen(s, "Call didn't connect for screening")
@@ -384,7 +434,8 @@ class AlterInCallService : InCallService() {
         s.muted = true; s.speaker = true
 
         val st = settings.current()
-        val sc = OfflineVoiceScreener(voices.create(), OfflineStt(this@AlterInCallService),
+        // The voice was loaded (or given up on) before answering, so don't wait for it again here.
+        val sc = OfflineVoiceScreener(voices.create(neuralWaitMs = 300), OfflineStt(this@AlterInCallService),
             VoiceActivityDetector(), classifier, scope)
         screener = sc
         liveJob?.cancel()
@@ -421,6 +472,8 @@ class AlterInCallService : InCallService() {
                 ScreeningStateMachine.Resolution.CALLER_HUNG_UP -> CallOutcome.MISSED
                 ScreeningStateMachine.Resolution.FAILED_OPEN -> CallOutcome.FAILED_OPEN
             }
+            // The AI has finished with this call (rang you, took a message, hung up): free its voice now.
+            mainHandler.post { releaseAi(s) }
             val id = s.recordId ?: return
             appScope.launch {
                 runCatching {
@@ -451,6 +504,7 @@ class AlterInCallService : InCallService() {
         if (s.ended) return
         Log.w(TAG, "fail-open: $reason")
         screener?.stop()
+        mainHandler.post { releaseAi(s) }
         s.aiActive = false
         if (stateOf(s.call) == Call.STATE_ACTIVE || stateOf(s.call) == Call.STATE_HOLDING) {
             // Already answered: we can't un-answer, so treat as an escalation with no summary.
@@ -519,12 +573,36 @@ class AlterInCallService : InCallService() {
         s.muted = false; s.speaker = false
         s.outcome = CallOutcome.USER_TOOK_OVER
         stopScreeningService()
+        mainHandler.post { releaseAi(s) }
         showOngoing(s)
         publish()
     }
 
+    /**
+     * The AI step is over for [s]: release the screener (system TTS, recogniser) and hand the neural voice back, which
+     * unloads it unless another screened call still uses it. Idempotent.
+     */
+    private fun releaseAi(s: Session) {
+        if (!s.voiceHeld) return
+        s.voiceHeld = false
+        if (sessions.values.none { it !== s && it.aiActive && !it.escalated }) screener?.let { runCatching { it.release() } }
+        voices.releaseAfterCall()
+    }
+
     internal fun toggleMute() { focused()?.let { it.muted = !it.muted; router.setMuted(it.muted); publish() } }
-    internal fun toggleSpeaker() { focused()?.let { it.speaker = !it.speaker; router.speaker(it.speaker); publish() } }
+    internal fun toggleSpeaker() {
+        focused()?.let { val on = router.routes.current != AudioRoute.SPEAKER; it.speaker = on; router.speaker(on); publish() }
+    }
+
+    /** Call screen › Bluetooth: move the call to the headset or car kit, or back to the phone. */
+    internal fun toggleBluetooth() {
+        focused()?.let { val on = router.routes.current != AudioRoute.BLUETOOTH; if (on) it.speaker = false; router.bluetooth(on); publish() }
+    }
+
+    /** Call screen › ⋮ › Note. Saved with this call's history row when it ends. */
+    internal fun setNote(text: String) {
+        focused()?.let { s -> s.note = text.trim().take(NOTE_MAX).ifBlank { null }; publish() }
+    }
     internal fun toggleHold() { focused()?.let { if (stateOf(it.call) == Call.STATE_HOLDING) it.call.unhold() else it.call.hold() } }
     internal fun dtmf(c: Char) { focused()?.call?.let { it.playDtmfTone(c); it.stopDtmfTone() } }
 
@@ -640,20 +718,27 @@ class AlterInCallService : InCallService() {
         appScope.launch {
             runCatching {
                 val id = s.recordId
-                when {
+                val written: Long? = when {
                     // Each person in a conference is logged as their own call; the conference itself isn't a call.
-                    s.conferencePart -> Unit
-                    id != null -> callLog.get(id)?.let { r ->
-                        callLog.update(r.copy(outcome = final ?: r.outcome, durationMs = if (talked > 0) talked else now - r.startedAt))
+                    s.conferencePart -> null
+                    id != null -> id.also {
+                        callLog.get(id)?.let { r ->
+                            callLog.update(r.copy(outcome = final ?: r.outcome, durationMs = if (talked > 0) talked else now - r.startedAt, note = s.note ?: r.note))
+                        }
                     }
-                    s.outgoing -> callLog.insert(outgoingRecord(s, talked))
-                    e != null && final != null -> coordinator.log(e, HandlingMode.DIALER_ROLE, final, durationMs = talked)
-                    final != null -> callLog.insert(unscoredRecord(s, final, talked))
+                    s.outgoing -> callLog.insert(outgoingRecord(s, talked).copy(note = s.note))
+                    e != null && final != null -> coordinator.log(e, HandlingMode.DIALER_ROLE, final, durationMs = talked, note = s.note)
+                    final != null -> callLog.insert(unscoredRecord(s, final, talked).copy(note = s.note))
+                    else -> null
                 }
+                // Copilot: a summary and action items for a call you took notes on or that the AI talked to.
+                if (written != null && (s.note != null || id != null)) copilot.afterCall(written, s.label.takeIf { s.known })
             }.onFailure { Log.w(TAG, "couldn't log call ${s.key}", it) }
-            // 1.1.0 auto-reply ("I'm driving…"): only for calls that were allowed to ring, not screened or blocked ones.
+            // 1.1.0 auto-reply ("I'm driving…"): not for blocked or suspicious callers. Since 1.2.0 every unknown
+            // caller is routed to the AI, so the risk score (not the routing) says who is suspicious.
             if (final == CallOutcome.MISSED && !s.outgoing && !s.conferencePart) {
-                autoReplier.onMissedCall(s.number, risky = e != null && e.verdict.decision != ScreeningDecision.ALLOW)
+                autoReplier.onMissedCall(s.number, risky = e != null &&
+                    (e.verdict.decision == ScreeningDecision.BLOCK || e.verdict.score >= CallLabels.RISK_WORTH_SHOWING))
             }
         }
     }
@@ -700,6 +785,9 @@ class AlterInCallService : InCallService() {
             multi = MultiCall.plan(live().map(::line), s.key),
             sims = simChoices(s),
             known = s.known, outgoing = s.outgoing,
+            audio = router.routes,
+            predicted = s.predicted?.label, predictedWhy = s.predicted?.why,
+            note = s.note,
         ))
     }
 
@@ -707,5 +795,10 @@ class AlterInCallService : InCallService() {
     private fun stateOf(call: Call): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) call.details.state else call.state
 
-    private companion object { const val TAG = "AlterInCall" }
+    private companion object {
+        const val TAG = "AlterInCall"
+        const val NOTE_MAX = 2_000
+        /** Step 5a: how long the caller may hear ringing while the voice loads. Kokoro loads in ≈1–3 s. */
+        const val VOICE_LOAD_BUDGET_MS = 3_500L
+    }
 }

@@ -27,6 +27,7 @@ import com.altercall.presentation.ui.model.TurnUi
 import com.altercall.presentation.ui.model.matchesCallFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.altercall.ai.copilot.CallCopilot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,9 +88,20 @@ class ActivityViewModel @Inject constructor(
             val callerTurns = if (locked) emptyList() else t.filter { it.speaker == Speaker.CALLER }.map { it.text }
             RiskExplainer.forCall(c.riskScore, listOf(c.reason).filter { it.isNotBlank() }, callerTurns, trusted = c.isContact)
         }
+        // Copilot: rebuilt from the note and (unless the vault is locked) the screened transcript each time it's shown.
+        val copilot = open?.let { c ->
+            CallCopilot.summarize(CallCopilot.Input(
+                who = c.title.takeIf { c.isContact || c.title != c.number },
+                intent = c.intent,
+                callerLines = if (locked) emptyList() else t.filter { it.speaker == Speaker.CALLER }.map { it.text },
+                note = c.note,
+                endedAt = c.startedAt,
+                flagged = c.outcome == CallOutcome.AI_REJECTED || c.outcome == CallOutcome.BLOCKED,
+            )).takeUnless { it.isEmpty }
+        }
         ActivityUiState(
             filter = f, items = i, expandedId = e, transcript = if (locked) emptyList() else t, vaultLocked = locked, query = q,
-            playingId = p, showSpamId = showSpam, risk = risk,
+            playingId = p, showSpamId = showSpam, risk = risk, copilot = copilot,
             missedCount = a.count { it.outcome == CallOutcome.MISSED && it.direction != CallDirection.OUTGOING && isToday(it.startedAt) },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityUiState())
@@ -97,6 +109,8 @@ class ActivityViewModel @Inject constructor(
     fun setFilter(f: ActivityFilterUi) { filter.value = f }
     fun setQuery(q: String) { query.value = q }
     fun toggle(id: Long) { expanded.value = if (expanded.value == id) null else id }
+    /** From a notification: show this call, expanded, whatever filter or search was on. */
+    fun open(id: Long) { filter.value = ActivityFilterUi.ALL; query.value = ""; expanded.value = id }
     fun markUnlocked() { unlocked.value = true }
     fun allow(item: CallItemUi) = item.number?.let { n ->
         viewModelScope.launch { rules.remove(RuleType.BLOCK, n); rules.add(RuleType.ALLOW, n, "Allowed from call history"); _events.send("$n will always ring") }
@@ -167,6 +181,7 @@ class ActivityViewModel @Inject constructor(
         isContact = displayName != null && displayName != CallLabels.VOICEMAIL && displayName != CallLabels.CONFERENCE,
         shortTime = MessagesViewModel.timeLabel(startedAt),
         startedAt = startedAt,
+        note = note,
     )
 
     companion object {

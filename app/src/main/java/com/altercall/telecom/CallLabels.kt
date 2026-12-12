@@ -23,6 +23,21 @@ object CallLabels {
         else -> CallNotifications.UNKNOWN_CALLER
     }
 
+    /**
+     * The line under the caller's name in a ringing call's notification. The risk shows only when it is worth a warning,
+     * so a plain unknown number that rings because the AI couldn't take it isn't labelled as risky.
+     */
+    fun ringingSubtitle(riskScore: Double?, reason: String?, verifyWanted: Boolean, fallbackReason: String?, predicted: String?): String {
+        val parts = buildList {
+            if (riskScore != null && riskScore >= RISK_WORTH_SHOWING) add("⚠ ${(riskScore * 100).toInt()}% risk" + (reason?.let { " · $it" } ?: ""))
+            else if (predicted != null) add(predicted)
+            if (verifyWanted && fallbackReason != null) add("AI couldn't screen: $fallbackReason")
+        }
+        return parts.joinToString(" · ").ifEmpty { "Incoming call" }
+    }
+
+    const val RISK_WORTH_SHOWING = 0.35
+
     /** The handle's number, or null when it is missing or blank. */
     fun number(schemeSpecificPart: String?): String? = schemeSpecificPart?.trim()?.takeIf { it.isNotEmpty() }
 }

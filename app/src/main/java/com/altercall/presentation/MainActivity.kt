@@ -50,8 +50,13 @@ class MainActivity : FragmentActivity() {
     var pendingCompose by mutableStateOf<ComposeRequest?>(null)
     /** Text shared from another app ("Share › Check with Callion"), checked on-device in Shield › Check anything. */
     var pendingCheck by mutableStateOf<String?>(null)
+    /** A call history row to open (a call summary or silenced-call notification). */
+    var pendingCall by mutableStateOf<Long?>(null)
+    var pendingContact by mutableStateOf<ContactRequest?>(null)
 
     data class ComposeRequest(val address: String, val body: String?)
+    /** [contactId] opens that contact; without one, a new contact starts with [number]. */
+    data class ContactRequest(val contactId: Long?, val number: String?)
     var resumeTick by mutableStateOf(0)
         private set
 
@@ -99,6 +104,9 @@ class MainActivity : FragmentActivity() {
         val scheme = i.data?.scheme
         when {
             i.action == ACTION_OPEN_MESSAGES -> pendingThread = i.getStringExtra(EXTRA_THREAD_KEY).orEmpty()
+            i.action == ACTION_OPEN_CALL -> i.getLongExtra(EXTRA_CALL_ID, -1L).takeIf { it > 0 }?.let { pendingCall = it }
+            // From the call screen's ⋮ menu: open the caller's contact, or start one with their number.
+            i.action == ACTION_OPEN_CONTACT -> pendingContact = ContactRequest(i.getLongExtra(EXTRA_CONTACT_ID, -1L).takeIf { it > 0 }, i.getStringExtra(EXTRA_NUMBER))
             i.action == Intent.ACTION_SEND && i.type?.startsWith("text/") == true ->
                 i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }?.let { pendingCheck = it.take(4000) }
             (i.action == Intent.ACTION_SENDTO || i.action == Intent.ACTION_VIEW) && scheme in SMS_SCHEMES -> {
@@ -122,6 +130,10 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_CALL_ID = "call_id"
+        const val ACTION_OPEN_CALL = "com.altercall.action.OPEN_CALL"
+        const val ACTION_OPEN_CONTACT = "com.altercall.action.OPEN_CONTACT"
+        const val EXTRA_CONTACT_ID = "contact_id"
+        const val EXTRA_NUMBER = "number"
         const val ACTION_OPEN_MESSAGES = "com.altercall.action.OPEN_MESSAGES"
         const val EXTRA_THREAD_KEY = "thread_key"
         private val SMS_SCHEMES = setOf("sms", "smsto", "mms", "mmsto")

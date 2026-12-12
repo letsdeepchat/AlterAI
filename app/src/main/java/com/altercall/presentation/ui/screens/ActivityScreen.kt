@@ -202,6 +202,10 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
                     Spacer(Modifier.height(6.dp))
                     Text(it, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
                 }
+                state.copilot?.let { cp ->
+                    Spacer(Modifier.height(8.dp))
+                    CopilotCard(cp, item.note, onCalendar = { a -> actions.onAddToCalendar(item, a) }, onShare = { actions.onShareSummary(item) })
+                }
                 val risk = state.risk
                 if (state.showSpamId && risk != null && (risk.level >= RiskLevel.LOW || isSpamOutcome(item.outcome))) {
                     Spacer(Modifier.height(8.dp))

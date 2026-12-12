@@ -33,4 +33,12 @@ class CallLabelsTest {
         assertThat(CallNotifications.callerName(null)).isEqualTo("Unknown caller")
         assertThat(CallNotifications.callerName(" Priya ")).isEqualTo("Priya")
     }
+
+    @Test fun `ringing subtitle shows a real risk first, else the predicted intent, and why the AI couldn't screen`() {
+        assertThat(CallLabels.ringingSubtitle(0.8, "Spoofed number", false, null, "Likely delivery")).isEqualTo("⚠ 80% risk · Spoofed number")
+        assertThat(CallLabels.ringingSubtitle(0.1, "Low risk", false, null, "Likely delivery")).isEqualTo("Likely delivery")
+        assertThat(CallLabels.ringingSubtitle(null, null, true, "Battery saver on", "Likely bank or finance"))
+            .isEqualTo("Likely bank or finance · AI couldn't screen: Battery saver on")
+        assertThat(CallLabels.ringingSubtitle(null, null, false, "Battery saver on", null)).isEqualTo("Incoming call")
+    }
 }

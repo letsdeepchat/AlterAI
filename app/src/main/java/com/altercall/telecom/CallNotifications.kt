@@ -35,7 +35,28 @@ class CallNotifications(private val context: Context) {
             NotificationChannel(CH_SUMMARY, context.getString(R.string.channel_blocked), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
             },
+            NotificationChannel(CH_COPILOT, context.getString(R.string.channel_copilot), NotificationManager.IMPORTANCE_LOW).apply {
+                description = context.getString(R.string.channel_copilot_desc)
+                setSound(null, null); enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
         ))
+    }
+
+    /** Copilot: "Call summary · Ravi" after a call you took notes on or that the AI talked to. Opens that call in the history. */
+    fun postCallSummary(recordId: Long, title: String, text: String, expanded: String) {
+        val n = Notification.Builder(context, CH_COPILOT)
+            .setSmallIcon(R.drawable.ic_stat_shield)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(expanded))
+            .setContentIntent(activityPI(9 + (recordId % 1000).toInt() * 16, Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_OPEN_CALL).putExtra(MainActivity.EXTRA_CALL_ID, recordId)))
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+        runCatching { nm.notify(COPILOT_ID_BASE + (recordId % 10_000).toInt(), n) }
     }
 
     /** Silent "AI is talking to an unknown caller" notification shown while screening (Mode B). */
@@ -111,7 +132,7 @@ class CallNotifications(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("Silenced suspicious call: $label")
             .setContentText("${(e.verdict.score * 100).toInt()}% risk · ${e.verdict.topReason}")
-            .setContentIntent(activityPI(8, Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_CALL_ID, recordId)))
+            .setContentIntent(activityPI(8, Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_CALL).putExtra(MainActivity.EXTRA_CALL_ID, recordId)))
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_STATUS)
             .build()
@@ -210,6 +231,8 @@ class CallNotifications(private val context: Context) {
         const val CH_SCREENING = "screening"
         const val CH_INCOMING = "incoming"
         const val CH_SUMMARY = "summary"
+        const val CH_COPILOT = "copilot"
+        const val COPILOT_ID_BASE = 20_000
         const val ID_CALL = 42
         private const val TAG = "CallNotifications"
         const val UNKNOWN_CALLER = "Unknown caller"

@@ -7,7 +7,7 @@ import android.net.Uri
 import android.provider.ContactsContract
 import com.altercall.domain.E164Normalizer
 
-data class ContactMatch(val displayName: String)
+data class ContactMatch(val displayName: String, val contactId: Long? = null)
 data class ContactEntry(val id: Long, val name: String, val number: String)
 
 /**
@@ -25,8 +25,8 @@ class ContactsLookup(private val context: Context) {
         if (number.isNullOrBlank() || !hasPermission()) return null
         val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
         return runCatching {
-            context.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) ContactMatch(c.getString(0) ?: number) else null
+            context.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME, ContactsContract.PhoneLookup._ID), null, null, null)?.use { c ->
+                if (c.moveToFirst()) ContactMatch(c.getString(0) ?: number, c.getLong(1).takeIf { it > 0 }) else null
             }
         }.getOrNull()
     }

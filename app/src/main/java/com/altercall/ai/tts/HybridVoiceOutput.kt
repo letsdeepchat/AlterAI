@@ -34,6 +34,8 @@ class HybridVoiceOutput(
     override suspend fun speak(text: String): Boolean {
         stopped = false
         val (voice, speed) = voiceProvider()
+        // Preview and simulator: the engine unloads itself after a minute idle, so bring it back first.
+        if (neuralReady && !neural.isReady) neuralReady = neural.awaitReady(neuralWaitMs)
         if (neuralReady && voice.family != TtsTier.SYSTEM) {
             if (neural.speak(text, voice, speed, usage)) { lastLabel = labelFor(voice); return true }
             if (stopped) return false
@@ -56,11 +58,19 @@ class VoiceOutputFactory(
     private val neural: NeuralTtsEngine,
     private val settings: com.altercall.data.prefs.SettingsRepository,
 ) {
-    fun create(override: (() -> Pair<VoiceStyle, Float>)? = null): VoiceOutput = HybridVoiceOutput(
+    fun create(neuralWaitMs: Long = 2_500, override: (() -> Pair<VoiceStyle, Float>)? = null): VoiceOutput = HybridVoiceOutput(
         neural = neural,
         system = OfflineTts(context),
         voiceProvider = override?.let { o -> suspend { o() } } ?: suspend {
             settings.current().let { VoiceCatalog.byId(it.voiceId) to it.speechRate }
         },
+        neuralWaitMs = neuralWaitMs,
     )
+
+    /** Screening pipeline step 5: load the chosen voice for a call (see [NeuralTtsEngine.loadForCall]). */
+    suspend fun loadForCall(timeoutMs: Long): Boolean =
+        neural.loadForCall(VoiceCatalog.byId(settings.current().voiceId).family, timeoutMs)
+
+    /** The AI is done with a call: free the voice now rather than on memory pressure. */
+    fun releaseAfterCall() = neural.releaseAfterCall()
 }
