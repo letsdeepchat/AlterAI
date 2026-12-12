@@ -56,6 +56,11 @@ data class AppSettings(
     val reminders: Boolean = true,
     /** "Needs you" cards the user dismissed (Nudge keys), so they don't come back. */
     val dismissedNudges: Set<String> = emptySet(),
+    // ── Family safety (1.3.0) ──
+    /** Text the family guardians when Scam Guard steps in. */
+    val guardianAlerts: Boolean = true,
+    /** Bigger text in Callion, strict call screening and guardian alerts, for a parent's phone. */
+    val elderMode: Boolean = false,
 ) {
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
@@ -91,6 +96,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             guardContacts = p[GUARD_CONTACTS] ?: false,
             reminders = p[REMINDERS] ?: true,
             dismissedNudges = p[DISMISSED] ?: emptySet(),
+            guardianAlerts = p[GUARDIAN_ALERTS] ?: true,
+            elderMode = p[ELDER] ?: false,
         )
     }
 
@@ -128,6 +135,29 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setOtpGuard(v: Boolean) = store.edit { it[OTP_GUARD] = v }
     suspend fun setGuardContacts(v: Boolean) = store.edit { it[GUARD_CONTACTS] = v }
     suspend fun setReminders(v: Boolean) = store.edit { it[REMINDERS] = v }
+    suspend fun setGuardianAlerts(v: Boolean) = store.edit { it[GUARDIAN_ALERTS] = v }
+
+    /**
+     * Elder mode in ONE edit. On: remembers the current screening sensitivity, moves Balanced up to Strict (Contacts
+     * only is already tighter, so it stays) and turns guardian alerts on. Off: puts the sensitivity back, unless the
+     * user picked a different level while elder mode was on.
+     */
+    suspend fun setElderMode(v: Boolean) = store.edit {
+        if (v == (it[ELDER] ?: false)) return@edit
+        it[ELDER] = v
+        val current = it[SENSITIVITY] ?: Sensitivity.BALANCED.name
+        if (v) {
+            it[ELDER_PREV_SENSITIVITY] = current
+            if (current == Sensitivity.BALANCED.name) it[SENSITIVITY] = Sensitivity.STRICT.name
+            it[GUARDIAN_ALERTS] = true
+        } else {
+            val prev = it[ELDER_PREV_SENSITIVITY]
+            val untouched = current == Sensitivity.STRICT.name || current == prev
+            if (prev != null && untouched) it[SENSITIVITY] = prev
+            it.remove(ELDER_PREV_SENSITIVITY)
+        }
+    }
+
     /** Keeps the newest 100 dismissals; keys carry the message time, so older ones can't match anything still shown. */
     suspend fun dismissNudge(key: String) = store.edit {
         val kept = ((it[DISMISSED] ?: emptySet()) + key).sortedByDescending { k -> k.substringAfterLast('|').toLongOrNull() ?: 0L }.take(100)
@@ -161,6 +191,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val GUARD_CONTACTS = booleanPreferencesKey("guard_contacts")
         val REMINDERS = booleanPreferencesKey("reminders")
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
+        val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
+        val ELDER = booleanPreferencesKey("elder_mode")
+        val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
         const val SEP = "\u001F"
 
         inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =

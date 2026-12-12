@@ -114,8 +114,8 @@ object AppModule {
         com.altercall.guard.ScamGuard(c, calls, s, rules, cc)
     @Provides @Singleton fun smsIngest(
         r: SmsRepository, c: ContactsLookup, rules: RuleRepository, s: SettingsRepository, cc: CountryCodeProvider, n: SmsNotifications,
-        g: com.altercall.guard.ScamGuard,
-    ) = SmsIngest(r, c, rules, s, cc, n, g)
+        g: com.altercall.guard.ScamGuard, gn: com.altercall.guard.GuardianNotifier,
+    ) = SmsIngest(r, c, rules, s, cc, n, g, gn)
     @Provides @Singleton fun smsSender(@ApplicationContext c: Context, r: SmsRepository, k: ContactsLookup, n: SmsNotifications) = SmsSender(c, r, k, n)
     @Provides @Singleton fun smsBridge(@ApplicationContext c: Context, r: SmsRepository, i: SmsIngest, k: ContactsLookup) = SmsProviderBridge(c, r, i, k)
     @Provides @Singleton fun mapper(cc: CountryCodeProvider) = CallSignalsMapper(cc)

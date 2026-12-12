@@ -280,7 +280,35 @@ interface SmsDao {
     @Query("SELECT lastAt FROM auto_reply_log WHERE number = :number") suspend fun lastAutoReply(number: String): Long?
     @Upsert suspend fun logAutoReply(e: AutoReplyLogEntity)
     @Query("SELECT COUNT(*) FROM auto_reply_log WHERE lastAt >= :since") fun observeAutoRepliesSince(since: Long): Flow<Int>
+
+    // ── Family safety (schema 5) ──
+    @Query("SELECT * FROM guardians ORDER BY addedAt") fun observeGuardians(): Flow<List<GuardianEntity>>
+    @Query("SELECT * FROM guardians ORDER BY addedAt") suspend fun guardians(): List<GuardianEntity>
+    @Upsert suspend fun upsertGuardian(g: GuardianEntity)
+    @Query("DELETE FROM guardians WHERE number = :number") suspend fun deleteGuardian(number: String)
+    @Insert suspend fun insertGuardianAlert(a: GuardianAlertEntity): Long
+    @Query("SELECT at FROM guardian_alerts WHERE at >= :since AND kind != 'TEST' ORDER BY at DESC") suspend fun guardianAlertsSince(since: Long): List<Long>
+    @Query("SELECT * FROM guardian_alerts ORDER BY at DESC LIMIT 1") fun observeLastGuardianAlert(): Flow<GuardianAlertEntity?>
 }
+
+/** A family guardian (schema 5, 1.3.0): texted when Scam Guard steps in. Kept only in this encrypted file. */
+@Entity(tableName = "guardians")
+data class GuardianEntity(
+    @PrimaryKey val number: String,
+    val name: String,
+    val addedAt: Long,
+)
+
+/** One alert sent to the guardians (schema 5), for the rate limit and the "last alert" line. No message content. */
+@Entity(tableName = "guardian_alerts", indices = [Index("at")])
+data class GuardianAlertEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val at: Long,
+    /** SensitiveKind name, or "TEST" for the invite. */
+    val kind: String,
+    /** Guardian names it went to, comma-separated. */
+    val sentTo: String,
+)
 
 /**
  * An auto-reply rule (schema 4, 1.1.0), e.g. "Driving" on weekdays from 6 to 7 PM. Minutes are counted from midnight;
@@ -311,14 +339,17 @@ data class AutoReplyLogEntity(
 @Database(
     entities = [
         SmsMessageEntity::class, SmsTrashEntity::class, ThreadMetaEntity::class, MessageGroupEntity::class, ScamReportEntity::class,
-        AutoReplyRuleEntity::class, AutoReplyLogEntity::class,
+        AutoReplyRuleEntity::class, AutoReplyLogEntity::class, GuardianEntity::class, GuardianAlertEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     // 1 → 2 (1.0.6): Recently deleted, favourites and groups (new tables only).
     // 2 → 3 (1.0.9): sms_messages.guarded (default 0) and the scam_reports table.
     // 3 → 4 (1.1.0): auto_reply_rules and auto_reply_log (new tables only).
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    // 4 → 5 (1.3.0): guardians and guardian_alerts (new tables only).
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
+    ],
 )
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun sms(): SmsDao

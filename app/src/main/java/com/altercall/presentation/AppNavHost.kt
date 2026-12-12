@@ -57,6 +57,8 @@ import com.altercall.presentation.ui.screens.BlockFilterActions
 import com.altercall.presentation.ui.screens.CheckActions
 import com.altercall.presentation.ui.screens.CheckScreen
 import com.altercall.presentation.ui.screens.HelplinesScreen
+import com.altercall.presentation.ui.screens.FamilyActions
+import com.altercall.presentation.ui.screens.FamilySafetyScreen
 import com.altercall.presentation.ui.screens.ReportSheet
 import com.altercall.presentation.ui.screens.BlockFilterScreen
 import com.altercall.presentation.ui.screens.ContactDetailActions
@@ -93,6 +95,7 @@ import com.altercall.presentation.viewmodel.ContactDetailViewModel
 import com.altercall.presentation.viewmodel.ContactEvent
 import com.altercall.presentation.viewmodel.ContactsViewModel
 import com.altercall.presentation.viewmodel.DialerViewModel
+import com.altercall.presentation.viewmodel.FamilyViewModel
 import com.altercall.presentation.viewmodel.MessagesViewModel
 import com.altercall.presentation.viewmodel.MoneyViewModel
 import com.altercall.presentation.viewmodel.AutoRepliesViewModel
@@ -125,6 +128,7 @@ private const val TRASH = "msg_trash"
 private const val CHECK = "check"
 private const val CHECK_ROUTE = "$CHECK?text={text}"
 private const val HELPLINES = "helplines"
+private const val FAMILY = "family_safety"
 private const val MONEY = "msg_money"
 private const val AUTO_REPLIES = "msg_auto_replies"
 
@@ -162,7 +166,7 @@ fun AppNavHost(activity: MainActivity) {
         route == null -> Tab.DIALER
         route.startsWith(THREAD) || route == BLOCK_FILTER || route == TRASH -> Tab.MESSAGES
         route.startsWith(SETTINGS) && entry?.arguments?.getString("page") == SettingsPage.MESSAGES.name -> Tab.MESSAGES
-        route.startsWith(CHECK) || route == HELPLINES -> Tab.SHIELD
+        route.startsWith(CHECK) || route == HELPLINES || route == FAMILY -> Tab.SHIELD
         else -> Tab.entries.firstOrNull { it.name == route } ?: Tab.DIALER
     }
     fun go(t: Tab) = nav.navigate(t.name) {
@@ -292,6 +296,7 @@ fun AppNavHost(activity: MainActivity) {
                         HeaderAction("Blocked numbers") { nav.navigate(BLOCK_FILTER) },
                         HeaderAction("Check anything") { nav.navigate(checkRoute()) },
                         HeaderAction("Real helplines") { nav.navigate(HELPLINES) },
+                        HeaderAction("Family safety") { nav.navigate(FAMILY) },
                     ) + sharedMenu + HeaderAction("Test the AI screener") { go(Tab.VAULT) } +
                         HeaderAction("Clear call history", destructive = true) { confirmClear = true },
                     contentPadding = padding,
@@ -629,6 +634,23 @@ fun AppNavHost(activity: MainActivity) {
                     onToggleOtpGuard = vm::setOtpGuard,
                     onCheck = { nav.navigate(checkRoute()) },
                     onHelplines = { nav.navigate(HELPLINES) },
+                    onFamily = { nav.navigate(FAMILY) },
+                )
+            }
+            composable(FAMILY) {
+                val vm: FamilyViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                val sugg by vm.suggestions.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { vm.onResume(); onPauseOrDispose { } }
+                FamilySafetyScreen(
+                    st, sugg,
+                    FamilyActions(
+                        onBack = { nav.popBackStack() }, onElderMode = { vm.setElderMode(it) }, onGuardianAlerts = { vm.setGuardianAlerts(it) },
+                        onAdd = { n, num -> vm.add(n, num) }, onRemove = { vm.remove(it) }, onTest = { vm.sendTest() },
+                        onOwnerName = { vm.setOwnerName(it) }, onSearch = { vm.search(it) }, onSetSmsApp = { requestRole(AppRole.SMS) },
+                    ),
+                    padding,
                 )
             }
             composable(CHECK_ROUTE, arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) {

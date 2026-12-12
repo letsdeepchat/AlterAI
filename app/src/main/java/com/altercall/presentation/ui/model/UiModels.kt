@@ -386,6 +386,26 @@ data class AutoReplyDraft(
     val enabled: Boolean = true,
 )
 
+/** Shield › Family safety (1.3.0). */
+data class GuardianUi(val number: String, val name: String)
+
+data class FamilyUiState(
+    val elderMode: Boolean = false,
+    val guardianAlerts: Boolean = true,
+    val guardians: List<GuardianUi> = emptyList(),
+    /** Callion holds the SMS role, so it can text guardians. */
+    val canSend: Boolean = true,
+    /** The name the alert uses; blank until the user sets one. */
+    val ownerName: String = "",
+    /** What a guardian would receive, word for word. */
+    val preview: String = "",
+    /** "Last alert: Today, 6:14 PM, to Rahul". */
+    val lastAlert: String? = null,
+)
+
+/** A contact offered while adding a guardian. */
+data class ContactSuggestionUi(val name: String, val number: String)
+
 /** Messages › Recently deleted. */
 data class TrashItemUi(val key: String, val title: String, val snippet: String, val count: Int, val deletedLabel: String, val daysLeft: Int)
 

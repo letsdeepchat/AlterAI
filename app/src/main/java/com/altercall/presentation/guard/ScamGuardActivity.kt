@@ -21,6 +21,7 @@ import com.altercall.presentation.ui.theme.AlterTheme
 import com.altercall.security.SecureScreen
 import com.altercall.telecom.CallManager
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -34,6 +35,8 @@ class ScamGuardActivity : ComponentActivity() {
     @Inject lateinit var guard: ScamGuard
     @Inject lateinit var calls: CallManager
     @Inject lateinit var sms: SmsRepository
+    @Inject lateinit var guardianNotifier: com.altercall.guard.GuardianNotifier
+    @Inject lateinit var settings: com.altercall.data.prefs.SettingsRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,18 +45,24 @@ class ScamGuardActivity : ComponentActivity() {
         setTurnScreenOn(true)
         if (guard.alert.value == null) { finish(); return }
         setContent {
-            AlterTheme {
+            val elder by remember { settings.settings.map { it.elderMode } }.collectAsStateWithLifecycle(false)
+            AlterTheme { com.altercall.presentation.ui.components.ElderScale(elder) {
                 SecureScreen() // the code must never land in a screenshot or the recents thumbnail
                 val alert by guard.alert.collectAsStateWithLifecycle()
                 val call by calls.call.collectAsStateWithLifecycle()
                 var revealed by remember { mutableStateOf(false) }
-                val a = alert ?: run { finish(); return@AlterTheme }
+                val guardians by remember { sms.observeGuardians() }.collectAsStateWithLifecycle(emptyList())
+                val texted by guardianNotifier.lastTexted.collectAsStateWithLifecycle()
+                val a = alert ?: run { finish(); return@ElderScale }
                 val d = a.decision
                 ScamGuardScreen(
                     ScamGuardUi(
                         kind = d.kind, title = d.title, advice = d.advice, maskedBody = d.maskedBody,
                         revealedBody = a.originalBody.takeIf { revealed }, sender = a.sender, callerLabel = d.callerLabel,
                         live = d.live && call != null,
+                        guardianName = guardians.firstOrNull()?.name,
+                        // Only a text sent for this warning (it goes out within seconds of the code arriving).
+                        guardiansTexted = texted?.takeIf { (t, _) -> t >= a.atMs - 60_000L }?.second,
                     ),
                     ScamGuardActions(
                         onHangUp = { calls.hangUp() },
@@ -66,9 +75,15 @@ class ScamGuardActivity : ComponentActivity() {
                             lifecycleScope.launch { runCatching { sms.unguard(a.messageId) } }
                         },
                         onDismiss = { guard.dismiss(); finish() },
+                        onCallGuardian = {
+                            guardians.firstOrNull()?.let { g ->
+                                if (call != null) calls.hangUp() // never keep the suspected scammer on the line
+                                runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(g.number))).setPackage(packageName)) }
+                            }
+                        },
                     ),
                 )
-            }
+            } }
         }
     }
 

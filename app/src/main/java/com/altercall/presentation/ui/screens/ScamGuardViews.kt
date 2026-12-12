@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GppGood
 import androidx.compose.material.icons.filled.GppMaybe
@@ -333,6 +334,7 @@ fun ScamGuardCard(
     onToggleOtpGuard: (Boolean) -> Unit,
     onCheck: () -> Unit,
     onHelplines: () -> Unit,
+    onFamily: () -> Unit = {},
 ) {
     SectionCard(title = "Scam Guard") {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -347,6 +349,7 @@ fun ScamGuardCard(
         Spacer(Modifier.height(12.dp))
         GuardLink(Icons.Filled.Visibility, "Check anything", "Paste or share a number, link or message", onCheck)
         GuardLink(Icons.Filled.Call, "Real helplines", "1930, 1909 and bank numbers from their own sites", onHelplines)
+        GuardLink(Icons.Filled.FamilyRestroom, "Family safety", "Elder mode, and a text to family if a scam call goes wrong", onFamily)
         if (reportsMade > 0) {
             Spacer(Modifier.height(6.dp))
             Text("You've reported $reportsMade scam${if (reportsMade == 1) "" else "s"} to TRAI, Chakshu or 1930 from Callion.",

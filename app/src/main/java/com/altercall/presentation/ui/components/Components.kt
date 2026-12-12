@@ -265,3 +265,18 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
         }
     }
 }
+
+/** Elder mode (1.3.0): text this much larger than the phone's own setting, capped so layouts still fit. */
+const val ELDER_FONT_BOOST = 1.2f
+
+/**
+ * Elder mode's bigger text for everything inside [content]. It scales on top of the phone's font size and stops at
+ * 2x, the largest size every Callion screen is checked at.
+ */
+@Composable
+fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) {
+    if (!enabled) { content(); return }
+    val d = LocalDensity.current
+    val scaled = androidx.compose.ui.unit.Density(d.density, (d.fontScale * ELDER_FONT_BOOST).coerceAtMost(2f))
+    androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaled, content = content)
+}

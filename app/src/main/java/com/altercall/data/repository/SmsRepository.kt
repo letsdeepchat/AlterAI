@@ -1,6 +1,9 @@
 package com.altercall.data.repository
 
+import com.altercall.ai.guard.Guardian
 import com.altercall.ai.inbox.AutoReplyRule
+import com.altercall.data.local.GuardianAlertEntity
+import com.altercall.data.local.GuardianEntity
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.data.local.AutoReplyLogEntity
 import com.altercall.data.local.AutoReplyRuleEntity
@@ -97,6 +100,16 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     suspend fun lastAutoReply(number: String) = dao().lastAutoReply(number)
     suspend fun logAutoReply(number: String, at: Long, rule: String) = dao().logAutoReply(AutoReplyLogEntity(number, at, rule))
     fun observeAutoRepliesSince(since: Long): Flow<Int> = dbFlow { it.sms().observeAutoRepliesSince(since) }
+
+    // ── Family safety (1.3.0) ──
+    fun observeGuardians(): Flow<List<Guardian>> = dbFlow { db -> db.sms().observeGuardians().map { l -> l.map { Guardian(it.number, it.name) } } }
+    suspend fun guardians(): List<Guardian> = dao().guardians().map { Guardian(it.number, it.name) }
+    suspend fun addGuardian(g: Guardian) = dao().upsertGuardian(GuardianEntity(threadKey(g.number), g.name.trim().ifEmpty { g.number.trim() }, System.currentTimeMillis()))
+    suspend fun removeGuardian(number: String) = dao().deleteGuardian(number)
+    suspend fun logGuardianAlert(kind: String, sentTo: List<String>, at: Long = System.currentTimeMillis()) =
+        dao().insertGuardianAlert(GuardianAlertEntity(at = at, kind = kind, sentTo = sentTo.joinToString(", ")))
+    suspend fun guardianAlertsSince(since: Long) = dao().guardianAlertsSince(since)
+    fun observeLastGuardianAlert(): Flow<GuardianAlertEntity?> = dbFlow { it.sms().observeLastGuardianAlert() }
 
     companion object {
         const val TRASH_DAYS = 30
