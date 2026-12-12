@@ -3,6 +3,9 @@ package com.altercall.ai
 import com.altercall.domain.CallerIntent
 import com.altercall.domain.IntentResult
 import com.altercall.domain.Sensitivity
+import com.altercall.ai.receptionist.ReceptionistRules
+import com.altercall.ai.receptionist.RuleAction
+import com.altercall.ai.receptionist.TimeWaster
 
 /**
  * Deterministic screening dialogue. Pure: (state, event) -> (state, actions).
@@ -14,6 +17,8 @@ class ScreeningStateMachine(
     private val classifier: IntentClassifier,
     private val script: Script,
     private val sensitivity: Sensitivity,
+    /** 1.3.0: what to do with confident delivery, appointment, family, sales and scam callers. */
+    private val rules: ReceptionistRules = ReceptionistRules.DEFAULT,
 ) {
     data class Script(
         val userName: String,
@@ -39,6 +44,8 @@ class ScreeningStateMachine(
         data class Probing(val heard: String) : State
         data object TakingMessage : State
         data object Closing : State
+        /** 1.3.0 time-waster: keeping a scammer talking; [turn] lines said so far. */
+        data class KeepingBusy(val turn: Int) : State
         data class Resolved(val resolution: Resolution) : State
     }
 
@@ -52,6 +59,8 @@ class ScreeningStateMachine(
         data object UserTakeOver : Event
         data object CallerHungUp : Event
         data class EngineFailure(val reason: String) : Event
+        /** 1.3.0: the user tapped a reply for the assistant to say. [endCall] hangs up after it. */
+        data class UserReply(val text: String, val endCall: Boolean) : Event
     }
 
     sealed interface Action {
@@ -65,7 +74,8 @@ class ScreeningStateMachine(
         data class FailOpen(val reason: String) : Action
     }
 
-    enum class Resolution { REJECTED_SPAM, REJECTED_DEAD_AIR, ESCALATED, MESSAGE_TAKEN, USER_TOOK_OVER, CALLER_HUNG_UP, FAILED_OPEN }
+    /** REPLIED (1.3.0): the assistant said a receptionist rule's or the user's reply and ended the call. */
+    enum class Resolution { REJECTED_SPAM, REJECTED_DEAD_AIR, ESCALATED, MESSAGE_TAKEN, USER_TOOK_OVER, CALLER_HUNG_UP, FAILED_OPEN, REPLIED }
 
     var state: State = State.Idle
         private set
@@ -87,6 +97,13 @@ class ScreeningStateMachine(
                 Event.CallerHungUp -> return State.Resolved(Resolution.CALLER_HUNG_UP) to listOf(Action.StopAudio)
                 is Event.EngineFailure -> return State.Resolved(Resolution.FAILED_OPEN) to
                     listOf(Action.StopAudio, Action.FailOpen(e.reason))
+                is Event.UserReply -> if (s != State.Idle && s != State.Closing && e.text.isNotBlank()) {
+                    val heard = when (s) { is State.Listening -> s.heard; is State.Probing -> s.heard; else -> "" }
+                    return if (e.endCall) {
+                        pendingResolution = Resolution.REPLIED
+                        State.Closing to listOf(Action.StopAudio, Action.Speak(e.text))
+                    } else State.Probing(heard) to listOf(Action.StopAudio, Action.Speak(e.text))
+                }
                 else -> Unit
             }
         }
@@ -113,6 +130,13 @@ class ScreeningStateMachine(
                 is Event.Heard, Event.DeadAir -> close(Resolution.MESSAGE_TAKEN, script.messageThanks)
                 else -> s to emptyList()
             }
+            is State.KeepingBusy -> when (e) {
+                Event.SpeechDone -> s to listOf(Action.Listen(TimeWaster.LISTEN_MS, TimeWaster.LISTEN_MS))
+                is Event.Heard, Event.DeadAir ->
+                    if (s.turn >= TimeWaster.MAX_TURNS) close(Resolution.REJECTED_SPAM, TimeWaster.GOODBYE)
+                    else State.KeepingBusy(s.turn + 1) to listOf(Action.Speak(TimeWaster.line(s.turn)))
+                else -> s to emptyList()
+            }
             State.Closing -> when (e) {
                 Event.SpeechDone -> State.Resolved(pendingResolution ?: Resolution.REJECTED_SPAM) to listOf(Action.Disconnect)
                 else -> s to emptyList()
@@ -134,13 +158,25 @@ class ScreeningStateMachine(
 
         return when (result.intent) {
             CallerIntent.SCAM_URGENCY, CallerIntent.TELEMARKETING ->
-                if (result.confidence >= REJECT_CONFIDENCE) close(Resolution.REJECTED_SPAM, script.rejectMessage, classified)
+                if (result.confidence >= REJECT_CONFIDENCE) apply(rules.actionFor(result.intent), result, combined, classified)
                 else ambiguous(s, combined, result, classified)
             CallerIntent.DELIVERY, CallerIntent.BANK_VERIFIED, CallerIntent.PERSONAL ->
-                if (result.confidence >= ESCALATE_CONFIDENCE) escalate(result, combined, classified)
+                if (result.confidence >= ESCALATE_CONFIDENCE) apply(rules.actionFor(result.intent), result, combined, classified)
                 else ambiguous(s, combined, result, classified)
             CallerIntent.SILENCE -> close(Resolution.REJECTED_DEAD_AIR, script.rejectMessage, classified)
             CallerIntent.UNKNOWN -> ambiguous(s, combined, result, classified)
+        }
+    }
+
+    /** A receptionist rule for a confident result. Spam and scams default to declining, real callers to ringing. */
+    private fun apply(rule: RuleAction?, r: IntentResult, heard: String, classified: Action): Pair<State, List<Action>> {
+        val spam = r.intent == CallerIntent.SCAM_URGENCY || r.intent == CallerIntent.TELEMARKETING
+        return when (val action = rule ?: if (spam) RuleAction.Decline else RuleAction.Ring) {
+            RuleAction.Ring -> escalate(r, heard, classified)
+            RuleAction.TakeMessage -> State.TakingMessage to listOf(classified, Action.Speak(script.takeMessagePrompt))
+            is RuleAction.ReplyAndEnd -> close(Resolution.REPLIED, action.text, classified)
+            RuleAction.Decline -> close(Resolution.REJECTED_SPAM, script.rejectMessage, classified)
+            RuleAction.KeepBusy -> State.KeepingBusy(1) to listOf(classified, Action.Speak(TimeWaster.line(0)))
         }
     }
 

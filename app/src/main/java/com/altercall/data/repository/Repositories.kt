@@ -66,7 +66,7 @@ class CallLogRepository(private val holder: DatabaseHolder) {
             ActivityFilter.RECORDINGS -> db.calls().observeByDecision(ScreeningDecision.SCREEN_WITH_AI)
             ActivityFilter.SPAM -> db.calls().observeByOutcomes(listOf(CallOutcome.BLOCKED, CallOutcome.AI_REJECTED))
             ActivityFilter.NON_SPAM -> db.calls().observeByOutcomes(
-                listOf(CallOutcome.ALLOWED, CallOutcome.AI_ESCALATED, CallOutcome.USER_TOOK_OVER, CallOutcome.FAILED_OPEN),
+                listOf(CallOutcome.ALLOWED, CallOutcome.AI_ESCALATED, CallOutcome.USER_TOOK_OVER, CallOutcome.FAILED_OPEN, CallOutcome.AI_REPLIED),
             )
         }
     }

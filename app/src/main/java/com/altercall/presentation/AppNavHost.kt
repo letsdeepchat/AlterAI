@@ -725,6 +725,7 @@ fun AppNavHost(activity: MainActivity) {
                         onTestInSimulator = { go(Tab.VAULT) },
                         onImportModel = { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
                     ),
+                    onReceptionist = { vm.setReceptionist(it) },
                 )
             }
             composable(Tab.VAULT.name) {
@@ -736,6 +737,7 @@ fun AppNavHost(activity: MainActivity) {
                 VaultScreen(
                     state, onStartSimulator = { vm.startSimulator() }, onStopSimulator = vm::stopSimulator,
                     onGrantMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, onWipe = { vm.wipe() }, contentPadding = padding,
+                    onReply = { t, end -> vm.reply(t, end) },
                 )
             }
         }

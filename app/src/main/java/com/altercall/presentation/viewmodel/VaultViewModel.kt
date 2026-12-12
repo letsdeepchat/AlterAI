@@ -99,8 +99,11 @@ class VaultViewModel @Inject constructor(
                 }
             },
             audioUsage = AudioAttributes.USAGE_ASSISTANT,
+            rules = s.receptionist,
         )
     }
+
+    fun reply(text: String, endCall: Boolean) = screener.reply(text, endCall)
 
     fun stopSimulator() { screener.userTakeOver(); screener.stop(); running.value = false }
 

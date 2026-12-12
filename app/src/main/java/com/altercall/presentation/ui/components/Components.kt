@@ -122,6 +122,7 @@ fun outcomeColor(o: CallOutcome): Color = when (o) {
     CallOutcome.AI_ESCALATED, CallOutcome.USER_TOOK_OVER, CallOutcome.ALLOWED -> AlterColors.Emerald
     CallOutcome.MESSAGE_TAKEN, CallOutcome.FAILED_OPEN -> AlterColors.Amber
     CallOutcome.MISSED, CallOutcome.DECLINED -> AlterColors.Crimson
+    CallOutcome.AI_REPLIED -> AlterColors.Sky
 }
 
 fun outcomeLabel(o: CallOutcome): String = when (o) {
@@ -134,6 +135,7 @@ fun outcomeLabel(o: CallOutcome): String = when (o) {
     CallOutcome.MISSED -> "Missed"
     CallOutcome.FAILED_OPEN -> "Rang normally"
     CallOutcome.DECLINED -> "Declined"
+    CallOutcome.AI_REPLIED -> "AI replied"
 }
 
 fun intentLabel(i: CallerIntent): String = when (i) {

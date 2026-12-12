@@ -179,6 +179,8 @@ data class RulesUiState(
     val retentionDays: Int = 30,
     val biometricLock: Boolean = false,
     val voice: VoiceUi = VoiceUi(),
+    /** 1.3.0 AI receptionist rules. */
+    val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
 )
 
 data class VoiceOptionUi(val id: String, val label: String, val description: String, val group: String)

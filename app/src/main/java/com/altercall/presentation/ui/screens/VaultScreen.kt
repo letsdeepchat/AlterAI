@@ -2,6 +2,8 @@ package com.altercall.presentation.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,6 +63,8 @@ fun VaultScreen(
     onGrantMic: () -> Unit,
     onWipe: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
+    /** 1.3.0: a tapped reply for the assistant to say; true = hang up after it. */
+    onReply: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     var confirmWipe by remember { mutableStateOf(false) }
     LazyColumn(
@@ -69,7 +73,7 @@ fun VaultScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { ScreenHeader("Vault & Simulator", "Privacy audit · offline test mode") }
-        item { Simulator(state, onStartSimulator, onStopSimulator, onGrantMic) }
+        item { Simulator(state, onStartSimulator, onStopSimulator, onGrantMic, onReply) }
         item {
             val p = state.privacy
             SectionCard(title = "Privacy audit (measured live)") {
@@ -126,7 +130,7 @@ private fun AuditRow(label: String, value: String, good: Boolean) {
 }
 
 @Composable
-private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Unit, onGrantMic: () -> Unit) {
+private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Unit, onGrantMic: () -> Unit, onReply: (String, Boolean) -> Unit = { _, _ -> }) {
     val sim = state.simulator
     val live = sim.live
     SectionCard(title = "Offline AI call simulator", trailing = {
@@ -145,6 +149,13 @@ private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Un
                 live.turns.takeLast(8).forEach { TranscriptBubble(it.speaker, it.text, null, it.intent) }
                 if (live.partial.isNotBlank()) TranscriptBubble(com.altercall.domain.Speaker.CALLER, live.partial + "…", "live")
             }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (live.keepingBusy && live.resolution == null) {
+            Pill("Keeping a scammer busy · nothing real is shared", AlterColors.Amber); Spacer(Modifier.height(10.dp))
+        }
+        if (sim.running && live.resolution == null && live.phase != LiveScreeningState.Phase.GREETING) {
+            CallReplyChips(live.intent?.intent, onReply)
             Spacer(Modifier.height(10.dp))
         }
         if (sim.running && live.phase == LiveScreeningState.Phase.LISTENING) {
@@ -170,6 +181,7 @@ private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Un
                 ScreeningStateMachine.Resolution.REJECTED_DEAD_AIR -> "Decision: dead air → hang up" to AlterColors.Crimson
                 ScreeningStateMachine.Resolution.ESCALATED -> "Decision: ring you with summary" to AlterColors.Emerald
                 ScreeningStateMachine.Resolution.MESSAGE_TAKEN -> "Decision: message taken" to AlterColors.Amber
+                ScreeningStateMachine.Resolution.REPLIED -> "Decision: reply for you & hang up" to AlterColors.Sky
                 ScreeningStateMachine.Resolution.FAILED_OPEN -> "Engine unavailable → would ring normally" to AlterColors.Amber
                 else -> "Ended" to AlterColors.TextSecondary
             }
@@ -195,4 +207,22 @@ fun phaseLabel(p: LiveScreeningState.Phase) = when (p) {
     LiveScreeningState.Phase.ESCALATED -> "Escalated"
     LiveScreeningState.Phase.DONE -> "Done"
     LiveScreeningState.Phase.FAILED -> "Fallback"
+}
+
+/** Lines the user can tap for the assistant to say to the caller, picked for what the caller said. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun CallReplyChips(intent: com.altercall.domain.CallerIntent?, onReply: (String, Boolean) -> Unit) {
+    Text("Say for me", fontSize = 12.sp, color = AlterColors.TextSecondary)
+    Spacer(Modifier.height(6.dp))
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        com.altercall.ai.receptionist.CallQuickReplies.forIntent(intent).forEach { r ->
+            Box(
+                Modifier.clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, (if (r.endsCall) AlterColors.Sky else AlterColors.Emerald).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                    .clickable(onClickLabel = if (r.endsCall) "Say this and hang up" else "Say this") { onReply(r.text, r.endsCall) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) { Text(r.text, fontSize = 13.sp, color = AlterColors.TextPrimary) }
+        }
+    }
 }

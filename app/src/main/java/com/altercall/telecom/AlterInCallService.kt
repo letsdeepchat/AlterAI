@@ -420,6 +420,7 @@ class AlterInCallService : InCallService() {
                 ScreeningStateMachine.Resolution.USER_TOOK_OVER -> CallOutcome.USER_TOOK_OVER
                 ScreeningStateMachine.Resolution.CALLER_HUNG_UP -> CallOutcome.MISSED
                 ScreeningStateMachine.Resolution.FAILED_OPEN -> CallOutcome.FAILED_OPEN
+                ScreeningStateMachine.Resolution.REPLIED -> CallOutcome.AI_REPLIED
             }
             val id = s.recordId ?: return
             appScope.launch {

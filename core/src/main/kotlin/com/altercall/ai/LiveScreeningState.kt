@@ -16,6 +16,8 @@ data class LiveScreeningState(
     val summary: String? = null,
     /** Which synthesiser is speaking, e.g. "Kokoro · Heart", "Piper", "System voice". */
     val voiceLabel: String = "",
+    /** 1.3.0: the assistant is keeping a scam caller busy (time-waster) instead of hanging up. */
+    val keepingBusy: Boolean = false,
 ) {
     enum class Phase { IDLE, GREETING, LISTENING, THINKING, PROBING, CLOSING, ESCALATED, DONE, FAILED }
     enum class SttMode { ON_DEVICE, VAD_ONLY }

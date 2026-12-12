@@ -61,6 +61,8 @@ data class AppSettings(
     val guardianAlerts: Boolean = true,
     /** Bigger text in Callion, strict call screening and guardian alerts, for a parent's phone. */
     val elderMode: Boolean = false,
+    /** What the AI receptionist does with confident delivery, appointment, sales and scam callers. */
+    val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
 ) {
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
@@ -98,6 +100,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             dismissedNudges = p[DISMISSED] ?: emptySet(),
             guardianAlerts = p[GUARDIAN_ALERTS] ?: true,
             elderMode = p[ELDER] ?: false,
+            receptionist = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT.let { d ->
+                com.altercall.ai.receptionist.ReceptionistRules(
+                    delivery = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_DELIVERY], d.delivery),
+                    appointments = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_APPOINTMENTS], d.appointments),
+                    sales = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_SALES], d.sales),
+                    scams = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_SCAMS], d.scams),
+                )
+            },
         )
     }
 
@@ -136,6 +146,12 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setGuardContacts(v: Boolean) = store.edit { it[GUARD_CONTACTS] = v }
     suspend fun setReminders(v: Boolean) = store.edit { it[REMINDERS] = v }
     suspend fun setGuardianAlerts(v: Boolean) = store.edit { it[GUARDIAN_ALERTS] = v }
+    suspend fun setReceptionist(r: com.altercall.ai.receptionist.ReceptionistRules) = store.edit {
+        it[RX_DELIVERY] = com.altercall.ai.receptionist.ReceptionistRules.encode(r.delivery)
+        it[RX_APPOINTMENTS] = com.altercall.ai.receptionist.ReceptionistRules.encode(r.appointments)
+        it[RX_SALES] = com.altercall.ai.receptionist.ReceptionistRules.encode(r.sales)
+        it[RX_SCAMS] = com.altercall.ai.receptionist.ReceptionistRules.encode(r.scams)
+    }
 
     /**
      * Elder mode in ONE edit. On: remembers the current screening sensitivity, moves Balanced up to Strict (Contacts
@@ -194,6 +210,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
         val ELDER = booleanPreferencesKey("elder_mode")
         val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
+        val RX_DELIVERY = stringPreferencesKey("rx_delivery")
+        val RX_APPOINTMENTS = stringPreferencesKey("rx_appointments")
+        val RX_SALES = stringPreferencesKey("rx_sales")
+        val RX_SCAMS = stringPreferencesKey("rx_scams")
         const val SEP = "\u001F"
 
         inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
