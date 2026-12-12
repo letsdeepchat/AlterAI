@@ -34,7 +34,57 @@ class CallAudioRouter(private val service: InCallService) {
     @Volatile private var endpoints: List<Any> = emptyList()   // List<CallEndpoint> on API 34+
     private val executor = Executors.newSingleThreadExecutor()
 
-    fun onAvailableEndpoints(list: List<Any>) { endpoints = list }
+    /** Where call audio plays now and whether a Bluetooth headset or car kit can take it (call screen's Bluetooth button). */
+    @Volatile var routes: AudioRoutes = AudioRoutes()
+        private set
+
+    fun onAvailableEndpoints(list: List<Any>) {
+        endpoints = list
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val bt = list.filterIsInstance<CallEndpoint>().firstOrNull { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+            routes = routes.copy(bluetoothAvailable = bt != null, bluetoothName = bt?.endpointName?.toString()?.trim()?.takeIf { it.isNotEmpty() })
+        }
+    }
+
+    /** API 34+: the endpoint Telecom switched to. */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    fun onEndpoint(e: CallEndpoint) {
+        routes = routes.copy(reported = true, current = when (e.endpointType) {
+            CallEndpoint.TYPE_SPEAKER -> AudioRoute.SPEAKER
+            CallEndpoint.TYPE_BLUETOOTH -> AudioRoute.BLUETOOTH
+            CallEndpoint.TYPE_WIRED_HEADSET -> AudioRoute.WIRED
+            CallEndpoint.TYPE_STREAMING -> AudioRoute.STREAMING
+            else -> AudioRoute.EARPIECE
+        })
+    }
+
+    /** Before API 34 (and still delivered after): the route and which routes exist. Bluetooth names need a permission, so it's just "Bluetooth" there. */
+    @Suppress("DEPRECATION")
+    fun onAudioState(a: CallAudioState) {
+        val current = when (a.route) {
+            CallAudioState.ROUTE_SPEAKER -> AudioRoute.SPEAKER
+            CallAudioState.ROUTE_BLUETOOTH -> AudioRoute.BLUETOOTH
+            CallAudioState.ROUTE_WIRED_HEADSET -> AudioRoute.WIRED
+            CallAudioState.ROUTE_STREAMING -> AudioRoute.STREAMING
+            else -> AudioRoute.EARPIECE
+        }
+        val btAvailable = a.supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH != 0
+        routes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && endpoints.isNotEmpty()) routes.copy(current = current, reported = true)
+        else routes.copy(current = current, reported = true, bluetoothAvailable = btAvailable, bluetoothName = if (btAvailable) routes.bluetoothName else null)
+    }
+
+    /** Call screen › Bluetooth: send the call to the headset or car kit, or back to the phone (wired headset, else earpiece). */
+    fun bluetooth(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && endpoints.isNotEmpty()) {
+            val list = endpoints.filterIsInstance<CallEndpoint>()
+            val wanted = if (on) list.firstOrNull { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+            else list.firstOrNull { it.endpointType == CallEndpoint.TYPE_WIRED_HEADSET } ?: list.firstOrNull { it.endpointType == CallEndpoint.TYPE_EARPIECE }
+            wanted?.let { request(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            service.setAudioRoute(if (on) CallAudioState.ROUTE_BLUETOOTH else CallAudioState.ROUTE_WIRED_OR_EARPIECE)
+        }
+    }
 
     fun apply(phase: AiPhase) {
         when (phase) {
@@ -66,7 +116,12 @@ class CallAudioRouter(private val service: InCallService) {
             ?: list.firstOrNull { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
             ?: list.firstOrNull { it.endpointType == CallEndpoint.TYPE_EARPIECE }
         wanted ?: return
-        service.requestCallEndpointChange(wanted, executor, object : OutcomeReceiver<Void, CallEndpointException> {
+        request(wanted)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun request(e: CallEndpoint) {
+        service.requestCallEndpointChange(e, executor, object : OutcomeReceiver<Void, CallEndpointException> {
             override fun onResult(result: Void?) = Unit
             override fun onError(error: CallEndpointException) = Unit
         })
@@ -74,3 +129,14 @@ class CallAudioRouter(private val service: InCallService) {
 
     fun release() = executor.shutdown()
 }
+
+enum class AudioRoute { EARPIECE, SPEAKER, BLUETOOTH, WIRED, STREAMING }
+
+data class AudioRoutes(
+    val current: AudioRoute = AudioRoute.EARPIECE,
+    val bluetoothAvailable: Boolean = false,
+    /** The headset's or car's name where Android gives it without a permission (API 34+), else null. */
+    val bluetoothName: String? = null,
+    /** Telecom has told us the route at least once (until then the call screen trusts its own speaker flag). */
+    val reported: Boolean = false,
+)

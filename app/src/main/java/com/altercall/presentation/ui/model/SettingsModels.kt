@@ -10,6 +10,8 @@ import com.altercall.domain.Sensitivity
 /** Every value the Phone settings hub shows. Built by SettingsViewModel; pure for ui-preview and tests. */
 data class CallSettingsUi(
     val filterSpam: Boolean = true,
+    /** The global call-screening switch (1.2.0): unknown callers talk to the AI first. Off: every call rings. */
+    val screenCalls: Boolean = true,
     val showSpamId: Boolean = true,
     val sensitivity: Sensitivity = Sensitivity.BALANCED,
     val assistedDialing: Boolean = true,
@@ -64,6 +66,7 @@ enum class SettingsPage(val title: String) {
 /** Row ids (shared by the pages below and SettingsViewModel / AppNavHost). */
 object SettingId {
     const val CALLER_ID = "caller_id"; const val SHOW_SPAM_ID = "show_spam_id"; const val FILTER_SPAM = "filter_spam"
+    const val SCREEN_CALLS = "screen_calls"
     const val SENSITIVITY = "sensitivity"; const val ACCESSIBILITY = "accessibility"; const val TTY = "tty"; const val HEARING_AID = "hac"
     const val ASSISTED = "assisted"; const val BLOCKED = "blocked"; const val CALLING_ACCOUNTS = "calling_accounts"
     const val RECORDING = "recording"; const val KEEP_TRANSCRIPTS = "keep_transcripts"; const val RETENTION = "retention"
@@ -81,10 +84,16 @@ val RETENTION_CHOICES = listOf(7, 30, 90)
 
 private fun onOff(b: Boolean) = if (b) "On" else "Off"
 
+/** The global switch, on the main page and under Caller ID & spam. Also a Quick Settings tile. */
+private fun screenCallsRow(s: CallSettingsUi) = SettingsRow.Toggle(SettingId.SCREEN_CALLS, "AI call screening",
+    if (s.screenCalls) "Contacts ring straight away. Unknown callers talk to the AI first, and it rings you when they have a real reason"
+    else "Every call rings straight through. Numbers you blocked are still declined", s.screenCalls)
+
 /** The rows of [page]. Pure: the same function feeds the app and the screenshot renderer. */
 fun settingsRows(page: SettingsPage, s: CallSettingsUi): List<SettingsRow> = when (page) {
     SettingsPage.MAIN -> listOf(
         SettingsRow.Header("Call Assist"),
+        screenCallsRow(s),
         SettingsRow.Nav(SettingId.CALLER_ID, "Caller ID & spam", if (s.filterSpam) "Spam calls are filtered on this phone" else "Spam filtering is off"),
         SettingsRow.Header("General"),
         SettingsRow.Nav(SettingId.ACCESSIBILITY, "Accessibility", "TTY mode, hearing aids"),
@@ -107,8 +116,9 @@ fun settingsRows(page: SettingsPage, s: CallSettingsUi): List<SettingsRow> = whe
     )
     SettingsPage.CALLER_ID -> listOf(
         SettingsRow.Toggle(SettingId.SHOW_SPAM_ID, "See caller and spam ID", "Show the risk score and the reason on incoming calls and in your call history", s.showSpamId),
-        SettingsRow.Toggle(SettingId.FILTER_SPAM, "Filter spam calls",
-            "Block likely spam and let the AI answer suspicious callers. When off, only numbers you blocked are stopped and every other call rings.", s.filterSpam),
+        screenCallsRow(s),
+        SettingsRow.Toggle(SettingId.FILTER_SPAM, "Filter spam calls and texts",
+            "Decline near-certain spam calls and move spam texts to Spam. When off, only numbers you blocked are stopped, and AI screening is off too.", s.filterSpam),
         SettingsRow.Choice(SettingId.SENSITIVITY, "Spam sensitivity", listOf("Strict", "Balanced", "Contacts only"), s.sensitivity.ordinal),
         SettingsRow.Info("Caller ID and spam checks run entirely on this phone. Callion has no internet permission, so numbers are never looked up online."),
         SettingsRow.Nav(SettingId.SHIELD, "Open Shield"),

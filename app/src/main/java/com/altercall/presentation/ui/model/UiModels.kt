@@ -35,6 +35,8 @@ data class ReadinessUi(
 
 data class ShieldUiState(
     val aiEnabled: Boolean = true,
+    /** The global call-screening switch (aiEnabled and the call toggle): unknown callers talk to the AI first. */
+    val screeningOn: Boolean = true,
     val screeningRoleHeld: Boolean = false,
     val dialerRoleHeld: Boolean = false,
     val screeningRoleAvailable: Boolean = true,
@@ -77,6 +79,8 @@ data class CallItemUi(
     val isContact: Boolean = false,
     /** Short time for the compact row ("2:41 PM", "Yesterday"). */
     val shortTime: String = timeLabel,
+    /** What the user typed in the call screen's Note during this call. */
+    val note: String? = null,
     val startedAt: Long = 0L,
 )
 
@@ -116,6 +120,8 @@ data class ActivityUiState(
     val missedCount: Int = 0,
     /** Explainable risk for the expanded call (Scam Guard). Null for outgoing calls. */
     val risk: com.altercall.ai.guard.RiskExplanation? = null,
+    /** Copilot: summary and action items for the expanded call, from its note and screened transcript. */
+    val copilot: com.altercall.ai.copilot.CallSummary? = null,
 )
 
 data class ContactUi(val id: Long, val name: String, val number: String, val photoUri: String? = null)
@@ -258,6 +264,19 @@ data class InCallUiState(
     val risk: com.altercall.ai.guard.RiskExplanation? = null,
     /** Scam Guard is watching for OTP / UPI texts during this call with an unknown number. */
     val guardWatching: Boolean = false,
+    // ── 1.2.0 call screen ──
+    /** A Bluetooth headset or car kit can take the call, and whether it has it now. */
+    val bluetoothAvailable: Boolean = false,
+    val bluetoothOn: Boolean = false,
+    /** The headset's name where Android shares it (API 34+); the button says "Bluetooth" otherwise. */
+    val bluetoothName: String? = null,
+    /** The other party is a saved contact (⋮ offers View contact instead of Add to contacts and Block). */
+    val known: Boolean = false,
+    /** Copilot: "Likely delivery" before anyone speaks, and the clue behind it. */
+    val predicted: String? = null,
+    val predictedWhy: String? = null,
+    /** ⋮ › Note: what the user has typed during this call. */
+    val note: String? = null,
 )
 
 data class OtherCallUi(val label: String, val status: String)

@@ -50,7 +50,7 @@ private val FONT_SCALE = System.getenv("PREVIEW_FONT_SCALE")?.toFloatOrNull() ?:
 
 fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
-    val tall = mapOf("07_shield" to 1680, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
+    val tall = mapOf("07_shield" to 2100, "58_shield_screening_off" to 2100, "59_call_summary" to 1500, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
     // Optional second argument: only render shots whose name starts with it (e.g. "2" or "18_").
     val only = args.getOrNull(1)
     val jobs = shots().map { Triple(it.first, it.second, H_DP) } +
@@ -474,6 +474,45 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
             AutoRepliesScreen(autoRepliesState, AutoRepliesActions(), p)
             AutoReplyDialog(com.altercall.ai.inbox.AutoReplyPresets.DRIVING.toDraft(), {}, {}, {}, {}, {})
+        }
+    },
+    // ── 1.2.0: call screen, sequential screening, copilot ──
+    "54_call_controls" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "01:12",
+            bluetoothAvailable = true, bluetoothOn = true, bluetoothName = "Pixel Buds", canAddCall = true,
+            callerInfo = listOf("Not in your contacts")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "55_call_more_menu" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "01:12",
+            bluetoothAvailable = false, canAddCall = true, callerInfo = listOf("Not in your contacts")),
+            {}, {}, {}, {}, {}, {}, {}, {}, menuOpenInitially = true)
+    },
+    "56_call_note" to {
+        InCallScreen(InCallUiState(label = "Ravi (Amazon delivery)", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "02:40",
+            known = true, note = "Parcel at the gate. Call back tomorrow at 5 pm to reschedule"),
+            {}, {}, {}, {}, {}, {}, {}, {}, noteOpenInitially = true)
+    },
+    "57_incoming_intent" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.RINGING, riskScore = 0.08,
+            predicted = "Likely delivery", predictedWhy = "A delivery text mentioned this number today",
+            callerInfo = listOf("Not in your contacts")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "58_shield_screening_off" to {
+        MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p -> ShieldScreen(shieldState.copy(screeningOn = false), {}, {}, {}, {}, p) }
+    },
+    "59_call_summary" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            val item = sampleCalls.first().copy(note = "Parcel at the gate. Call back tomorrow at 5 pm to reschedule")
+            DialerHomeScreen(
+                false, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, listOf(item) + sampleCalls.drop(1), expandedId = 1, transcript = transcript, missedCount = 1,
+                    copilot = com.altercall.ai.copilot.CallCopilot.summarize(com.altercall.ai.copilot.CallCopilot.Input(
+                        who = "Ravi (Amazon delivery)", intent = CallerIntent.DELIVERY,
+                        callerLines = listOf("This is Ravi from Amazon, I have your parcel at the gate.", "Please pay 499 cash on delivery."),
+                        note = item.note, endedAt = 1_765_530_000_000L, flagged = false,
+                    ))),
+                RecentsActions(), menu, p,
+            )
         }
     },
 )

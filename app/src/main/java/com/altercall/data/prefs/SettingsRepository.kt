@@ -56,7 +56,16 @@ data class AppSettings(
     val reminders: Boolean = true,
     /** "Needs you" cards the user dismissed (Nudge keys), so they don't come back. */
     val dismissedNudges: Set<String> = emptySet(),
+    // ── Sequential screening (1.2.0) ──
+    /**
+     * The global call-screening switch. On: saved contacts ring at once and every other caller is verified by the AI
+     * first. Off: every call rings straight through, except numbers the user blocked.
+     */
+    val callScreening: Boolean = true,
 ) {
+    /** Calls are screened only when the shield as a whole is on and call screening is on. */
+    val screeningOn: Boolean get() = aiEnabled && callScreening
+
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
 
@@ -91,6 +100,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             guardContacts = p[GUARD_CONTACTS] ?: false,
             reminders = p[REMINDERS] ?: true,
             dismissedNudges = p[DISMISSED] ?: emptySet(),
+            callScreening = p[CALL_SCREENING] ?: true,
         )
     }
 
@@ -128,6 +138,15 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setOtpGuard(v: Boolean) = store.edit { it[OTP_GUARD] = v }
     suspend fun setGuardContacts(v: Boolean) = store.edit { it[GUARD_CONTACTS] = v }
     suspend fun setReminders(v: Boolean) = store.edit { it[REMINDERS] = v }
+
+    /**
+     * The global switch from Shield, Settings and the Quick Settings tile. Turning screening on also turns the shield
+     * itself on, because screening can't run while the whole shield is paused.
+     */
+    suspend fun setScreeningOn(v: Boolean) = store.edit {
+        it[CALL_SCREENING] = v
+        if (v) it[AI_ENABLED] = true
+    }
     /** Keeps the newest 100 dismissals; keys carry the message time, so older ones can't match anything still shown. */
     suspend fun dismissNudge(key: String) = store.edit {
         val kept = ((it[DISMISSED] ?: emptySet()) + key).sortedByDescending { k -> k.substringAfterLast('|').toLongOrNull() ?: 0L }.take(100)
@@ -161,6 +180,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val GUARD_CONTACTS = booleanPreferencesKey("guard_contacts")
         val REMINDERS = booleanPreferencesKey("reminders")
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
+        val CALL_SCREENING = booleanPreferencesKey("call_screening")
         const val SEP = "\u001F"
 
         inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =

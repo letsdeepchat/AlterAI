@@ -15,16 +15,18 @@ import java.util.zip.ZipInputStream
  * Sources, in priority order (models are NEVER downloaded at runtime; the app has no INTERNET):
  *  1. SIDELOADED: filesDir/tts/<family>/        (imported from a .zip via the Storage Access Framework)
  *  2. PUSHED:     externalFilesDir/tts/<family>/ (adb push, for development)
- *  3. ASSETS:     assets/tts/<family>/          (Play install-time asset pack "tts_assets", or bundled
- *                                                into a sideload APK with -PbundleTtsModels=true)
+ *  3. PLAY_PACK:  <pack>/assets/tts/<family>/  (Play fast-follow asset pack "tts_assets", 1.2.0: downloaded by the
+ *                                                Play Store right after install, see [VoicePack])
+ *  4. ASSETS:     assets/tts/<family>/          (bundled into a sideload APK with -PbundleTtsModels=true, or an
+ *                                                install-time pack from 1.0.x–1.1.x)
  *
  * Each model directory carries manifest.json (written by tools/fetch_tts_models.sh) listing every
  * file with its size and SHA-256. Integrity is verified with a full SHA-256 pass once per
  * install/update/import and cached by fingerprint; afterwards only cheap existence checks run.
  */
-class TtsModelStore(private val context: Context) {
+class TtsModelStore(private val context: Context, private val pack: VoicePack? = null) {
 
-    enum class Source { SIDELOADED, PUSHED, ASSETS }
+    enum class Source { SIDELOADED, PUSHED, PLAY_PACK, ASSETS }
 
     data class Manifest(
         val family: TtsTier,
@@ -62,6 +64,7 @@ class TtsModelStore(private val context: Context) {
         listOf(
             Source.SIDELOADED to File(context.filesDir, "tts/$dir"),
             Source.PUSHED to context.getExternalFilesDir(null)?.let { File(it, "tts/$dir") },
+            Source.PLAY_PACK to pack?.assetsDir()?.let { File(it, "tts/$dir") },
         ).forEach { (src, d) ->
             val m = d?.let { File(it, MANIFEST) }?.takeIf { it.isFile } ?: return@forEach
             parse(m.readText())?.let { return Located(src, d.absolutePath, it) }

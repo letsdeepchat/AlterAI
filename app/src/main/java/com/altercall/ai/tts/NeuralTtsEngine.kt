@@ -23,13 +23,17 @@ import java.util.concurrent.Executors
 /**
  * On-device neural TTS (sherpa-onnx): Kokoro-82M primary, Piper VITS fallback.
  *
+ *  - Loaded on demand only (1.2.0). Nothing loads it at app start or when Telecom binds the call
+ *    service any more: a call loads it in the screening pipeline's last step ([loadForCall], while
+ *    the caller still hears ringing) and frees it when the AI is done ([releaseAfterCall]).
+ *    Rules › Preview and the simulator load it too, and it unloads itself after [IDLE_RELEASE_MS]
+ *    without use. A saved contact's call, or any call that rings directly, never touches it.
+ *  - [inspect] checks the models for Shield › Offline readiness without loading them.
  *  - prewarm(): verify model integrity → pick tier → load → benchmark RTF (cached per app
- *    version). Called from Application.onCreate and InCallService.onCreate so the first word of a
- *    screened call doesn't pay the 1–3 s model-load cost.
+ *    version; skipped when loading for a call so the caller doesn't wait for it).
  *  - speak(): sentence-chunked streaming. Chunk n+1 is synthesised on the dedicated sherpa
  *    thread while chunk n plays on the AudioTrack, so first-audio latency ≈ synth(chunk 0).
- *  - Exactly one backend is resident at a time (Kokoro int8 ≈ 150–250 MB RSS); release() on
- *    memory pressure when no call is active.
+ *  - Exactly one backend is resident at a time (Kokoro int8 ≈ 150–250 MB RSS).
  *  - Nothing here touches the network; model files come from TtsModelStore only.
  */
 class NeuralTtsEngine(
@@ -58,6 +62,8 @@ class NeuralTtsEngine(
         val error: String? = null,
         /** True once a load attempt has finished (successfully or not). */
         val checked: Boolean = false,
+        /** Verified and ready to load, but not in memory: it loads only when a call (or a preview) needs it. */
+        val standby: Boolean = false,
     ) {
         val label: String get() = when (tier) {
             TtsTier.KOKORO -> "Kokoro-82M"
@@ -79,6 +85,11 @@ class NeuralTtsEngine(
     @Volatile private var player: PcmStreamPlayer? = null
     private var prewarmJob: Job? = null
     private var unloadJob: Job? = null
+    private var idleJob: Job? = null
+    /** Off while a call loads the voice: the caller shouldn't wait for a benchmark. */
+    @Volatile private var benchmarkOnLoad = true
+    /** Screened calls using the voice right now; while > 0 the idle timer never unloads it. */
+    @Volatile private var callHolds = 0
     private val prefs = context.getSharedPreferences("neural_tts", Context.MODE_PRIVATE)
 
     /** Low-RAM devices (or < 3 GB) get Piper whenever it is installed: ~50 MB resident vs ~200 MB for Kokoro. */
@@ -88,12 +99,14 @@ class NeuralTtsEngine(
         am?.isLowRamDevice == true || (mi.totalMem in 1 until 3L * 1024 * 1024 * 1024)
     }
 
-    /** Idempotent; safe to call from Application, InCallService and the Rules screen. */
+    /** Idempotent; safe to call from the call pipeline, Rules and the simulator. */
     @Synchronized
-    fun prewarm(preferredTier: TtsTier = preferred): Job {
+    fun prewarm(preferredTier: TtsTier = preferred, benchmark: Boolean = true): Job {
         val changed = preferredTier != preferred
+        idleJob?.cancel()
         if (!changed) prewarmJob?.let { return it }   // one attempt per cycle; reload()/release() start a new one
         preferred = preferredTier
+        benchmarkOnLoad = benchmark
         prewarmJob?.cancel()
         _status.update { it.copy(checked = false) }
         val pendingUnload = unloadJob
@@ -108,6 +121,52 @@ class NeuralTtsEngine(
     suspend fun awaitReady(timeoutMs: Long): Boolean {
         prewarm()
         return withTimeoutOrNull(timeoutMs) { status.first { it.checked && !it.loading } }?.ready == true
+    }
+
+    /**
+     * Screening pipeline, step 5: load the voice for a call the AI is about to answer, waiting at most [timeoutMs]
+     * (the caller hears ringing meanwhile). False: not ready in time, and the AI starts with the system voice.
+     * Each call balances this with [releaseAfterCall].
+     */
+    suspend fun loadForCall(tier: TtsTier, timeoutMs: Long): Boolean {
+        callHolds++
+        if (tier == TtsTier.SYSTEM) return false
+        prewarm(tier, benchmark = false)
+        return withTimeoutOrNull(timeoutMs) { status.first { it.checked && !it.loading } }?.ready == true
+    }
+
+    /** The AI is done with a call: unload the voice now, unless another screened call still uses it. */
+    fun releaseAfterCall() {
+        callHolds = (callHolds - 1).coerceAtLeast(0)
+        if (callHolds == 0) release()
+    }
+
+    /**
+     * For Shield › Offline readiness: verify the installed models and pick the tier a call would use, without
+     * loading anything into memory. Integrity is cached per app version, so this is cheap after the first run.
+     */
+    fun inspect(): Job = scope.launch {
+        if (backend != null || _status.value.loading) return@launch // loaded or loading: the live status already says it all
+        loadMutex.withLock {
+            if (backend != null) return@withLock
+            if (!SherpaBackendFactory.AVAILABLE) {
+                _status.update { it.copy(tier = TtsTier.SYSTEM, ready = false, checked = true, standby = false, error = "sherpa-onnx not bundled in this build") }
+                return@withLock
+            }
+            val k = tripped(TtsTier.KOKORO) ?: health(store.locate(TtsTier.KOKORO), TtsTier.KOKORO)
+            val p = tripped(TtsTier.PIPER) ?: health(store.locate(TtsTier.PIPER), TtsTier.PIPER)
+            val tier = policy.choose(k.toState(), p.toState(), preferred, lowMemory)
+            _status.update { it.copy(kokoro = k, piper = p, tier = tier, ready = false, loading = false, checked = true, standby = tier != TtsTier.SYSTEM) }
+        }
+    }
+
+    /** Unloads the voice after [IDLE_RELEASE_MS] without use, unless a call holds it. */
+    private fun scheduleIdleRelease() {
+        idleJob?.cancel()
+        idleJob = scope.launch {
+            kotlinx.coroutines.delay(IDLE_RELEASE_MS)
+            if (callHolds == 0 && player == null && backend != null) { Log.i(TAG, "idle: unloading the neural voice"); release() }
+        }
     }
 
     val isReady get() = _status.value.ready && backend != null
@@ -131,7 +190,7 @@ class NeuralTtsEngine(
                 val loc = if (tier == TtsTier.KOKORO) kLoc!! else pLoc!!
                 val ok = load(loc)
                 if (ok) {
-                    val rtf = benchmarkIfNeeded(loc)
+                    val rtf = if (benchmarkOnLoad) benchmarkIfNeeded(loc) else cachedRtf(loc)
                     updateHealth(tier) { it.copy(rtf = rtf) }
                     val s = _status.value
                     val next = policy.choose(s.kokoro.toState(), s.piper.toState(), preferred, lowMemory)
@@ -143,7 +202,8 @@ class NeuralTtsEngine(
                 val s = _status.value
                 tier = policy.choose(s.kokoro.toState(), s.piper.toState(), preferred, lowMemory)
             }
-            _status.update { it.copy(tier = tier, ready = tier != TtsTier.SYSTEM && backend != null, loading = false, checked = true) }
+            _status.update { it.copy(tier = tier, ready = tier != TtsTier.SYSTEM && backend != null, loading = false, checked = true, standby = false) }
+            if (backend != null && callHolds == 0) scheduleIdleRelease()
         } catch (t: Throwable) {
             Log.e(TAG, "neural TTS init failed", t)
             unload()
@@ -184,6 +244,9 @@ class NeuralTtsEngine(
             backend != null
         }.onFailure { Log.e(TAG, "load ${loc.manifest.name} failed", it) }.getOrDefault(false)
     }
+
+    /** The RTF measured earlier on this app version, or null (unmeasured models are allowed; see [TtsTierPolicy]). */
+    private fun cachedRtf(loc: TtsModelStore.Located): Double? = prefs.getFloat(rtfKey(loc), -1f).takeIf { it > 0 }?.toDouble()
 
     private suspend fun benchmarkIfNeeded(loc: TtsModelStore.Located): Double {
         val key = rtfKey(loc)
@@ -252,6 +315,7 @@ class NeuralTtsEngine(
         } finally {
             out.release()
             if (player === out) player = null
+            if (callHolds == 0) scheduleIdleRelease()
         }
     }
 
@@ -278,9 +342,11 @@ class NeuralTtsEngine(
     @Synchronized
     fun release() {
         stop()
+        idleJob?.cancel()
         prewarmJob?.cancel()
         prewarmJob = null
-        _status.update { it.copy(ready = false, checked = false) }
+        // Still verified on disk: Shield shows it on standby rather than "loading".
+        _status.update { it.copy(ready = false, loading = false, standby = it.tier != TtsTier.SYSTEM && it.checked) }
         unloadJob = scope.launch { loadMutex.withLock { unload() } }
     }
 
@@ -308,5 +374,7 @@ class NeuralTtsEngine(
         const val TAG = "NeuralTtsEngine"
         const val INTER_SENTENCE_PAUSE_MS = 140
         const val BENCHMARK_TEXT = "Hi, you've reached the call assistant. Please tell me your name and why you're calling."
+        /** Preview and simulator: unload a minute after the last line spoken. */
+        const val IDLE_RELEASE_MS = 60_000L
     }
 }
