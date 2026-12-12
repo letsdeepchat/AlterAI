@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -42,6 +43,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.altercall.ai.guard.ReportMedium
+import com.altercall.ai.guard.ReportTarget
+import com.altercall.ai.guard.TacticHit
 import com.altercall.presentation.ui.components.LocalPhotoLoader
 import com.altercall.presentation.ui.components.PhotoLoader
 import com.altercall.presentation.ui.model.HeaderAction
@@ -50,6 +54,10 @@ import com.altercall.presentation.ui.model.SettingId
 import com.altercall.presentation.ui.model.SettingsPage
 import com.altercall.presentation.ui.model.Tab
 import com.altercall.presentation.ui.screens.BlockFilterActions
+import com.altercall.presentation.ui.screens.CheckActions
+import com.altercall.presentation.ui.screens.CheckScreen
+import com.altercall.presentation.ui.screens.HelplinesScreen
+import com.altercall.presentation.ui.screens.ReportSheet
 import com.altercall.presentation.ui.screens.BlockFilterScreen
 import com.altercall.presentation.ui.screens.ContactDetailActions
 import com.altercall.presentation.ui.screens.ContactDetailScreen
@@ -73,7 +81,9 @@ import com.altercall.presentation.ui.screens.ThreadScreen
 import com.altercall.presentation.ui.screens.TrashActions
 import com.altercall.presentation.ui.screens.VaultScreen
 import com.altercall.presentation.ui.screens.VoiceActions
+import com.altercall.presentation.guard.ReportLauncher
 import com.altercall.presentation.viewmodel.ActivityViewModel
+import com.altercall.presentation.viewmodel.CheckViewModel
 import com.altercall.presentation.viewmodel.ContactDetailViewModel
 import com.altercall.presentation.viewmodel.ContactEvent
 import com.altercall.presentation.viewmodel.ContactsViewModel
@@ -105,11 +115,16 @@ private const val SETTINGS = "settings"
 private const val SETTINGS_ROUTE = "$SETTINGS?page={page}"
 private const val BLOCK_FILTER = "msg_block"
 private const val TRASH = "msg_trash"
+private const val CHECK = "check"
+private const val CHECK_ROUTE = "$CHECK?text={text}"
+private const val HELPLINES = "helplines"
 
 private fun threadRoute(key: String? = null, to: String? = null, body: String? = null) = buildString {
     append(THREAD).append('?')
     append(listOfNotNull(key?.let { "key=" + Uri.encode(it) }, to?.let { "to=" + Uri.encode(it) }, body?.let { "body=" + Uri.encode(it) }).joinToString("&"))
 }
+
+private fun checkRoute(text: String? = null) = if (text.isNullOrBlank()) CHECK else "$CHECK?text=" + Uri.encode(text)
 
 private fun contactsRoute(add: String? = null) = if (add == null) CONTACTS else "$CONTACTS?add=" + Uri.encode(add)
 private fun newContactRoute(number: String? = null) = if (number.isNullOrBlank()) CONTACT_NEW else "$CONTACT_NEW?number=" + Uri.encode(number)
@@ -138,6 +153,7 @@ fun AppNavHost(activity: MainActivity) {
         route == null -> Tab.DIALER
         route.startsWith(THREAD) || route == BLOCK_FILTER || route == TRASH -> Tab.MESSAGES
         route.startsWith(SETTINGS) && entry?.arguments?.getString("page") == SettingsPage.MESSAGES.name -> Tab.MESSAGES
+        route.startsWith(CHECK) || route == HELPLINES -> Tab.SHIELD
         else -> Tab.entries.firstOrNull { it.name == route } ?: Tab.DIALER
     }
     fun go(t: Tab) = nav.navigate(t.name) {
@@ -178,6 +194,16 @@ fun AppNavHost(activity: MainActivity) {
         go(Tab.MESSAGES)
         if (key.isNotBlank()) nav.navigate(threadRoute(key = key))
     }
+    LaunchedEffect(activity.pendingCheck) {
+        val text = activity.pendingCheck ?: return@LaunchedEffect
+        activity.pendingCheck = null
+        go(Tab.SHIELD)
+        nav.navigate(checkRoute(text))
+    }
+    /** One-tap report: 1909 opens a prefilled text here; Chakshu and 1930 copy the details and open their app or dialer. */
+    fun report(target: ReportTarget, medium: ReportMedium, from: String, atMs: Long, body: String?, tactics: List<TacticHit>) =
+        ReportLauncher.launch(activity, target, medium, from, atMs, body, tactics,
+            openCompose = { to, text -> nav.navigate(threadRoute(to = to, body = text)) }, toast = ::toast)
     LaunchedEffect(activity.pendingCompose) {
         val c = activity.pendingCompose ?: return@LaunchedEffect
         activity.pendingCompose = null
@@ -216,6 +242,7 @@ fun AppNavHost(activity: MainActivity) {
                 var keypadOpen by rememberSaveable { mutableStateOf(true) }
                 var searching by rememberSaveable { mutableStateOf(false) }
                 var confirmClear by remember { mutableStateOf(false) }
+                var reportCall by remember { mutableStateOf<com.altercall.presentation.ui.model.CallItemUi?>(null) }
                 val svm: SettingsViewModel = hiltViewModel()
                 val scope = rememberCoroutineScope()
                 val callPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) dvm.call() }
@@ -248,15 +275,25 @@ fun AppNavHost(activity: MainActivity) {
                         onMessage = { it.number?.let { n -> nav.navigate(threadRoute(to = n)) } },
                         onAddContact = { nav.navigate(newContactRoute(it.number)) },
                         onPlay = { avm.togglePlay(it) },
+                        onReport = { reportCall = it },
                     ),
                     menu = listOf(
                         HeaderAction("Contacts") { nav.navigate(contactsRoute()) },
                         HeaderAction("Settings") { nav.navigate(settingsRoute()) },
                         HeaderAction("Blocked numbers") { nav.navigate(BLOCK_FILTER) },
+                        HeaderAction("Check anything") { nav.navigate(checkRoute()) },
+                        HeaderAction("Real helplines") { nav.navigate(HELPLINES) },
                     ) + sharedMenu + HeaderAction("Test the AI screener") { go(Tab.VAULT) } +
                         HeaderAction("Clear call history", destructive = true) { confirmClear = true },
                     contentPadding = padding,
                 )
+                reportCall?.let { c ->
+                    ReportSheet(c.title, 0, onPick = { t ->
+                        reportCall = null
+                        report(t, ReportMedium.CALL, c.number ?: c.title, c.startedAt, c.summary, recents.risk?.tactics.orEmpty())
+                        avm.logReport(t, c)
+                    }, onDismiss = { reportCall = null })
+                }
                 if (confirmClear) AlertDialog(
                     onDismissRequest = { confirmClear = false },
                     title = { Text("Clear call history?") },
@@ -324,6 +361,7 @@ fun AppNavHost(activity: MainActivity) {
                             is ThreadViewModel.Event.Toast -> toast(e.text)
                             ThreadViewModel.Event.Closed -> nav.popBackStack()
                             ThreadViewModel.Event.PickCustomTime -> pickDateTime(activity) { vm.scheduleAt(it) }
+                            is ThreadViewModel.Event.Report -> report(e.target, ReportMedium.SMS, e.from, e.atMs, e.body, e.tactics)
                         }
                     }
                 }
@@ -341,6 +379,8 @@ fun AppNavHost(activity: MainActivity) {
                         onPickerTab = vm::setPickerTab, onPickerToggle = vm::togglePicked, onPickerToggleGroup = vm::toggleGroup,
                         onPickerDone = vm::pickerDone, onCreateGroup = { vm.createGroup(it) }, onDeleteGroup = { vm.deleteGroup(it) },
                         onShareContact = vm::openSharePicker,
+                        onReveal = vm::reveal,
+                        onReport = { vm.report(it) },
                     ),
                     padding,
                     picker = picker,
@@ -541,7 +581,43 @@ fun AppNavHost(activity: MainActivity) {
                     onOpenSimulator = { go(Tab.VAULT) },
                     contentPadding = padding,
                     onSensitivity = vm::setSensitivity,
+                    onToggleOtpGuard = vm::setOtpGuard,
+                    onCheck = { nav.navigate(checkRoute()) },
+                    onHelplines = { nav.navigate(HELPLINES) },
                 )
+            }
+            composable(CHECK_ROUTE, arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+                val vm: CheckViewModel = hiltViewModel()
+                val state by vm.state.collectAsStateWithLifecycle()
+                var reporting by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                CheckScreen(
+                    state,
+                    CheckActions(
+                        onBack = { nav.popBackStack() }, onInput = vm::setInput, onCheck = { vm.check() },
+                        onPaste = {
+                            val clip = activity.getSystemService(ClipboardManager::class.java)?.primaryClip
+                            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(activity)?.toString()
+                            if (text.isNullOrBlank()) toast("Nothing to paste") else { vm.setInput(text); vm.check() }
+                        },
+                        onReport = { reporting = true },
+                        onBlock = { vm.block() },
+                    ),
+                    padding,
+                )
+                if (reporting) {
+                    val (subject, medium) = vm.reportSubject()
+                    ReportSheet(subject.take(40), 0, onPick = { t ->
+                        reporting = false
+                        val r = state.result
+                        report(t, medium, if (medium == ReportMedium.CALL) subject else "", System.currentTimeMillis(),
+                            if (medium == ReportMedium.SMS) subject else null, r?.let { com.altercall.ai.guard.TacticDetector.detect(state.input, com.altercall.ai.guard.TextSource.PASTED) }.orEmpty())
+                        vm.logReport(t)
+                    }, onDismiss = { reporting = false })
+                }
+            }
+            composable(HELPLINES) {
+                HelplinesScreen(onBack = { nav.popBackStack() }, onCall = { call(it.number) }, contentPadding = padding)
             }
             composable(Tab.RULES.name) {
                 val vm: RulesViewModel = hiltViewModel()

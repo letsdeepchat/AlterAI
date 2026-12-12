@@ -48,6 +48,11 @@ data class SmsMessageEntity(
     val errorCode: Int? = null,
     /** _id in Telephony.Sms after import/export; unique so re-import never duplicates. */
     val providerId: Long? = null,
+    /**
+     * Schema 3 (1.0.9): arrived during a call with an unknown number and holds a code or a payment request, so the
+     * OTP-on-call guard hides the code in notifications and in the conversation until the user reveals it.
+     */
+    @ColumnInfo(defaultValue = "0") val guarded: Boolean = false,
 )
 
 /**
@@ -98,6 +103,19 @@ data class MessageGroupEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val members: String,
+    val createdAt: Long,
+)
+
+/** Where a one-tap report went (schema 3, 1.0.9). Kept only on this phone, as the user's own record. */
+@Entity(tableName = "scam_reports", indices = [Index("createdAt")])
+data class ScamReportEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** ReportTarget name: TRAI_1909, CHAKSHU, CYBER_1930. */
+    val target: String,
+    /** ReportMedium name: SMS or CALL. */
+    val medium: String,
+    /** The number or sender ID reported. */
+    val subject: String,
     val createdAt: Long,
 )
 
@@ -228,14 +246,23 @@ interface SmsDao {
     @Query("SELECT * FROM message_groups ORDER BY name COLLATE NOCASE") fun observeGroups(): Flow<List<MessageGroupEntity>>
     @Insert suspend fun insertGroup(g: MessageGroupEntity): Long
     @Query("DELETE FROM message_groups WHERE id = :id") suspend fun deleteGroup(id: Long)
+
+    // ── Scam Guard (schema 3) ──
+    @Query("UPDATE sms_messages SET guarded = 0 WHERE id = :id") suspend fun unguard(id: Long)
+    @Insert suspend fun insertReport(r: ScamReportEntity): Long
+    @Query("SELECT COUNT(*) FROM scam_reports") fun observeReportCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM scam_reports WHERE subject = :subject") suspend fun reportsFor(subject: String): Int
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE threadKey = :key AND box = 'INBOX'") suspend fun inboundCount(key: String): Int
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE threadKey = :key AND box = 'INBOX' AND label = 'SPAM'") suspend fun spamCount(key: String): Int
 }
 
 @Database(
-    entities = [SmsMessageEntity::class, SmsTrashEntity::class, ThreadMetaEntity::class, MessageGroupEntity::class],
-    version = 2,
+    entities = [SmsMessageEntity::class, SmsTrashEntity::class, ThreadMetaEntity::class, MessageGroupEntity::class, ScamReportEntity::class],
+    version = 3,
     exportSchema = true,
     // 1 → 2 (1.0.6): Recently deleted, favourites and groups (new tables only).
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    // 2 → 3 (1.0.9): sms_messages.guarded (default 0) and the scam_reports table.
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun sms(): SmsDao

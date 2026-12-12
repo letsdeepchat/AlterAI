@@ -6,6 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.altercall.ai.sms.SenderKind
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.ai.sms.SmsSpamClassifier
+import com.altercall.ai.sms.SmsSignals
+import com.altercall.ai.guard.OtpGuard
+import com.altercall.ai.guard.ReportMedium
+import com.altercall.ai.guard.ReportTarget
+import com.altercall.ai.guard.RiskExplainer
+import com.altercall.ai.guard.RiskExplanation
+import com.altercall.ai.guard.RiskLevel
+import com.altercall.ai.guard.TacticDetector
+import com.altercall.ai.guard.TacticHit
+import com.altercall.ai.guard.TextSource
+import com.altercall.ai.guard.VerifiedDirectory
 import com.altercall.data.local.SmsBox
 import com.altercall.data.local.SmsMessageEntity
 import com.altercall.data.repository.ContactsDirectory
@@ -68,6 +79,8 @@ class ThreadViewModel @Inject constructor(
     private val directory: ContactsDirectory,
 ) : ViewModel() {
 
+    private val classifier = SmsSpamClassifier()
+
     private val key = MutableStateFlow<String?>(handle.get<String>("key")?.takeIf { it.isNotBlank() })
     private val draft = MutableStateFlow(handle.get<String>("body").orEmpty())
     private val recipient = MutableStateFlow(handle.get<String>("to").orEmpty())
@@ -82,6 +95,8 @@ class ThreadViewModel @Inject constructor(
         data object Closed : Event
         /** A schedule option that needs the platform date/time picker. */
         data object PickCustomTime : Event
+        /** Hand a one-tap report to the screen, which opens the composer, Sanchar Saathi or the dialer. */
+        data class Report(val target: ReportTarget, val from: String, val atMs: Long, val body: String?, val tactics: List<TacticHit>) : Event
     }
 
     init {
@@ -110,22 +125,66 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
+    /** Guarded messages the user chose to show (1.0.9 OTP-on-call guard). */
+    private val revealed = MutableStateFlow<Set<Long>>(emptySet())
+    private val reportsMade = repo.observeReportCount()
+
     val state: StateFlow<ThreadUiState> = combine(
-        combine(key, recipients) { k, rs -> k to rs }, messages, combine(draft, recipient, suggestions) { d, r, s -> Triple(d, r, s) }, roleHeld, header,
-    ) { (k, rs), list, (d, r, s), held, (address, name, kind) ->
+        combine(key, recipients, revealed) { k, rs, rv -> Triple(k, rs, rv) }, messages,
+        combine(draft, recipient, suggestions) { d, r, s -> Triple(d, r, s) }, combine(roleHeld, reportsMade) { h, n -> h to n }, header,
+    ) { (k, rs, rv), list, (d, r, s), (held, reports), (address, name, kind) ->
         val inbound = list.lastOrNull { it.box == SmsBox.INBOX || it.box == SmsBox.MMS_PLACEHOLDER }
+        val known = VerifiedDirectory.senderFor(address)?.name
         ThreadUiState(
             key = k,
             title = name ?: address,
-            subtitle = listOfNotNull(address.takeIf { name != null }, labelText(inbound?.label)).joinToString(" · ").ifBlank { null },
-            messages = list.toUi(),
+            subtitle = listOfNotNull(address.takeIf { name != null }, known?.let { "Known sender · $it" }, labelText(inbound?.label))
+                .joinToString(" · ").ifBlank { null },
+            messages = list.toUi(rv),
             label = inbound?.label, labelReason = inbound?.spamReason,
             roleHeld = held,
             isBusiness = kind == SenderKind.ALPHANUMERIC || kind == SenderKind.SHORT_CODE,
             canCall = kind == SenderKind.PHONE_NUMBER || kind == SenderKind.CONTACT,
             isNew = k == null, recipient = r, suggestions = s, draft = d, recipients = rs,
+            risk = inbound?.let { riskFor(it, address, name != null, known) },
+            knownSender = known, reportsMade = reports,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadUiState(isNew = key.value == null, draft = draft.value, recipient = recipient.value))
+
+    /**
+     * Explainable Risk Index for the latest incoming text. The classifier is re-run for its full list of reasons (it is
+     * deterministic and takes microseconds); a label the user set wins. Shown only when there's something to explain.
+     */
+    private fun riskFor(m: SmsMessageEntity, address: String, isContact: Boolean, known: String?): RiskExplanation? {
+        if (m.box == SmsBox.MMS_PLACEHOLDER) return null
+        var v = classifier.classify(SmsSignals(address, m.body, isContact))
+        if (SmsRepository.isDecision(m.spamReason)) v = v.copy(label = m.label, score = m.spamScore, reasons = listOfNotNull(m.spamReason) + v.reasons)
+        else v = v.copy(label = m.label)
+        val r = RiskExplainer.forSms(v, m.body, trusted = isContact, reassurances = listOfNotNull(known?.let { "Registered sender ID of $it" }))
+        val worth = m.label == SmsLabel.SPAM || m.label == SmsLabel.SUSPICIOUS || r.level >= RiskLevel.MEDIUM || (r.tactics.isNotEmpty() && !isContact)
+        return r.takeIf { worth }
+    }
+
+    fun reveal(id: Long) = viewModelScope.launch {
+        revealed.value = revealed.value + id
+        repo.unguard(id)
+    }
+
+    /** The number or sender ID that a report from this conversation is about. */
+    suspend fun reportSubject(): Pair<String, SmsMessageEntity?>? {
+        val k = key.value ?: return null
+        val m = repo.latestInbound(k)
+        return (m?.address ?: k) to m
+    }
+
+    /** Prepares the report (latest text from them, its tactics) and logs it locally so Callion can show it was reported. */
+    fun report(target: ReportTarget) = viewModelScope.launch {
+        val (subject, m) = reportSubject() ?: return@launch
+        val body = m?.body
+        val tactics = body?.let { TacticDetector.detect(it, TextSource.SMS) }.orEmpty()
+        _events.send(Event.Report(target, subject, m?.timestamp ?: System.currentTimeMillis(), body, tactics))
+        repo.logReport(target.name, ReportMedium.SMS.name, subject)
+    }
 
     fun onOpen() = viewModelScope.launch {
         roleHeld.value = roles.isHeld(AppRole.SMS)
@@ -333,14 +392,15 @@ class ThreadViewModel @Inject constructor(
         return if (da.length >= 7 && db.length >= 7) da.takeLast(10) == db.takeLast(10) else a.trim().equals(b.trim(), ignoreCase = true)
     }
 
-    private fun List<SmsMessageEntity>.toUi(): List<MessageUi> {
+    private fun List<SmsMessageEntity>.toUi(revealed: Set<Long> = emptySet()): List<MessageUi> {
         var lastDay = ""
         return map { m ->
             val day = DAY.format(Date(m.timestamp))
             val showDay = day != lastDay && m.box != SmsBox.SCHEDULED
             if (showDay) lastDay = day
+            val hide = m.guarded && m.id !in revealed
             MessageUi(
-                id = m.id, body = m.body,
+                id = m.id, body = if (hide) OtpGuard.mask(m.body) else m.body, guarded = hide,
                 timeLabel = if (m.box == SmsBox.SCHEDULED) WHEN.format(Date(m.timestamp)) else TIME.format(Date(m.timestamp)),
                 outgoing = m.box != SmsBox.INBOX && m.box != SmsBox.MMS_PLACEHOLDER,
                 status = when (m.box) {

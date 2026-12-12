@@ -47,7 +47,9 @@ class SmsNotifications(private val context: Context) {
         val them = Person.Builder().setName(title).setKey(threadKey).build()
         val style = Notification.MessagingStyle(me).setConversationTitle(null)
         recent.asReversed().forEach { m ->
-            style.addMessage(m.body, m.timestamp, if (m.box == SmsBox.SENT || m.box == SmsBox.OUTBOX) null else them)
+            // A code that arrived during a call with an unknown number stays hidden here too (1.0.9 Scam Guard).
+            val text = if (m.guarded) com.altercall.ai.guard.OtpGuard.mask(m.body) + "  🛡 hidden by Scam Guard" else m.body
+            style.addMessage(text, m.timestamp, if (m.box == SmsBox.SENT || m.box == SmsBox.OUTBOX) null else them)
         }
         val newest = recent.firstOrNull()
         val sensitive = newest?.label == SmsLabel.TRANSACTIONAL

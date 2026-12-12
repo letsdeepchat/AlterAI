@@ -48,6 +48,8 @@ class MainActivity : FragmentActivity() {
     var pendingThread by mutableStateOf<String?>(null)
     /** SENDTO / VIEW sms:, smsto:, mms:, mmsto: from another app (required for ROLE_SMS). */
     var pendingCompose by mutableStateOf<ComposeRequest?>(null)
+    /** Text shared from another app ("Share › Check with Callion"), checked on-device in Shield › Check anything. */
+    var pendingCheck by mutableStateOf<String?>(null)
 
     data class ComposeRequest(val address: String, val body: String?)
     var resumeTick by mutableStateOf(0)
@@ -97,6 +99,8 @@ class MainActivity : FragmentActivity() {
         val scheme = i.data?.scheme
         when {
             i.action == ACTION_OPEN_MESSAGES -> pendingThread = i.getStringExtra(EXTRA_THREAD_KEY).orEmpty()
+            i.action == Intent.ACTION_SEND && i.type?.startsWith("text/") == true ->
+                i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }?.let { pendingCheck = it.take(4000) }
             (i.action == Intent.ACTION_SENDTO || i.action == Intent.ACTION_VIEW) && scheme in SMS_SCHEMES -> {
                 val recipients = i.data?.schemeSpecificPart?.substringBefore('?').orEmpty()
                 val body = i.getStringExtra("sms_body") ?: i.getStringExtra(Intent.EXTRA_TEXT)

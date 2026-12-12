@@ -118,6 +118,9 @@ class ThreadActions(
     val onCreateGroup: (String) -> Unit = {},
     val onDeleteGroup: (ContactGroupUi) -> Unit = {},
     val onShareContact: () -> Unit = {},
+    // 1.0.9 Scam Guard
+    val onReveal: (Long) -> Unit = {},
+    val onReport: (com.altercall.ai.guard.ReportTarget) -> Unit = {},
 )
 
 /** One conversation. Links are never auto-linked: text is plain, so a smishing URL can't be tapped by accident. */
@@ -129,24 +132,46 @@ fun ThreadScreen(
     picker: ContactPickerUi? = null,
 ) {
     if (picker != null) ContactPickerSheet(picker, actions)
+    var reporting by remember { mutableStateOf(false) }
+    var revealId by remember { mutableStateOf<Long?>(null) }
+    var riskExpanded by remember { mutableStateOf(false) }
+    if (reporting) ReportSheet(state.title, state.reportsMade, onPick = { reporting = false; actions.onReport(it) }, onDismiss = { reporting = false })
+    revealId?.let { id ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { revealId = null },
+            title = { Text("Show the hidden code?") },
+            text = { Text("This code arrived while you were on a call with an unknown number. Show it only if you asked for it yourself. Never read it to a caller.") },
+            confirmButton = { TextButton(onClick = { revealId = null; actions.onReveal(id) }) { Text("Show code") } },
+            dismissButton = { TextButton(onClick = { revealId = null }) { Text("Keep hidden") } },
+        )
+    }
     Column(Modifier.fillMaxSize().padding(contentPadding).imePadding()) {
-        TopBar(state, actions)
+        TopBar(state, actions, onReport = { reporting = true })
         if (state.isNew) Recipient(state, actions)
-        if (state.label == SmsLabel.SPAM || state.label == SmsLabel.SUSPICIOUS) SpamBanner(state, actions.onNotSpam)
+        val risk = state.risk
+        if (risk != null) {
+            RiskCard(
+                risk, Modifier.padding(horizontal = 12.dp, vertical = 8.dp).clickable { riskExpanded = !riskExpanded },
+                title = if (state.label == SmsLabel.SPAM) "Likely spam · ${risk.level.label}" else risk.level.label,
+                compact = !riskExpanded,
+                onReport = { reporting = true }.takeIf { risk.level >= com.altercall.ai.guard.RiskLevel.MEDIUM || state.label == SmsLabel.SPAM },
+                trailing = if (state.label == SmsLabel.SPAM) ({ TextButton(onClick = actions.onNotSpam) { Text("Not spam") } }) else null,
+            )
+        } else if (state.label == SmsLabel.SPAM || state.label == SmsLabel.SUSPICIOUS) SpamBanner(state, actions.onNotSpam)
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
             reverseLayout = true,
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(state.messages.asReversed(), key = { it.id }) { m -> Bubble(m, actions) }
+            items(state.messages.asReversed(), key = { it.id }) { m -> Bubble(m, actions, onAskReveal = { revealId = it }) }
         }
         Composer(state, actions)
     }
 }
 
 @Composable
-private fun TopBar(state: ThreadUiState, actions: ThreadActions) {
+private fun TopBar(state: ThreadUiState, actions: ThreadActions, onReport: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().background(AlterColors.Card).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = actions.onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
@@ -161,6 +186,7 @@ private fun TopBar(state: ThreadUiState, actions: ThreadActions) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (state.label == SmsLabel.SPAM) DropdownMenuItem(text = { Text("Not spam") }, onClick = { menu = false; actions.onNotSpam() })
                     else DropdownMenuItem(text = { Text("Mark as spam & block") }, onClick = { menu = false; actions.onMarkSpam() })
+                    DropdownMenuItem(text = { Text("Report scam or spam…") }, onClick = { menu = false; onReport() })
                     DropdownMenuItem(text = { Text("Delete conversation", color = AlterColors.Crimson) }, onClick = { menu = false; actions.onDelete() })
                 }
             }
@@ -241,7 +267,7 @@ private fun SpamBanner(state: ThreadUiState, onNotSpam: () -> Unit) {
 }
 
 @Composable
-private fun Bubble(m: MessageUi, actions: ThreadActions) {
+private fun Bubble(m: MessageUi, actions: ThreadActions, onAskReveal: (Long) -> Unit = {}) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
         m.dayLabel?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = AlterColors.TextMuted,
@@ -265,6 +291,14 @@ private fun Bubble(m: MessageUi, actions: ThreadActions) {
                 Spacer(Modifier.width(6.dp))
                 Text(m.body, fontStyle = FontStyle.Italic, color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
             } else Text(m.body, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (m.guarded) Row(
+            Modifier.padding(horizontal = 6.dp, vertical = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { onAskReveal(m.id) }.padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.GppMaybe, null, tint = AlterColors.Amber, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Code hidden by Scam Guard (arrived during a call with an unknown number) · Show", fontSize = 11.sp, color = AlterColors.Amber)
         }
         // FlowRow so "Send now" / "Cancel" wrap to a new line at large font sizes instead of being squeezed letter by letter.
         FlowRow(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), itemVerticalAlignment = Alignment.CenterVertically) {

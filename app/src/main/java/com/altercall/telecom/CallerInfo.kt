@@ -15,7 +15,12 @@ object CallerInfo {
     const val FROM_NETWORK = "Name from your network"
 
     /** The lines shown under the caller's name on the call screen, most useful first. */
-    fun lines(nameFromNetwork: Boolean, series: NumberSeries?, introduction: String?): List<String> = buildList {
+    fun lines(
+        nameFromNetwork: Boolean, series: NumberSeries?, introduction: String?,
+        helpline: com.altercall.ai.guard.Helpline? = null,
+    ): List<String> = buildList {
+        // 1.0.9: a number from Callion's offline table of official helplines (checked against each organisation's site).
+        helpline?.let { add("Official ${it.org} number · ${it.purpose}") }
         if (nameFromNetwork) add(FROM_NETWORK)
         series?.let { add(it.label) }
         introduction?.let { add("Introduced as $it on an earlier call") }

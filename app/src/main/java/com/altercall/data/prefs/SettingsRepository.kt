@@ -45,6 +45,11 @@ data class AppSettings(
     val quickResponses: List<String> = QuickResponses.DEFAULTS,
     val contactSort: ContactSort = ContactSort.FIRST_NAME,
     val nameFormat: NameFormat = NameFormat.FIRST_FIRST,
+    // ── Scam Guard (1.0.9) ──
+    /** Hide codes and warn full-screen when an OTP / UPI request / debit arrives during a call with an unknown number. */
+    val otpGuard: Boolean = true,
+    /** Also guard calls with saved contacts (a contact's phone can be lost or their voice cloned). */
+    val guardContacts: Boolean = false,
 ) {
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
@@ -76,6 +81,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             quickResponses = p[QUICK]?.split(SEP)?.let(QuickResponses::sanitize) ?: QuickResponses.DEFAULTS,
             contactSort = enumOr(p[SORT], ContactSort.FIRST_NAME),
             nameFormat = enumOr(p[NAME_FORMAT], NameFormat.FIRST_FIRST),
+            otpGuard = p[OTP_GUARD] ?: true,
+            guardContacts = p[GUARD_CONTACTS] ?: false,
         )
     }
 
@@ -110,6 +117,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setQuickResponses(v: List<String>) = store.edit { it[QUICK] = QuickResponses.sanitize(v).joinToString(SEP) }
     suspend fun setContactSort(v: ContactSort) = store.edit { it[SORT] = v.name }
     suspend fun setNameFormat(v: NameFormat) = store.edit { it[NAME_FORMAT] = v.name }
+    suspend fun setOtpGuard(v: Boolean) = store.edit { it[OTP_GUARD] = v }
+    suspend fun setGuardContacts(v: Boolean) = store.edit { it[GUARD_CONTACTS] = v }
 
     private companion object {
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
@@ -134,6 +143,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val QUICK = stringPreferencesKey("quick_responses")
         val SORT = stringPreferencesKey("contact_sort")
         val NAME_FORMAT = stringPreferencesKey("name_format")
+        val OTP_GUARD = booleanPreferencesKey("otp_guard")
+        val GUARD_CONTACTS = booleanPreferencesKey("guard_contacts")
         const val SEP = "\u001F"
 
         inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =

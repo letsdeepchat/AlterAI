@@ -108,6 +108,21 @@ You still need these elsewhere in App content:
 series, "introduced as") is read from the call itself and the app's own database. The Data safety answers above
 stay the same.
 
+1.0.9 (Scam Guard) adds no permission and no declaration either, and the Data safety answers stay the same:
+nothing is collected or shared by the app. What changed in the manifest:
+
+* a second full-screen activity (`ScamGuardActivity`, not exported) for the OTP-on-call warning. It uses the
+  `USE_FULL_SCREEN_INTENT` permission that calling apps already hold, for the same "Calling" use: it only fires
+  while a call is in progress or just ended;
+* a `<queries>` entry for the government Sanchar Saathi app (`com.dot.app.sancharsaathi`), so *Report › Chakshu*
+  can open it. Package visibility for one named package needs no declaration;
+* a `SEND text/plain` intent filter labelled "Check with Callion", so a text or link can be shared to the app
+  and checked on the phone.
+
+Reports to TRAI 1909, Chakshu and 1930 are made by the user: Callion fills in an SMS draft, copies details to the
+clipboard or opens the dialer, and the user sends them. That is user-initiated sharing with a destination the
+user picks, which the Data safety form does not count as the app sharing data.
+
 ### SMS permissions declaration text
 
 Core functionality: **Default SMS handler**.

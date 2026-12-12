@@ -13,6 +13,8 @@ import com.altercall.data.repository.ContactsLookup
 import com.altercall.data.repository.CountryCodeProvider
 import com.altercall.data.repository.RuleRepository
 import com.altercall.data.repository.SmsRepository
+import com.altercall.guard.GuardAlert
+import com.altercall.guard.ScamGuard
 import java.util.Calendar
 
 /**
@@ -27,17 +29,23 @@ class SmsIngest(
     private val settings: SettingsRepository,
     private val cc: CountryCodeProvider,
     private val notifications: SmsNotifications,
+    /** 1.0.9 OTP-on-call guard; null in tests and imports. */
+    private val guard: ScamGuard? = null,
     private val classifier: SmsSpamClassifier = SmsSpamClassifier(),
 ) {
     suspend fun onSms(address: String, body: String, timestamp: Long, subId: Int): Long {
         val key = repo.threadKey(address)
         val contactName = contacts.match(address)?.displayName
         val verdict = verdict(key, address, body, contactName != null)
+        // A code / UPI request / debit during a call with an unknown number: hide the code and warn full screen.
+        val decision = runCatching { guard?.check(body) }.getOrNull()
         val id = repo.insert(SmsMessageEntity(
             threadKey = key, address = address, body = body, box = SmsBox.INBOX, timestamp = timestamp,
             read = false, label = verdict.label, spamScore = verdict.score, spamReason = verdict.topReason, subId = subId,
+            guarded = decision != null,
         ))
         notify(key, contactName ?: address, verdict.label)
+        if (decision != null) guard?.raise(GuardAlert(decision, contactName ?: address, key, id, body, timestamp))
         return id
     }
 

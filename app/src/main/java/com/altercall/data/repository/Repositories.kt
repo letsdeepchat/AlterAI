@@ -89,4 +89,6 @@ class CallLogRepository(private val holder: DatabaseHolder) {
     suspend fun update(record: CallRecordEntity) = holder.db().calls().update(record)
     suspend fun appendTurn(turn: TranscriptTurnEntity) = holder.db().transcripts().insert(turn)
     suspend fun purgeOlderThan(cutoff: Long) = holder.db().calls().deleteOlderThan(cutoff)
+    suspend fun countFrom(e164: String) = holder.db().calls().countFrom(e164)
+    suspend fun spamFrom(e164: String) = holder.db().calls().spamFrom(e164)
 }

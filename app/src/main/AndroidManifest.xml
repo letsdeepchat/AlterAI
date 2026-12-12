@@ -43,6 +43,8 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- 1.0.9: "Report on Chakshu" opens the government's Sanchar Saathi app when it is installed. -->
+        <package android:name="com.dot.app.sancharsaathi" />
     </queries>
 
     <application
@@ -80,6 +82,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tel" />
             </intent-filter>
+            <!-- 1.0.9: share a suspicious text or link to Callion to check it (Check anything). -->
+            <intent-filter android:label="@string/check_with_callion">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
             <!-- ROLE_SMS: compose from other apps (SENDTO smsto: is the required one). -->
             <intent-filter>
                 <action android:name="android.intent.action.SENDTO" />
@@ -102,6 +110,17 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:taskAffinity="com.altercall.incall"
+            android:theme="@style/Theme.AlterCall" />
+
+        <!-- 1.0.9 Scam Guard: full-screen warning when a code arrives during a call with an unknown number. -->
+        <activity
+            android:name=".presentation.guard.ScamGuardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="com.altercall.guard"
             android:theme="@style/Theme.AlterCall" />
 
         <!-- Mode A: ROLE_CALL_SCREENING -->
