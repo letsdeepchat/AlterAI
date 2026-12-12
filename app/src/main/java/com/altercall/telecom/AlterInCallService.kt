@@ -47,6 +47,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -354,10 +355,12 @@ class AlterInCallService : InCallService() {
         val introduction = coordinator.lastIntroduction(signals.e164)
         s.info = CallerInfo.lines(nameFromNetwork = s.networkName != null, series = signals.series, introduction = introduction,
             helpline = VerifiedDirectory.helplineFor(s.number))
-        s.predicted = coordinator.predictIntent(signals)
+        // The intent badge reads texts and earlier calls; it runs alongside scoring so it adds no wait.
+        val predicting = async { coordinator.predictIntent(signals) }
 
         // Steps 2–3 · Switch and rules: the risk engine's verdict, routed by the global screening switch.
         val raw = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, null) }
+        s.predicted = predicting.await()
         val step = CallPipeline.route(raw?.verdict, settings.current().screeningOn)
         s.evaluated = raw?.routed(step)
         // The caller may have hung up while we were scoring: never ring or answer a call that is gone.

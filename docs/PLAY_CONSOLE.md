@@ -21,8 +21,10 @@ export ALTERCALL_KEYSTORE_PASSWORD='…'  ALTERCALL_KEY_PASSWORD='…'   # same 
 # -> app/build/outputs/bundle/release/app-release.aab
 ```
 
-* R8 is on. The models go in the `tts_assets` **install-time** asset pack, which Play installs
-  together with the app. The app itself never downloads anything and has no `INTERNET` permission.
+* R8 is on. The models go in the `tts_assets` **fast-follow** asset pack (1.2.0; install-time before). Play
+  installs the app first and downloads the pack right after, on its own. The Play Store app does that download;
+  Callion itself never downloads anything and has no `INTERNET` permission. Until the pack lands, the AI uses the
+  system voice.
 * Play splits the bundle per ABI, screen density and language. For a typical arm64 phone the
   download is about 220 MB: the voice pack is about 270 MB installed, the arm64 code split about 45 MB.
   Limits are 200 MB for the base module and 1.5 GB per asset pack, counted as compressed download.
@@ -56,7 +58,8 @@ with a Google-held app signing key, so testers never see the upload key.
 5. **Roll out** to internal testing. Play can review the SMS declaration before testers get the
    build; allow a few days for the first one.
 6. **Install:** Testers tab › "Copy link". Open it on the phone, signed in to a tester account,
-   tap *Accept invite*, then *Download it on Google Play*. Play installs the app and the voice pack together.
+   tap *Accept invite*, then *Download it on Google Play*. Play installs the app, then the voice pack straight after
+   (Shield › Offline readiness shows the download until it is done).
 7. **After install:** open Callion, tap *I understand, continue*, then on Shield tap *Set up* next
    to "Default Phone app" and "Default SMS app". The Offline readiness card's "Neural voice engine
    (Kokoro/Piper)" row shows "Kokoro-82M · ready" once the pack has been verified.
@@ -99,6 +102,7 @@ You still need these elsewhere in App content:
 | `USE_FULL_SCREEN_INTENT` | Yes | **Full-screen intent declaration → "Calling"**. Auto-granted only to calling apps on Android 14+ |
 | `FOREGROUND_SERVICE_PHONE_CALL` | Yes | **Foreground service declaration** (text below) |
 | `FOREGROUND_SERVICE_MICROPHONE` | Yes | **Foreground service declaration** (text below) |
+| `FOREGROUND_SERVICE_DATA_SYNC` (1.2.0) | Yes, **added by Google's Play asset delivery library** for its own `ExtractionForegroundService` (disabled until Play needs it) | If Play Console asks: **Foreground service declaration → dataSync** (text below) |
 | `RoleManager.ROLE_CALL_SCREENING` | Requested | None (no restricted permission) |
 | `RoleManager.ROLE_DIALER` | Requested | None, but the app must act as a real dialer: it handles `ACTION_DIAL` and has a full in-call UI |
 | `RoleManager.ROLE_SMS` | Requested | Covered by the SMS declaration. The app must be a complete SMS app: it handles `SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE` and `SENDTO` |
@@ -122,6 +126,20 @@ nothing is collected or shared by the app. What changed in the manifest:
 Reports to TRAI 1909, Chakshu and 1930 are made by the user: Callion fills in an SMS draft, copies details to the
 clipboard or opens the dialer, and the user sends them. That is user-initiated sharing with a destination the
 user picks, which the Data safety form does not count as the app sharing data.
+
+1.2.0 (call screen, sequential screening, copilot) adds:
+
+* **Google's Play asset delivery library** (`com.google.android.play:asset-delivery-ktx`), so the voice models can
+  be a fast-follow pack. It talks to the Play Store app on the phone over IPC to find the pack; it adds no
+  `INTERNET` permission (the manifest still strips it and CI checks the merged manifest). It does bring
+  `FOREGROUND_SERVICE_DATA_SYNC` (see the table) plus `WAKE_LOCK` and `RECEIVE_BOOT_COMPLETED` through WorkManager,
+  which the app already used. Check its entry in Google's Play SDK Index before you fill in Data safety; Callion
+  itself still collects and shares nothing.
+* a **Quick Settings tile** (`ScreeningTileService`, `BIND_QUICK_SETTINGS_TILE`) for the call-screening switch. No
+  declaration.
+* *Add to calendar* opens the calendar app's own new-event screen (`ACTION_INSERT`), and *Save to notes* opens
+  Android's share sheet. No calendar permission; nothing is written without the user saving it in that app.
+* call notes, stored in the encrypted calls database (schema 4). The privacy policy line is in section 4.
 
 1.1.0 (Smart inbox) adds no permission and no declaration, and the Data safety answers stay the same. Smart
 folders, the money inbox, bill reminders and auto-replies all work on the phone from messages Callion already stores.
@@ -194,6 +212,11 @@ reviewer sees in the video.
 Record a 30 to 60 second video: incoming unknown call → notification "AI screening …" → live
 transcript → "Take Over Call". Upload it with the declaration.
 
+> **dataSync (1.2.0, only if Play Console asks):** Callion's offline voice models are delivered as a Google Play
+> fast-follow asset pack. Google's Play asset delivery library declares a dataSync foreground service that the Play
+> Store can start to move that pack into the app's private storage after install or update. Callion's own code never
+> starts it, downloads nothing itself and has no internet permission.
+
 ## 3. Prominent disclosure: where it lives
 
 `presentation/ui/screens/DisclosureAndScaffold.kt › ProminentDisclosure`, gated in
@@ -224,12 +247,17 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
    them; deleted conversations stay in Messages › Recently deleted for 30 days, then are erased.
    Messaging groups (names and member numbers) stay in the encrypted messages database until the
    user deletes them.
-5. Sharing: none. There are no third-party SDKs, analytics, ads or crash reporting.
+5. Sharing: none. There are no analytics, ads or crash reporting. The only Google library is Play asset
+   delivery (1.2.0), which asks the Play Store app on the phone where the voice pack is.
 6. Deletion: Vault › Wipe everything, or uninstall the app.
 7. Smart inbox (1.1.0): folders, the Money screen (amounts, payees and balances read from bank and UPI texts) and
    bill reminders are worked out on the device from messages already stored there and are not saved anywhere else.
    Auto-reply rules and the time of the last automatic reply to each number are kept in the encrypted messages
    database. An auto-reply is an ordinary text sent from the user's number, only under a rule the user switched on.
+8. Call notes and summaries (1.2.0): notes the user types during a call are stored with that call in the encrypted
+   calls database. Call summaries and action items are worked out on the device from the note and the AI-screened
+   part of the call. They leave the phone only if the user taps Add to calendar or Save to notes, which hands them
+   to an app the user picks.
 
 ## 5. Pre-submission checklist
 
@@ -242,8 +270,9 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
 - [ ] Full-screen intent declaration is set to Calling.
 - [ ] Foreground service declarations for phoneCall and microphone, with the video.
 - [ ] Screenshots show the disclosure screen and the role-request flow.
-- [ ] Neural voice: ship the models as the `tts_assets` **install-time** asset pack in the AAB
-      (no runtime download). Base APK stays small; Play installs the pack with the app.
+- [ ] Neural voice: ship the models as the `tts_assets` **fast-follow** asset pack in the AAB. The app never
+      downloads anything; Play delivers the pack right after install. Check Shield shows the voice as on standby
+      once it has arrived.
 - [ ] Test on at least one Pixel and one Samsung device: Mode A block/silence; Mode B AI screening,
       including the acoustic-bridge limitation described in the README; SMS send/receive,
       delivery reports, notification reply, and switching back to another SMS app after
