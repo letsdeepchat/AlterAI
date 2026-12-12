@@ -63,9 +63,9 @@ fun main(args: Array<String>) {
         }.use { scene ->
             // Step the frame clock at 60 fps for 1.5 s so enter/selection animations settle.
             var t = 0L
-            while (t < 1_500_000_000L) { scene.render(t); t += 16_666_667L }
-            val img = scene.render(t)
-            val png = img.encodeToData(EncodedImageFormat.PNG)!!.bytes
+            // Each frame is a native Skia image (~13 MB); close it, or 90 frames a shot outgrow the container's memory.
+            while (t < 1_500_000_000L) { scene.render(t).close(); t += 16_666_667L }
+            val png = scene.render(t).use { it.encodeToData(EncodedImageFormat.PNG)!!.bytes }
             File(out, "$name.png").writeBytes(png)
             println("wrote $name.png")
         }
@@ -293,6 +293,36 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         InCallScreen(InCallUiState(label = "+91 80 4567 1200", number = "+91 80 4567 1200", phase = InCallPhase.RINGING, riskScore = 0.31,
             reason = "Caller ID not verified", gesture = com.altercall.domain.AnswerGesture.SWIPE,
             quickResponses = com.altercall.domain.QuickResponses.DEFAULTS), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    // ── 1.0.8: several calls, SIM choice, offline caller ID ──
+    "32_unknown_caller_id" to {
+        InCallScreen(InCallUiState(label = "RAHUL KUMAR", number = "+91 98450 77881", phase = InCallPhase.RINGING, riskScore = 0.12,
+            callerInfo = listOf("Name from your network", "Introduced as Rahul · Delivery on an earlier call")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "33_service_line" to {
+        InCallScreen(InCallUiState(label = "+91 1600 123 456", phase = InCallPhase.RINGING,
+            callerInfo = listOf("Bank, insurer or government service line (1600 series)")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "34_call_waiting" to {
+        InCallScreen(InCallUiState(label = "Priya Sharma", number = "+91 98111 22233", phase = InCallPhase.RINGING,
+            otherCalls = listOf(OtherCallUi("Mom", "On call")), waitingBehind = "Mom"), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "35_on_hold_swap" to {
+        InCallScreen(InCallUiState(label = "Priya Sharma", number = "+91 98111 22233", phase = InCallPhase.ACTIVE, elapsedLabel = "00:48",
+            otherCalls = listOf(OtherCallUi("Mom", "On hold")), canSwap = true, canMerge = true), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "36_conference" to {
+        InCallScreen(InCallUiState(label = "Conference call", phase = InCallPhase.ACTIVE, elapsedLabel = "03:10", canAddCall = true,
+            participants = listOf(ConferenceMemberUi(1, "Mom", true, true), ConferenceMemberUi(2, "Priya Sharma", true, true))),
+            {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "37_choose_sim" to {
+        InCallScreen(InCallUiState(label = "Arjun Mehta", number = "+91 98765 40021", phase = InCallPhase.DIALING,
+            sims = listOf(SimOptionUi("1", "SIM 1 · Jio 4G"), SimOptionUi("2", "SIM 2 · airtel"))), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "38_one_call_add" to {
+        InCallScreen(InCallUiState(label = "Mom", number = "+91 98765 43210", phase = InCallPhase.ACTIVE, elapsedLabel = "01:05", canAddCall = true),
+            {}, {}, {}, {}, {}, {}, {}, {})
     },
 )
 

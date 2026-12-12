@@ -71,6 +71,12 @@ class InCallActivity : ComponentActivity() {
                     onAnswer = vm::answer, onDecline = vm::decline, onHangUp = vm::hangUp, onTakeOver = vm::takeOver,
                     onMute = vm::mute, onSpeaker = vm::speaker, onHold = vm::hold, onKeypad = {},
                     onReply = { vm.reply(it) }, onDtmf = { vm.dtmf(it) },
+                    onSwap = { vm.swap() }, onMerge = { vm.merge() },
+                    // Add call: our own keypad; placing the call there holds this one and brings this screen back.
+                    onAddCall = { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL).setPackage(packageName)) } },
+                    onAnswerWaiting = { vm.answerWaiting(it) },
+                    onSeparate = { vm.separate(it) }, onEndParticipant = { vm.endParticipant(it) },
+                    onSelectSim = { vm.selectSim(it) },
                 )
             }
         }

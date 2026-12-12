@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import androidx.annotation.ChecksSdkIntAtLeast
 import com.altercall.R
 import com.altercall.presentation.MainActivity
 import com.altercall.presentation.call.InCallActivity
@@ -39,20 +40,19 @@ class CallNotifications(private val context: Context) {
 
     /** Silent "AI is talking to an unknown caller" notification shown while screening (Mode B). */
     fun screening(callerLabel: String, statusLine: String, callKey: Long): Notification {
+        val name = callerName(callerLabel)
         val content = activityPI(0, Intent(context, InCallActivity::class.java))
         val takeOver = actionPI(CallActionReceiver.ACTION_TAKE_OVER, 1, callKey)
         val hangUp = actionPI(CallActionReceiver.ACTION_HANG_UP, 2, callKey)
         val b = Notification.Builder(context, CH_SCREENING)
             .setSmallIcon(R.drawable.ic_stat_shield)
-            .setContentTitle("AI screening $callerLabel")
+            .setContentTitle("AI screening $name")
             .setContentText(statusLine)
             .setContentIntent(content)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
             .setOnlyAlertOnce(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            b.setStyle(Notification.CallStyle.forScreeningCall(person(callerLabel), hangUp, takeOver))
-        } else {
+        if (!callStyle(b) { Notification.CallStyle.forScreeningCall(person(name), hangUp, takeOver) }) {
             b.addAction(Notification.Action.Builder(null, context.getString(R.string.action_take_over), takeOver).build())
             b.addAction(Notification.Action.Builder(null, context.getString(R.string.action_hang_up), hangUp).build())
         }
@@ -61,6 +61,7 @@ class CallNotifications(private val context: Context) {
 
     /** Full-screen incoming / escalated call. setFullScreenIntent launches InCallActivity over the lock screen. */
     fun incoming(callerLabel: String, subtitle: String, escalated: Boolean, callKey: Long): Notification {
+        val name = callerName(callerLabel)
         val fullScreen = activityPI(3, Intent(context, InCallActivity::class.java))
         // Answer opens the in-call screen and answers from there (a broadcast can't open an activity
         // on Android 12+, so answering from the shade used to leave the user with no call screen).
@@ -68,15 +69,13 @@ class CallNotifications(private val context: Context) {
         val decline = actionPI(if (escalated) CallActionReceiver.ACTION_HANG_UP else CallActionReceiver.ACTION_DECLINE, 5, callKey)
         val b = Notification.Builder(context, CH_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_shield)
-            .setContentTitle(callerLabel)
+            .setContentTitle(name)
             .setContentText(subtitle)
             .setCategory(Notification.CATEGORY_CALL)
             .setFullScreenIntent(fullScreen, true)
             .setContentIntent(fullScreen)
             .setOngoing(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            b.setStyle(Notification.CallStyle.forIncomingCall(person(callerLabel), decline, answer))
-        } else {
+        if (!callStyle(b) { Notification.CallStyle.forIncomingCall(person(name), decline, answer) }) {
             b.addAction(Notification.Action.Builder(null, context.getString(R.string.action_answer), answer).build())
             b.addAction(Notification.Action.Builder(null, context.getString(R.string.action_decline), decline).build())
         }
@@ -84,11 +83,12 @@ class CallNotifications(private val context: Context) {
     }
 
     fun ongoing(callerLabel: String, callKey: Long): Notification {
+        val name = callerName(callerLabel)
         val content = activityPI(6, Intent(context, InCallActivity::class.java))
         val hangUp = actionPI(CallActionReceiver.ACTION_HANG_UP, 7, callKey)
         val b = Notification.Builder(context, CH_SCREENING)
             .setSmallIcon(R.drawable.ic_stat_shield)
-            .setContentTitle(callerLabel)
+            .setContentTitle(name)
             .setContentIntent(content)
             // Android 12+ refuses a CallStyle notification that is neither a foreground service's nor
             // carries a full-screen intent, and the refusal is an exception thrown into the caller.
@@ -98,7 +98,9 @@ class CallNotifications(private val context: Context) {
             .setFullScreenIntent(content, false)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setStyle(Notification.CallStyle.forOngoingCall(person(callerLabel), hangUp))
+        if (!callStyle(b) { Notification.CallStyle.forOngoingCall(person(name), hangUp) }) {
+            b.addAction(Notification.Action.Builder(null, context.getString(R.string.action_hang_up), hangUp).build())
+        }
         return b.build()
     }
 
@@ -165,6 +167,21 @@ class CallNotifications(private val context: Context) {
 
     private fun person(name: String) = Person.Builder().setName(name).setImportant(true).build()
 
+    /**
+     * Applies a CallStyle on Android 12+. Building one throws when Android dislikes an argument (1.0.6 crashed on an
+     * empty caller name), so a refusal falls back to plain buttons instead of taking the in-call service down.
+     * Returns false when the caller should add plain buttons. [style] only runs on API 31+, which the annotation tells lint.
+     */
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S, lambda = 1)
+    private inline fun callStyle(b: Notification.Builder, style: () -> Notification.Style): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        return try {
+            b.setStyle(style()); true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "CallStyle refused, using plain buttons: ${e.message}"); false
+        }
+    }
+
     private fun activityPI(rc: Int, intent: Intent) = PendingIntent.getActivity(
         context, rc, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -195,5 +212,9 @@ class CallNotifications(private val context: Context) {
         const val CH_SUMMARY = "summary"
         const val ID_CALL = 42
         private const val TAG = "CallNotifications"
+        const val UNKNOWN_CALLER = "Unknown caller"
+
+        /** What a call notification calls the other party: never blank, because CallStyle refuses a nameless Person. */
+        fun callerName(label: String?): String = label?.trim().orEmpty().ifEmpty { UNKNOWN_CALLER }
     }
 }

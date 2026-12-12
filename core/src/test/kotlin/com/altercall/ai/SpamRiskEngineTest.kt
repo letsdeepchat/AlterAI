@@ -49,6 +49,28 @@ class SpamRiskEngineTest {
         assertThat(v.score).isEqualTo(1.0)
     }
 
+    @Test fun `1600 service lines ring through every rule, model and sensitivity`() {
+        // TRAI: 1600-series service and transactional calls must not be tagged, blocked or filtered.
+        val rules = RuleSnapshot.of(listOf(ScreeningRule(type = RuleType.PREFIX_BLOCK, pattern = "+91160")))
+        for (sensitivity in Sensitivity.entries) {
+            val v = engine { 0.99 }.evaluate(signals("+911600123456"), rules, cfg.copy(sensitivity = sensitivity))
+            assertThat(v.decision).isEqualTo(ScreeningDecision.ALLOW)
+            assertThat(v.contributions.single().source).isEqualTo(SignalSource.NUMBER_SERIES)
+        }
+    }
+
+    @Test fun `blocking one exact 1600 number is still the user's choice`() {
+        val rules = RuleSnapshot.of(listOf(ScreeningRule(type = RuleType.BLOCK, pattern = "+911600123456")))
+        assertThat(engine().evaluate(signals("+911600123456"), rules, cfg).decision).isEqualTo(ScreeningDecision.BLOCK)
+    }
+
+    @Test fun `140 promotional series raises the risk`() {
+        val plain = engine().evaluate(signals("+919876543210"), noRules, cfg).score
+        val promo = engine().evaluate(signals("+911401234567"), noRules, cfg)
+        assertThat(promo.score).isGreaterThan(plain)
+        assertThat(promo.contributions.map { it.source }).contains(SignalSource.NUMBER_SERIES)
+    }
+
     @Test fun `prefix block uses longest match and longer allow prefix overrides`() {
         val rules = RuleSnapshot.of(listOf(
             ScreeningRule(type = RuleType.PREFIX_BLOCK, pattern = "+91140"),

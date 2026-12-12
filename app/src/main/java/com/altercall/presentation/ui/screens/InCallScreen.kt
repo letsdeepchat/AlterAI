@@ -18,6 +18,11 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +38,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.PhoneForwarded
+import androidx.compose.material.icons.filled.SwapCalls
+import androidx.compose.material.icons.filled.CallMerge
+import androidx.compose.material.icons.filled.AddIcCall
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Mic
@@ -84,6 +94,14 @@ fun InCallScreen(
     /** Decline and text the caller one of the quick responses. */
     onReply: (String) -> Unit = {},
     onDtmf: (Char) -> Unit = {},
+    onSwap: () -> Unit = {},
+    onMerge: () -> Unit = {},
+    onAddCall: () -> Unit = {},
+    /** Answer the waiting call; true hangs up the current call first, false holds it. */
+    onAnswerWaiting: (Boolean) -> Unit = {},
+    onSeparate: (Long) -> Unit = {},
+    onEndParticipant: (Long) -> Unit = {},
+    onSelectSim: (String) -> Unit = {},
 ) {
     var showReplies by remember { mutableStateOf(false) }
     var showKeypad by remember { mutableStateOf(false) }
@@ -96,10 +114,13 @@ fun InCallScreen(
     Surface(Modifier.fillMaxSize(), color = AlterColors.Background, contentColor = AlterColors.TextPrimary) {
     Column(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.22f), AlterColors.Background, AlterColors.Background)))
+            // Keep the held-call bar and the End button clear of the status bar, camera cutout and gesture bar.
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
             .padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(24.dp))
+        state.otherCalls.forEach { OtherCallBar(it, canSwap = state.canSwap, onSwap = onSwap) }
+        Spacer(Modifier.height(if (state.otherCalls.isEmpty()) 24.dp else 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (state.phase == InCallPhase.AI_SCREENING || state.phase == InCallPhase.RINGING) { PulsingDot(accent); Spacer(Modifier.width(8.dp)) }
             Text(phaseTitle(state.phase), color = accent, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, fontSize = 13.sp)
@@ -112,6 +133,9 @@ fun InCallScreen(
         Text(state.label, style = MaterialTheme.typography.headlineMedium, maxLines = 1)
         if (state.number != null && state.number != state.label) Text(state.number, color = AlterColors.TextSecondary)
         if (state.elapsedLabel.isNotEmpty()) Text(state.elapsedLabel, color = AlterColors.TextSecondary, fontSize = 14.sp)
+        if (state.showSpamId) state.callerInfo.forEach {
+            Text(it, color = AlterColors.Sky, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.showSpamId) state.riskScore?.let { RiskBadge(it) }
@@ -142,6 +166,14 @@ fun InCallScreen(
                     }
                 }
             }
+        } else if (state.sims.isNotEmpty() && state.phase == InCallPhase.DIALING) {
+            Spacer(Modifier.height(18.dp))
+            SimChooser(state.sims, onSelectSim)
+            Spacer(Modifier.weight(1f))
+        } else if (state.participants.isNotEmpty() && !showKeypad) {
+            Spacer(Modifier.height(14.dp))
+            // The card hugs its rows; with a long list it fills the free space and scrolls.
+            Box(Modifier.weight(1f).fillMaxWidth()) { ConferenceMembers(state.participants, onSeparate, onEndParticipant, Modifier) }
         } else if (showKeypad && (state.phase == InCallPhase.ACTIVE || state.phase == InCallPhase.HOLDING)) {
             Spacer(Modifier.weight(1f))
             InCallKeypad(onDtmf)
@@ -168,7 +200,15 @@ fun InCallScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                if (state.gesture == AnswerGesture.SWIPE) SwipeToAnswer(onAnswer, onDecline)
+                if (state.waitingBehind != null) {
+                    Text("You're on a call with ${state.waitingBehind}", color = AlterColors.TextSecondary, fontSize = 13.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RoundAction(Icons.Filled.CallEnd, "Decline", AlterColors.Crimson, onDecline)
+                        RoundAction(Icons.Filled.PhoneForwarded, "End & answer", AlterColors.Amber) { onAnswerWaiting(true) }
+                        RoundAction(Icons.Filled.Call, "Hold & answer", AlterColors.Emerald) { onAnswerWaiting(false) }
+                    }
+                } else if (state.gesture == AnswerGesture.SWIPE) SwipeToAnswer(onAnswer, onDecline)
                 else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     RoundAction(Icons.Filled.CallEnd, "Decline", AlterColors.Crimson, onDecline)
                     RoundAction(Icons.Filled.Call, "Answer", AlterColors.Emerald, onAnswer)
@@ -192,12 +232,77 @@ fun InCallScreen(
                     ToggleAction(Icons.Filled.VolumeUp, "Speaker", state.speaker, onSpeaker)
                     ToggleAction(Icons.Filled.Pause, "Hold", state.phase == InCallPhase.HOLDING, onHold)
                 }
+                // Swap lives on the held-call bar above, next to the call it brings back.
+                if (state.canAddCall || state.canMerge) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        if (state.canAddCall) ToggleAction(Icons.Filled.AddIcCall, "Add call", false, onAddCall)
+                        if (state.canMerge) ToggleAction(Icons.Filled.CallMerge, "Merge", false, onMerge)
+                    }
+                }
                 Spacer(Modifier.height(20.dp))
                 RoundAction(Icons.Filled.CallEnd, "End", AlterColors.Crimson, onHangUp)
             }
         }
         Spacer(Modifier.height(12.dp))
     }
+    }
+}
+
+/** "On hold · Mom   Swap": the other call while you talk on this one. */
+@Composable
+private fun OtherCallBar(call: com.altercall.presentation.ui.model.OtherCallUi, canSwap: Boolean, onSwap: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(16.dp)).background(AlterColors.Card)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Pause, null, tint = AlterColors.Amber, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(call.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(call.status, color = AlterColors.TextSecondary, fontSize = 12.sp)
+        }
+        if (canSwap) TextButton(onClick = onSwap) {
+            Icon(Icons.Filled.SwapCalls, null, tint = AlterColors.Emerald); Spacer(Modifier.width(6.dp))
+            Text("Swap", color = AlterColors.Emerald, maxLines = 1)
+        }
+    }
+}
+
+/** Dual-SIM "Ask every time": the call waits here until a SIM is picked. */
+@Composable
+private fun SimChooser(sims: List<com.altercall.presentation.ui.model.SimOptionUi>, onSelect: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlterColors.Card).padding(14.dp)) {
+        Text("Call using", color = AlterColors.TextSecondary, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        sims.forEach { sim ->
+            Button(
+                onClick = { onSelect(sim.id) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AlterColors.CardHigh, contentColor = AlterColors.TextPrimary),
+                shape = RoundedCornerShape(14.dp),
+            ) { Icon(Icons.Filled.SimCard, null, tint = AlterColors.Emerald); Spacer(Modifier.width(10.dp)); Text(sim.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/** People in the conference, each with Private (split off) and End when the network allows it. */
+@Composable
+private fun ConferenceMembers(
+    members: List<com.altercall.presentation.ui.model.ConferenceMemberUi>,
+    onSeparate: (Long) -> Unit, onEnd: (Long) -> Unit, modifier: Modifier,
+) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlterColors.Card).padding(12.dp)) {
+        Text("In this call · ${members.size}", color = AlterColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        LazyColumn {
+            items(members, key = { it.key }) { m ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.label, Modifier.weight(1f).padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (m.canSeparate) TextButton(onClick = { onSeparate(m.key) }) { Text("Private", color = AlterColors.Sky, maxLines = 1) }
+                    if (m.canEnd) TextButton(onClick = { onEnd(m.key) }) { Text("End", color = AlterColors.Crimson, maxLines = 1) }
+                }
+            }
+        }
     }
 }
 
@@ -213,7 +318,7 @@ private fun phaseTitle(p: InCallPhase) = when (p) {
 
 @Composable
 private fun RoundAction(icon: ImageVector, label: String, color: Color, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(68.dp).clip(CircleShape).background(color).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(icon, label, tint = Color.White, modifier = Modifier.size(30.dp))
         }

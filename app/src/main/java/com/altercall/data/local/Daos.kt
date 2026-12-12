@@ -23,6 +23,10 @@ interface CallRecordDao {
 
     @Query("SELECT COUNT(*) FROM call_records") fun observeCount(): Flow<Int>
 
+    /** The newest call from [e164] where the caller told the AI screener who they are. */
+    @Query("SELECT * FROM call_records WHERE e164 = :e164 AND callerStatedName IS NOT NULL AND TRIM(callerStatedName) != '' ORDER BY startedAt DESC LIMIT 1")
+    suspend fun lastIntroduction(e164: String): CallRecordEntity?
+
     @Query("SELECT * FROM call_records WHERE decision = :decision ORDER BY startedAt DESC LIMIT :limit")
     fun observeByDecision(decision: ScreeningDecision, limit: Int = 500): Flow<List<CallRecordEntity>>
 

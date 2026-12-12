@@ -85,6 +85,7 @@ class CallLogRepository(private val holder: DatabaseHolder) {
 
     suspend fun insert(record: CallRecordEntity): Long = holder.db().calls().insert(record)
     suspend fun get(id: Long) = holder.db().calls().get(id)
+    suspend fun lastIntroduction(e164: String) = holder.db().calls().lastIntroduction(e164)
     suspend fun update(record: CallRecordEntity) = holder.db().calls().update(record)
     suspend fun appendTurn(turn: TranscriptTurnEntity) = holder.db().transcripts().insert(turn)
     suspend fun purgeOlderThan(cutoff: Long) = holder.db().calls().deleteOlderThan(cutoff)

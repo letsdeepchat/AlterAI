@@ -15,10 +15,10 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [CallRecordEntity::class, ScreeningRuleEntity::class, TranscriptTurnEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
     // 1 → 2 (1.0.6): call_records.direction. Generated from schemas/…/1.json and 2.json.
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class AlterCallDatabase : RoomDatabase() {
     abstract fun calls(): CallRecordDao
