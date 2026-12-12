@@ -52,7 +52,8 @@ class ShieldViewModel @Inject constructor(
 
     private val counts = combine(
         calls.blockedSince(startOfDay), calls.screenedSince(startOfDay), calls.totalSince(startOfDay), sms.observeSpamSince(startOfDay),
-    ) { b, s, t, x -> listOf(b, s, t, x) }
+        sms.observeReportCount(),
+    ) { b, s, t, x, r -> listOf(b, s, t, x, r) }
 
     /** Static checks (TTS voice, STT, LiteRT, DB) + the live neural-engine status. */
     private val readinessLive = combine(readinessState, neural.status) { rd, n ->
@@ -68,6 +69,7 @@ class ShieldViewModel @Inject constructor(
             blockedToday = c[0], screenedToday = c[1], totalToday = c[2],
             micGranted = p.mic, contactsGranted = p.contacts,
             smsRoleHeld = r.sms, smsRoleAvailable = r.smsAvail, spamTextsToday = c[3],
+            otpGuard = st.otpGuard, reportsMade = c[4],
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShieldUiState())
 
@@ -75,6 +77,7 @@ class ShieldViewModel @Inject constructor(
 
     fun setAiEnabled(v: Boolean) = viewModelScope.launch { settings.setAiEnabled(v) }
     fun setSensitivity(s: Sensitivity) = viewModelScope.launch { settings.setSensitivity(s) }
+    fun setOtpGuard(v: Boolean) = viewModelScope.launch { settings.setOtpGuard(v) }
 
     /** Called on ON_RESUME: role / permission changes happen in system UI (role sheet or Settings › Default apps). */
     fun refresh(micGranted: Boolean, contactsGranted: Boolean) {

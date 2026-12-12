@@ -110,9 +110,12 @@ object AppModule {
     // ── Messages (ROLE_SMS) ──
     @Provides @Singleton fun smsRepository(h: DatabaseHolder, cc: CountryCodeProvider) = SmsRepository(h, cc)
     @Provides @Singleton fun smsNotifications(@ApplicationContext c: Context) = SmsNotifications(c)
+    @Provides @Singleton fun scamGuard(@ApplicationContext c: Context, calls: CallManager, s: SettingsRepository, rules: RuleRepository, cc: CountryCodeProvider) =
+        com.altercall.guard.ScamGuard(c, calls, s, rules, cc)
     @Provides @Singleton fun smsIngest(
         r: SmsRepository, c: ContactsLookup, rules: RuleRepository, s: SettingsRepository, cc: CountryCodeProvider, n: SmsNotifications,
-    ) = SmsIngest(r, c, rules, s, cc, n)
+        g: com.altercall.guard.ScamGuard,
+    ) = SmsIngest(r, c, rules, s, cc, n, g)
     @Provides @Singleton fun smsSender(@ApplicationContext c: Context, r: SmsRepository, k: ContactsLookup, n: SmsNotifications) = SmsSender(c, r, k, n)
     @Provides @Singleton fun smsBridge(@ApplicationContext c: Context, r: SmsRepository, i: SmsIngest, k: ContactsLookup) = SmsProviderBridge(c, r, i, k)
     @Provides @Singleton fun mapper(cc: CountryCodeProvider) = CallSignalsMapper(cc)

@@ -49,6 +49,8 @@ data class ShieldUiState(
     val smsRoleHeld: Boolean = false,
     val smsRoleAvailable: Boolean = true,
     val spamTextsToday: Int = 0,
+    val otpGuard: Boolean = true,
+    val reportsMade: Int = 0,
 ) {
     val protectionLevel: String get() = when {
         !aiEnabled -> "Paused"
@@ -112,6 +114,8 @@ data class ActivityUiState(
     /** Settings › Caller ID & spam › See caller and spam ID. */
     val showSpamId: Boolean = true,
     val missedCount: Int = 0,
+    /** Explainable risk for the expanded call (Scam Guard). Null for outgoing calls. */
+    val risk: com.altercall.ai.guard.RiskExplanation? = null,
 )
 
 data class ContactUi(val id: Long, val name: String, val number: String, val photoUri: String? = null)
@@ -250,6 +254,10 @@ data class InCallUiState(
     val waitingBehind: String? = null,
     /** Dual-SIM "Ask every time": pick the SIM to place this call from. */
     val sims: List<SimOptionUi> = emptyList(),
+    /** Scam Guard: live explainable risk while the AI screens this caller. */
+    val risk: com.altercall.ai.guard.RiskExplanation? = null,
+    /** Scam Guard is watching for OTP / UPI texts during this call with an unknown number. */
+    val guardWatching: Boolean = false,
 )
 
 data class OtherCallUi(val label: String, val status: String)
@@ -303,6 +311,8 @@ data class MessageUi(
     val outgoing: Boolean,
     val status: MessageStatusUi,
     val dayLabel: String? = null,
+    /** 1.0.9: the code in [body] is hidden by the OTP-on-call guard until the user reveals it. */
+    val guarded: Boolean = false,
 )
 
 enum class ScheduleOption(val label: String) { IN_1_HOUR("In 1 hour"), TONIGHT("Tonight, 8:00 PM"), TOMORROW_MORNING("Tomorrow, 9:00 AM"), CUSTOM("Pick date & time…") }
@@ -324,4 +334,10 @@ data class ThreadUiState(
     val draft: String = "",
     /** New message: recipients added as chips (bulk send goes to each separately). */
     val recipients: List<ContactUi> = emptyList(),
+    /** 1.0.9 Explainable Risk Index for the latest incoming message; null when there's nothing to explain. */
+    val risk: com.altercall.ai.guard.RiskExplanation? = null,
+    /** 1.0.9: the sender ID is a registered header of a known organisation ("HDFC Bank"). */
+    val knownSender: String? = null,
+    /** Reports made from Callion so far (shown in the report sheet). */
+    val reportsMade: Int = 0,
 )

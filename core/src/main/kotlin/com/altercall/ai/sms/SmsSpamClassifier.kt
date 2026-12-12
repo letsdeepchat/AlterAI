@@ -24,6 +24,8 @@ data class SmsSignals(
     /** The user has written to this thread before: a real conversation, never auto-spam. */
     val userHasReplied: Boolean = false,
     val rule: SmsRuleVerdict = SmsRuleVerdict.NONE,
+    /** Text pasted into Check anything: there is no sender, so sender evidence is skipped. */
+    val pasted: Boolean = false,
 )
 
 data class SmsVerdict(val label: SmsLabel, val score: Double, val reasons: List<String>) {
@@ -103,7 +105,7 @@ class SmsSpamClassifier {
         if (promos.size >= 3) ev += 0.8 to "Reads like an advertisement (${promos.size} sales phrases)"
         if (optOut) ev += 1.5 to "Marketing opt-out line (STOP / unsubscribe)"
         if (CAPS_RATIO(s.body) > 0.45 && s.body.length > 20) ev += 0.5 to "Shouting (mostly capitals)"
-        when (kind) {
+        if (!s.pasted) when (kind) {
             SenderKind.CONTACT -> ev += -4.0 to "Sender is in your contacts"
             SenderKind.EMAIL -> ev += 1.2 to "Sent from an e-mail gateway"
             SenderKind.PHONE_NUMBER -> {

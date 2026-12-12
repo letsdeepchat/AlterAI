@@ -12,6 +12,10 @@ import com.altercall.data.local.CallRecordEntity
 import com.altercall.data.prefs.SettingsRepository
 import com.altercall.data.repository.CallLogRepository
 import com.altercall.data.repository.RuleRepository
+import com.altercall.data.repository.SmsRepository
+import com.altercall.ai.guard.ReportMedium
+import com.altercall.ai.guard.ReportTarget
+import com.altercall.ai.guard.RiskExplainer
 import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.RuleType
@@ -49,6 +53,7 @@ class ActivityViewModel @Inject constructor(
     private val rules: RuleRepository,
     private val settings: SettingsRepository,
     private val voices: VoiceOutputFactory,
+    private val sms: SmsRepository,
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(ActivityFilterUi.ALL)
@@ -76,9 +81,15 @@ class ActivityViewModel @Inject constructor(
         combine(filter, query, playing) { f, q, p -> Triple(f, q, p) }, combine(items, all) { i, a -> i to a }, expanded, transcript,
         combine(settings.settings, unlocked) { s, u -> (s.biometricLock && !u) to s.showSpamId },
     ) { (f, q, p), (i, a), e, t, (locked, showSpam) ->
+        val open = e?.let { id -> a.firstOrNull { it.id == id } }
+        val risk = open?.takeIf { it.direction != CallDirection.OUTGOING }?.let { c ->
+            // A locked vault hides the transcript, so the risk then explains only what's on the row.
+            val callerTurns = if (locked) emptyList() else t.filter { it.speaker == Speaker.CALLER }.map { it.text }
+            RiskExplainer.forCall(c.riskScore, listOf(c.reason).filter { it.isNotBlank() }, callerTurns, trusted = c.isContact)
+        }
         ActivityUiState(
             filter = f, items = i, expandedId = e, transcript = if (locked) emptyList() else t, vaultLocked = locked, query = q,
-            playingId = p, showSpamId = showSpam,
+            playingId = p, showSpamId = showSpam, risk = risk,
             missedCount = a.count { it.outcome == CallOutcome.MISSED && it.direction != CallDirection.OUTGOING && isToday(it.startedAt) },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityUiState())
@@ -89,6 +100,10 @@ class ActivityViewModel @Inject constructor(
     fun markUnlocked() { unlocked.value = true }
     fun allow(item: CallItemUi) = item.number?.let { n ->
         viewModelScope.launch { rules.remove(RuleType.BLOCK, n); rules.add(RuleType.ALLOW, n, "Allowed from call history"); _events.send("$n will always ring") }
+    }
+    /** Logged only on this phone, so Shield can show how many scams were reported. */
+    fun logReport(target: ReportTarget, item: CallItemUi) = item.number?.let { n ->
+        viewModelScope.launch { sms.logReport(target.name, ReportMedium.CALL.name, n) }
     }
     fun block(item: CallItemUi) = item.number?.let { n ->
         viewModelScope.launch { rules.remove(RuleType.ALLOW, n); rules.add(RuleType.BLOCK, n, "Blocked from call history"); _events.send("$n is blocked for calls and texts") }

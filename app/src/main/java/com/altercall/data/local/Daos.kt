@@ -41,6 +41,9 @@ interface CallRecordDao {
 
     @Query("SELECT COUNT(*) FROM call_records WHERE startedAt >= :since") fun observeTotalSince(since: Long): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM call_records WHERE e164 = :e164") suspend fun countFrom(e164: String): Int
+    @Query("SELECT COUNT(*) FROM call_records WHERE e164 = :e164 AND outcome IN ('BLOCKED','AI_REJECTED')") suspend fun spamFrom(e164: String): Int
+
     @Query("DELETE FROM call_records WHERE startedAt < :cutoff") suspend fun deleteOlderThan(cutoff: Long): Int
     @Query("DELETE FROM call_records") suspend fun deleteAll()
 }

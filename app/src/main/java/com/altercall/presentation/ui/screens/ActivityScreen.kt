@@ -65,6 +65,7 @@ import com.altercall.presentation.ui.model.ActivityUiState
 import com.altercall.presentation.ui.model.CallItemUi
 import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.isSpamOutcome
+import com.altercall.ai.guard.RiskLevel
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.largeFont
 
@@ -200,6 +201,11 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
                 item.summary?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+                }
+                val risk = state.risk
+                if (state.showSpamId && risk != null && (risk.level >= RiskLevel.LOW || isSpamOutcome(item.outcome))) {
+                    Spacer(Modifier.height(8.dp))
+                    RiskCard(risk, onReport = { actions.onReport(item) }.takeIf { item.number != null })
                 }
                 if (recording) {
                     Spacer(Modifier.height(8.dp))

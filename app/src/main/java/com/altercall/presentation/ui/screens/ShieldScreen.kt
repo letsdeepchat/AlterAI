@@ -66,6 +66,9 @@ fun ShieldScreen(
     onOpenSimulator: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
     onSensitivity: (Sensitivity) -> Unit = {},
+    onToggleOtpGuard: (Boolean) -> Unit = {},
+    onCheck: () -> Unit = {},
+    onHelplines: () -> Unit = {},
 ) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -78,6 +81,7 @@ fun ShieldScreen(
             }
         }
         item { MasterToggle(state, onToggleAi) }
+        item { ScamGuardCard(state.otpGuard, state.reportsMade, onToggleOtpGuard, onCheck, onHelplines) }
         item {
             SectionCard(title = "Sensitivity") {
                 SegmentedControl(

@@ -51,6 +51,12 @@ class InCallViewModel @Inject constructor(
             muted = c.muted, speaker = c.speaker, riskScore = c.riskScore, reason = c.reason,
             summary = c.summary ?: live?.summary,
             live = live?.takeIf { c.state == CallUiState.AI_SCREENING || c.state == CallUiState.AI_ESCALATED },
+            risk = live?.takeIf { c.state == CallUiState.AI_SCREENING || c.state == CallUiState.AI_ESCALATED }
+                ?.turns?.filter { it.speaker == com.altercall.domain.Speaker.CALLER }?.map { it.text }?.takeIf { it.isNotEmpty() }
+                ?.let { turns -> com.altercall.ai.guard.RiskExplainer.forCall(c.riskScore ?: 0.0, listOfNotNull(c.reason), turns, live = true, trusted = c.known) },
+            // Not on a call to an official helpline: Scam Guard doesn't act there (bank IVRs send OTPs).
+            guardWatching = st.otpGuard && !c.known && c.state == CallUiState.ACTIVE &&
+                com.altercall.ai.guard.VerifiedDirectory.helplineFor(c.number) == null,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), InCallUiState())
 

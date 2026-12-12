@@ -20,6 +20,7 @@
     <string name="channel_spam_messages">Filtered spam texts</string>
     <string name="channel_spam_messages_desc">Silent summary of texts the on-device filter moved to Spam.</string>
     <string name="channel_send_status">Sending problems</string>
+    <string name="check_with_callion">Check with Callion</string>
     <string name="biometric_title">Unlock transcript vault</string>
     <string name="biometric_subtitle">Transcripts are encrypted on this device</string>
 </resources>

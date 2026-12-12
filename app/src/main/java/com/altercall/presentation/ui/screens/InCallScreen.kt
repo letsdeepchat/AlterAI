@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -138,12 +139,22 @@ fun InCallScreen(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.showSpamId) state.riskScore?.let { RiskBadge(it) }
+            // Once the caller has spoken, the explained risk card below replaces the pre-answer score.
+            if (state.showSpamId && (state.risk == null || state.risk.level < com.altercall.ai.guard.RiskLevel.MEDIUM)) state.riskScore?.let { RiskBadge(it) }
             state.live?.intent?.let { IntentChip(it.intent) }
         }
         if (state.showSpamId && state.phase == InCallPhase.RINGING && (state.riskScore ?: 0.0) >= 0.35 && state.reason != null) {
             Spacer(Modifier.height(6.dp))
             Text(state.reason, color = AlterColors.Amber, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+        if (state.guardWatching) {
+            Spacer(Modifier.height(6.dp))
+            Pill("Scam Guard: never share an OTP on a call", AlterColors.Emerald, icon = Icons.Filled.Shield)
+        }
+        val risk = state.risk
+        if (state.showSpamId && risk != null && risk.level >= com.altercall.ai.guard.RiskLevel.MEDIUM) {
+            Spacer(Modifier.height(10.dp))
+            RiskCard(risk, slim = true)
         }
 
         // Live transcript (AI vs caller)

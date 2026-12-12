@@ -72,6 +72,15 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     )
     suspend fun deleteGroup(id: Long) = dao().deleteGroup(id)
 
+    // ── Scam Guard (1.0.9) ──
+    suspend fun unguard(id: Long) = dao().unguard(id)
+    suspend fun logReport(target: String, medium: String, subject: String) =
+        dao().insertReport(com.altercall.data.local.ScamReportEntity(target = target, medium = medium, subject = subject.trim(), createdAt = System.currentTimeMillis()))
+    fun observeReportCount(): Flow<Int> = dbFlow { it.sms().observeReportCount() }
+    suspend fun reportsFor(subject: String) = dao().reportsFor(subject.trim())
+    suspend fun inboundCount(key: String) = dao().inboundCount(key)
+    suspend fun spamCount(key: String) = dao().spamCount(key)
+
     companion object {
         const val TRASH_DAYS = 30
 

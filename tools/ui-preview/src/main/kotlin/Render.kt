@@ -324,6 +324,84 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         InCallScreen(InCallUiState(label = "Mom", number = "+91 98765 43210", phase = InCallPhase.ACTIVE, elapsedLabel = "01:05", canAddCall = true),
             {}, {}, {}, {}, {}, {}, {}, {})
     },
+    // ── 1.0.9: Scam Guard ──
+    "39_scam_guard_otp" to {
+        val body = "123456 is your OTP for a transaction of Rs 49,999 at PAYU. Do not share it with anyone. -HDFC Bank"
+        val d = com.altercall.ai.guard.OtpGuard.decide(body, com.altercall.ai.guard.CallContext(onCall = true, endedAgoMs = 0, callerKnown = false,
+            callerLabel = "+91 98301 22110", callerNumber = "+919830122110", outgoing = false))!!
+        ScamGuardScreen(ScamGuardUi(d.kind, d.title, d.advice, d.maskedBody, sender = "AX-HDFCBK", callerLabel = d.callerLabel, live = d.live), ScamGuardActions())
+    },
+    "40_thread_risk" to {
+        val body = "Dear customer your SBI YONO account will be blocked today. Update PAN immediately at https://sbi-kyc-update.top/login or call 9830122110"
+        val risk = com.altercall.ai.guard.RiskExplainer.explain(0.93, com.altercall.ai.guard.TacticDetector.detect(body, com.altercall.ai.guard.TextSource.SMS),
+            listOf("Link sbi-kyc-update.top looks like SBI but isn't SBI's site", "Claims to be SBI but isn't from an SBI sender ID"), com.altercall.ai.guard.RiskContext.SMS)
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            ThreadScreen(ThreadUiState(key = "+919830122110", title = "+91 98301 22110", subtitle = "Spam",
+                messages = listOf(MessageUi(1, body, "10:02 AM", false, MessageStatusUi.RECEIVED, "Today")),
+                label = SmsLabel.SPAM, labelReason = "Look-alike bank link", risk = risk), ThreadActions(), p)
+        }
+    },
+    "41_thread_code_hidden" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            ThreadScreen(ThreadUiState(key = "HDFCBK", title = "AX-HDFCBK", subtitle = "Known sender · HDFC Bank",
+                messages = listOf(MessageUi(1, com.altercall.ai.guard.OtpGuard.mask("123456 is your OTP for a transaction of Rs 49,999 at PAYU. Do not share it with anyone. -HDFC Bank"),
+                    "10:04 AM", false, MessageStatusUi.RECEIVED, "Today", guarded = true)),
+                label = SmsLabel.CLEAN, knownSender = "HDFC Bank"), ThreadActions(), p)
+        }
+    },
+    "42_report_sheet" to {
+        Surface(color = AlterColors.Card, modifier = Modifier.fillMaxSize().padding(top = 300.dp)) {
+            Column(Modifier.padding(top = 20.dp)) { ReportOptions("+91 98301 22110", 2) {} }
+        }
+    },
+    "43_check_link" to {
+        val input = "https://sbi-kyc-update.top/login"
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            CheckScreen(CheckUiState(input, com.altercall.ai.guard.CheckAnything.check(input)), CheckActions(), p)
+        }
+    },
+    "44_check_number" to {
+        val input = "+91 98301 22110"
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            CheckScreen(CheckUiState(input, com.altercall.ai.guard.CheckAnything.check(input), listOf(
+                com.altercall.ai.guard.CheckFact("Callion rejected 2 calls from it", false),
+                com.altercall.ai.guard.CheckFact("1 of its 1 text were filed as spam", false),
+            )), CheckActions(), p)
+        }
+    },
+    "45_helplines" to {
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p -> HelplinesScreen({}, {}, p) }
+    },
+    "46_call_risk" to {
+        val turns = listOf(
+            TurnUi(Speaker.AI, "Hi, this is Callion answering for Deep. Who's calling, and what's it about?", "1:05 PM"),
+            TurnUi(Speaker.CALLER, "This is inspector Sharma from the cyber crime department. Your Aadhaar is linked to a money laundering case.", "1:05 PM"),
+            TurnUi(Speaker.CALLER, "Tell me the OTP you just received to verify, and don't tell anyone about this call.", "1:06 PM"),
+        )
+        val risk = com.altercall.ai.guard.RiskExplainer.forCall(0.78, listOf("4 calls from sequential numbers in 10 min"),
+            turns.filter { it.speaker == Speaker.CALLER }.map { it.text })
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            DialerHomeScreen(
+                false, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, sampleCalls.drop(1).take(3), expandedId = 2, transcript = turns, risk = risk), RecentsActions(), menu, p,
+            )
+        }
+    },
+    "47_live_risk" to {
+        val now = 0L
+        val live = LiveScreeningState(phase = LiveScreeningState.Phase.LISTENING, turns = listOf(
+            LiveScreeningState.Turn(Speaker.AI, "Hi, this is Callion answering for Deep. Who's calling?", now),
+            LiveScreeningState.Turn(Speaker.CALLER, "Main bank se bol raha hoon, aapka account block ho jayega. Abhi OTP batao.", now, CallerIntent.SCAM_URGENCY),
+        ))
+        InCallScreen(InCallUiState(label = "+91 98301 22110", phase = InCallPhase.AI_SCREENING, riskScore = 0.64, reason = "Caller ID not verified",
+            live = live, risk = com.altercall.ai.guard.RiskExplainer.forCall(0.64, listOf("Caller ID not verified"),
+                listOf("Main bank se bol raha hoon, aapka account block ho jayega. Abhi OTP batao."), live = true)),
+            {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "48_guard_watching" to {
+        InCallScreen(InCallUiState(label = "+91 98301 22110", number = "+91 98301 22110", phase = InCallPhase.ACTIVE, elapsedLabel = "02:14",
+            guardWatching = true, callerInfo = listOf("Not in your contacts")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
 )
 
 private fun shots(): List<Pair<String, @Composable () -> Unit>> = baseShots() + newShots()

@@ -14,8 +14,9 @@ No `INTERNET` permission: the app cannot open a socket.
   delivery reports, notification reply, offline smishing filter, encrypted storage. New message has
   recipient chips and a *+* contact picker with Contacts and Groups tabs (bulk send = one text per
   person). Menu: Edit / Manage, Favourites, Block & filter, Recently deleted (30 days), Settings.
-* **Shield:** master toggle, sensitivity, the three Android roles, today's stats, offline readiness
-  (including the neural voice integrity check).
+* **Shield:** master toggle, **Scam Guard** (OTP-on-call guard, Check anything, real helplines),
+  sensitivity, the three Android roles, today's stats, offline readiness (including the neural voice
+  integrity check).
 * **Rules:** allow/block lists, number series, AI greeting script, voice style and speed.
 * **Vault:** live privacy audit, offline AI call simulator, cryptographic wipe.
 
@@ -58,6 +59,16 @@ New in 1.0.8:
 | Conference | Choose SIM | Add call |
 |---|---|---|
 | ![](docs/screenshots/36_conference.png) | ![](docs/screenshots/37_choose_sim.png) | ![](docs/screenshots/38_one_call_add.png) |
+
+New in 1.0.9 (Scam Guard):
+
+| OTP during a call | Risk in a thread | Code hidden | Report | Check a link |
+|---|---|---|---|---|
+| ![](docs/screenshots/39_scam_guard_otp.png) | ![](docs/screenshots/40_thread_risk.png) | ![](docs/screenshots/41_thread_code_hidden.png) | ![](docs/screenshots/42_report_sheet.png) | ![](docs/screenshots/43_check_link.png) |
+
+| Check a number | Real helplines | Risk in call history | Live screening risk | Guard on a call |
+|---|---|---|---|---|
+| ![](docs/screenshots/44_check_number.png) | ![](docs/screenshots/45_helplines.png) | ![](docs/screenshots/46_call_risk.png) | ![](docs/screenshots/47_live_risk.png) | ![](docs/screenshots/48_guard_watching.png) |
 
 ## Architecture
 
@@ -178,6 +189,33 @@ New in 1.0.8:
   minutes late in Doze; exact timing would need `SCHEDULE_EXACT_ALARM`, which Play restricts to
   alarm and calendar apps.
 * **Notifications** use `MessagingStyle` with inline reply and mark-as-read.
+
+## Scam Guard (1.0.9)
+
+Everything runs on the phone; the app still has no `INTERNET` permission. Code: `core/.../ai/guard`
+(pure Kotlin, unit-tested in `ScamGuardTest`) and `app/.../guard`.
+
+* **OTP-on-call guard.** When an OTP, a UPI collect request or a "money debited" alert arrives while
+  you're on a call with a number that isn't in your contacts (or up to 3 minutes after it ends),
+  the code is masked in the notification and the thread, and a full-screen red warning offers
+  *Hang up now*, *Call 1930* and *I asked for this code*. Outgoing calls to a verified bank
+  helpline don't trigger it (those IVRs do send OTPs). Toggle: Shield › Scam Guard.
+* **Explainable risk index.** One 0 to 99 score from the existing call and SMS models plus a
+  tactic detector (authority claim, threat, urgency, secret request, isolation, money request,
+  remote access, reward, impersonation) in English, Hinglish and Hindi. Shown as
+  "Risk 92/100 · Detected: Authority claim + Threat + Secret request (OTP)" with one recommended
+  action, in threads, call history and live AI screening. Log-odds fusion with combination bonuses
+  (for example authority + threat, the "digital arrest" pattern).
+* **Verified senders and helplines.** A bundled table of bank, payments and government sender IDs,
+  official domains and helplines (`VerifiedDirectory`). Numbers were taken only from each
+  organisation's own site; where sources disagreed (Axis, Paytm, Google Pay) the number is left out.
+  Threads from a known sender ID show "Known sender · Bank"; calls from an official helpline say so.
+* **One-tap reporting.** TRAI 1909 (prefilled text in Callion's composer, the user sends it),
+  Chakshu (details copied, opens the Sanchar Saathi app or sancharsaathi.gov.in in the browser)
+  and 1930 (details copied, dialer opens). Callion sends nothing by itself; a local count is kept.
+* **Check anything.** Paste, or *Share › Check with Callion* from any app: a number (your own
+  history and rules with it), a link (look-alike brand, cheap TLD, shortener, raw IP, punycode,
+  `.apk`; the link is never opened) or a whole message.
 
 ## Neural voice (Kokoro / Piper via sherpa-onnx)
 

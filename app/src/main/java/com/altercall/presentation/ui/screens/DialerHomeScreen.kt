@@ -89,6 +89,8 @@ class RecentsActions(
     val onAddContact: (CallItemUi) -> Unit = {},
     /** Recordings: replay the screened conversation aloud (or stop the replay). */
     val onPlay: (CallItemUi) -> Unit = {},
+    /** Scam Guard: report this caller to TRAI 1909, Chakshu or 1930. */
+    val onReport: (CallItemUi) -> Unit = {},
 )
 
 private val KEYS = listOf(

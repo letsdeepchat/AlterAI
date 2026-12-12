@@ -20,6 +20,7 @@ import com.altercall.ai.OfflineVoiceScreener
 import com.altercall.ai.ScreeningCallControl
 import com.altercall.ai.ScreeningStateMachine
 import com.altercall.ai.VoiceActivityDetector
+import com.altercall.ai.guard.VerifiedDirectory
 import com.altercall.ai.tts.NeuralTtsEngine
 import com.altercall.ai.tts.VoiceOutputFactory
 import com.altercall.data.local.CallRecordEntity
@@ -104,6 +105,8 @@ class AlterInCallService : InCallService() {
         var conferencePart = false
         /** CNAP name when the caller isn't a contact. */
         var networkName: String? = null
+        /** A saved contact (Scam Guard stays quiet for them unless told otherwise). */
+        var known = false
         /** Lines under the name on the call screen: network name, number series, how they introduced themselves before. */
         var info: List<String> = emptyList()
         var evaluated: ScreeningCoordinator.Evaluated? = null
@@ -174,8 +177,11 @@ class AlterInCallService : InCallService() {
             s.conferencePart = s.conference || call.parent != null
             // Otherwise outgoing (placed via TelecomManager.placeCall from our Dialer): show the in-call UI.
             s.outgoing = !s.conferencePart
-            s.label = CallLabels.label(call.details.handle?.scheme, s.number, coordinator.contactName(s.number), s.conference)
-            s.info = CallerInfo.lines(nameFromNetwork = false, series = NumberSeries.classify(s.number), introduction = null)
+            val contact = coordinator.contactName(s.number)
+            s.known = contact != null
+            s.label = CallLabels.label(call.details.handle?.scheme, s.number, contact, s.conference)
+            s.info = CallerInfo.lines(nameFromNetwork = false, series = NumberSeries.classify(s.number), introduction = null,
+                helpline = if (contact == null) VerifiedDirectory.helplineFor(s.number) else null)
             if (s.conferencePart) refreshCallNotification() else {
                 showOngoing(s)
                 startActivity(Intent(this, InCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -211,6 +217,8 @@ class AlterInCallService : InCallService() {
         }
         s.aiActive = false; s.escalated = false
         finishSession(s, outcome)
+        // Scam Guard keeps watching for a code for a few minutes after a talked-to call ends.
+        if (s.everActive && !s.conferencePart) callManager.recordEnded(EndedCall(s.label, s.number, s.known, s.outgoing, System.currentTimeMillis()))
 
         if (sessions.isEmpty()) { teardownAll(); return }
         // Another call is still here (call waiting): keep its ringing / notification, drop ours.
@@ -307,10 +315,12 @@ class AlterInCallService : InCallService() {
     private fun handleIncoming(s: Session) = scope.launch {
         var name: String? = null
         val signals = mapper.map(s.call.details) { raw -> coordinator.contactName(raw).also { name = it } != null }
+        s.known = name != null
         s.networkName = signals.networkName.takeIf { name == null }
         s.label = name ?: s.networkName ?: signals.e164 ?: if (signals.e164 == null && s.number.isNullOrBlank()) "Hidden number" else s.number!!
         val introduction = if (name == null) coordinator.lastIntroduction(signals.e164) else null
-        s.info = CallerInfo.lines(nameFromNetwork = s.networkName != null, series = signals.series, introduction = introduction)
+        s.info = CallerInfo.lines(nameFromNetwork = s.networkName != null, series = signals.series, introduction = introduction,
+            helpline = if (name == null) VerifiedDirectory.helplineFor(s.number) else null)
         val evaluated = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, name) }
         s.evaluated = evaluated
         // The caller may have hung up while we were scoring: never ring or answer a call that is gone.
@@ -684,6 +694,7 @@ class AlterInCallService : InCallService() {
             info = s.info,
             multi = MultiCall.plan(live().map(::line), s.key),
             sims = simChoices(s),
+            known = s.known, outgoing = s.outgoing,
         ))
     }
 
