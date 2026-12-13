@@ -69,6 +69,7 @@ fun ShieldScreen(
     onToggleOtpGuard: (Boolean) -> Unit = {},
     onCheck: () -> Unit = {},
     onHelplines: () -> Unit = {},
+    onFamily: () -> Unit = {},
     onToggleScreening: (Boolean) -> Unit = {},
 ) {
     LazyColumn(
@@ -83,7 +84,7 @@ fun ShieldScreen(
         }
         item { MasterToggle(state, onToggleAi) }
         item { ScreeningCard(state, onToggleScreening) }
-        item { ScamGuardCard(state.otpGuard, state.reportsMade, onToggleOtpGuard, onCheck, onHelplines) }
+        item { ScamGuardCard(state.otpGuard, state.reportsMade, onToggleOtpGuard, onCheck, onHelplines, onFamily) }
         item {
             SectionCard(title = "Sensitivity") {
                 SegmentedControl(

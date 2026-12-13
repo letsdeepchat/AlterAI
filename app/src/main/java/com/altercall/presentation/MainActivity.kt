@@ -67,7 +67,9 @@ class MainActivity : FragmentActivity() {
         handleIntent(intent)
         val lastCrash = if (savedInstanceState == null) CrashLog.consume(this) else null
         setContent {
-            AlterTheme {
+            val elderFlow = remember { settings.settings.map { it.elderMode }.distinctUntilChanged() }
+            val elder by elderFlow.collectAsState(initial = false)
+            AlterTheme { com.altercall.presentation.ui.components.ElderScale(elder) {
                 var crashReport by remember { mutableStateOf(lastCrash) }
                 crashReport?.let { report -> CrashReportDialog(report) { crashReport = null } }
                 val acceptedFlow = remember { settings.settings.map<AppSettings, Boolean?> { it.disclosureAccepted }.distinctUntilChanged() }
@@ -91,7 +93,7 @@ class MainActivity : FragmentActivity() {
                         AppNavHost(activity = this@MainActivity)
                     }
                 }
-            }
+            } }
         }
     }
 

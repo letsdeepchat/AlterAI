@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.altercall.ai.sms.SenderKind
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.ai.sms.SmsSpamClassifier
+import com.altercall.ai.inbox.SmartReplies
 import com.altercall.ai.sms.SmsSignals
 import com.altercall.ai.guard.OtpGuard
 import com.altercall.ai.guard.ReportMedium
@@ -135,19 +136,25 @@ class ThreadViewModel @Inject constructor(
     ) { (k, rs, rv), list, (d, r, s), (held, reports), (address, name, kind) ->
         val inbound = list.lastOrNull { it.box == SmsBox.INBOX || it.box == SmsBox.MMS_PLACEHOLDER }
         val known = VerifiedDirectory.senderFor(address)?.name
+        val ui = list.toUi(rv)
+        val personal = kind == SenderKind.PHONE_NUMBER || kind == SenderKind.CONTACT
+        val last = list.lastOrNull()
+        val replies = if (d.isEmpty() && held && personal && last != null && last.box == SmsBox.INBOX &&
+            last.label == SmsLabel.CLEAN && ui.lastOrNull()?.guarded != true
+        ) SmartReplies.suggest(last.body) else emptyList()
         ThreadUiState(
             key = k,
             title = name ?: address,
             subtitle = listOfNotNull(address.takeIf { name != null }, known?.let { "Known sender · $it" }, labelText(inbound?.label))
                 .joinToString(" · ").ifBlank { null },
-            messages = list.toUi(rv),
+            messages = ui,
             label = inbound?.label, labelReason = inbound?.spamReason,
             roleHeld = held,
             isBusiness = kind == SenderKind.ALPHANUMERIC || kind == SenderKind.SHORT_CODE,
             canCall = kind == SenderKind.PHONE_NUMBER || kind == SenderKind.CONTACT,
             isNew = k == null, recipient = r, suggestions = s, draft = d, recipients = rs,
             risk = inbound?.let { riskFor(it, address, name != null, known) },
-            knownSender = known, reportsMade = reports,
+            knownSender = known, reportsMade = reports, quickReplies = replies,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadUiState(isNew = key.value == null, draft = draft.value, recipient = recipient.value))
 

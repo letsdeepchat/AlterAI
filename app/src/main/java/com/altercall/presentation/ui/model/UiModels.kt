@@ -185,6 +185,8 @@ data class RulesUiState(
     val retentionDays: Int = 30,
     val biometricLock: Boolean = false,
     val voice: VoiceUi = VoiceUi(),
+    /** 1.3.0 AI receptionist rules. */
+    val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
 )
 
 data class VoiceOptionUi(val id: String, val label: String, val description: String, val group: String)
@@ -405,6 +407,38 @@ data class AutoReplyDraft(
     val enabled: Boolean = true,
 )
 
+/** Shield › Family safety (1.3.0). */
+data class GuardianUi(val number: String, val name: String)
+
+data class FamilyUiState(
+    val elderMode: Boolean = false,
+    val guardianAlerts: Boolean = true,
+    val guardians: List<GuardianUi> = emptyList(),
+    /** Callion holds the SMS role, so it can text guardians. */
+    val canSend: Boolean = true,
+    /** The name the alert uses; blank until the user sets one. */
+    val ownerName: String = "",
+    /** What a guardian would receive, word for word. */
+    val preview: String = "",
+    /** "Last alert: Today, 6:14 PM, to Rahul". */
+    val lastAlert: String? = null,
+)
+
+/** Messages › Backup & restore (1.3.0). */
+data class BackupUiState(
+    /** "1,234 texts in 56 conversations". */
+    val onPhone: String = "",
+    val busy: Boolean = false,
+    /** What busy is doing: "Encrypting…", "Restoring…". */
+    val busyLabel: String = "",
+    /** The last result, shown in a card until the screen closes. */
+    val result: String? = null,
+    val resultOk: Boolean = true,
+)
+
+/** A contact offered while adding a guardian. */
+data class ContactSuggestionUi(val name: String, val number: String)
+
 /** Messages › Recently deleted. */
 data class TrashItemUi(val key: String, val title: String, val snippet: String, val count: Int, val deletedLabel: String, val daysLeft: Int)
 
@@ -446,4 +480,6 @@ data class ThreadUiState(
     val knownSender: String? = null,
     /** Reports made from Callion so far (shown in the report sheet). */
     val reportsMade: Int = 0,
+    /** 1.3.0: suggested replies to the last personal text, worked out on the phone. Empty when there's nothing to suggest. */
+    val quickReplies: List<String> = emptyList(),
 )

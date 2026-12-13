@@ -445,6 +445,7 @@ class AlterInCallService : InCallService() {
             ScreeningStateMachine.Script(userName = st.userName, greeting = st.greeting),
             st.sensitivity,
             control(s),
+            rules = st.receptionist,
         )
     }
 
@@ -472,6 +473,7 @@ class AlterInCallService : InCallService() {
                 ScreeningStateMachine.Resolution.USER_TOOK_OVER -> CallOutcome.USER_TOOK_OVER
                 ScreeningStateMachine.Resolution.CALLER_HUNG_UP -> CallOutcome.MISSED
                 ScreeningStateMachine.Resolution.FAILED_OPEN -> CallOutcome.FAILED_OPEN
+                ScreeningStateMachine.Resolution.REPLIED -> CallOutcome.AI_REPLIED
             }
             // The AI has finished with this call (rang you, took a message, hung up): free its voice now.
             mainHandler.post { releaseAi(s) }
@@ -558,6 +560,18 @@ class AlterInCallService : InCallService() {
             CallActionReceiver.ACTION_TAKE_OVER -> takeOver(s)
             else -> return false
         }
+        return true
+    }
+
+    /**
+     * 1.3.0 · Call screen › Say for me: while the assistant is still talking to the caller, it says [text] for the user
+     * and, when [endCall] is set, hangs up after it. False once the user is ringing or has taken over.
+     */
+    internal fun sayForMe(text: String, endCall: Boolean): Boolean {
+        val s = focused()?.takeIf { it.aiActive && !it.escalated && !it.ended } ?: return false
+        val line = text.trim().take(com.altercall.ai.receptionist.ReceptionistRules.MAX_REPLY).ifBlank { return false }
+        val sc = screener ?: return false
+        sc.reply(line, endCall)
         return true
     }
 

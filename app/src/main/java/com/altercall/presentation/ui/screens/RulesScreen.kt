@@ -58,6 +58,7 @@ fun RulesScreen(
     onBiometric: (Boolean) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
     voiceActions: VoiceActions = VoiceActions(),
+    onReceptionist: (com.altercall.ai.receptionist.ReceptionistRules) -> Unit = {},
 ) {
     var newType by remember { mutableStateOf(RuleType.BLOCK) }
     var newPattern by remember { mutableStateOf("") }
@@ -132,6 +133,7 @@ fun RulesScreen(
                 ) { Text("Save script") }
             }
         }
+        item { ReceptionistCard(state.receptionist, onReceptionist) }
         item { VoiceStyleSection(state.voice, voiceActions) }
         item {
             SectionCard(title = "Privacy") {

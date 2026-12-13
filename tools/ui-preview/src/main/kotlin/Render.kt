@@ -1,4 +1,15 @@
 import androidx.compose.foundation.layout.Box
+import com.altercall.presentation.ui.screens.FamilySafetyScreen
+import com.altercall.presentation.ui.screens.FamilyActions
+import com.altercall.presentation.ui.screens.AddGuardianDialog
+import com.altercall.presentation.ui.screens.BackupScreen
+import com.altercall.presentation.ui.screens.BackupActions
+import com.altercall.presentation.ui.screens.PasswordDialog
+import com.altercall.presentation.ui.model.FamilyUiState
+import com.altercall.presentation.ui.model.GuardianUi
+import com.altercall.presentation.ui.model.ContactSuggestionUi
+import com.altercall.presentation.ui.model.BackupUiState
+import com.altercall.presentation.ui.components.ElderScale
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -515,6 +526,94 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
             )
         }
     },
+    // ── 1.3.0 Family safety, scam scripts, suggested replies, encrypted backup ──
+    "60_family_safety" to {
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            FamilySafetyScreen(familyState, emptyList(), FamilyActions(), p)
+        }
+    },
+    "61_family_add_guardian" to {
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            FamilySafetyScreen(familyState.copy(guardians = familyState.guardians.take(1)), emptyList(), FamilyActions(), p)
+            AddGuardianDialog(listOf(ContactSuggestionUi("Priya (daughter)", "+91 98200 11223"), ContactSuggestionUi("Priya Gym", "+91 99300 44556")), {}, { _, _ -> }, {})
+        }
+    },
+    "62_scam_guard_guardian" to {
+        val body = "123456 is your OTP for a transaction of Rs 49,999 at PAYU. Do not share it with anyone. -HDFC Bank"
+        val d = com.altercall.ai.guard.OtpGuard.decide(body, com.altercall.ai.guard.CallContext(onCall = true, endedAgoMs = 0, callerKnown = false,
+            callerLabel = "+91 98301 22110", callerNumber = "+919830122110", outgoing = false))!!
+        ElderScale(true) {
+            ScamGuardScreen(ScamGuardUi(d.kind, d.title, d.advice, d.maskedBody, sender = "AX-HDFCBK", callerLabel = d.callerLabel, live = d.live,
+                guardianName = "Rahul", guardiansTexted = "Rahul and Priya"), ScamGuardActions())
+        }
+    },
+    "63_shield_family_link" to {
+        // Shield › Scam Guard card, which sits below the 1.2.0 screening card (07_shield_full shows the whole page).
+        MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            androidx.compose.foundation.layout.Column(Modifier.padding(p).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                ScamGuardCard(otpGuard = true, reportsMade = 2, onToggleOtpGuard = {}, onCheck = {}, onHelplines = {}, onFamily = {})
+            }
+        }
+    },
+    "64_quick_replies" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            ThreadScreen(ThreadUiState(key = "+919876543210", title = "Mom", subtitle = "+91 98765 43210",
+                messages = listOf(
+                    MessageUi(1, "Beta lunch kiya?", "1:05 PM", true, MessageStatusUi.DELIVERED, "Today"),
+                    MessageUi(2, "Kahan ho? Khana ready hai, sab wait kar rahe hain", "8:12 PM", false, MessageStatusUi.RECEIVED),
+                ),
+                label = SmsLabel.CLEAN, quickReplies = com.altercall.ai.inbox.SmartReplies.suggest("Kahan ho? Khana ready hai, sab wait kar rahe hain")),
+                ThreadActions(), p)
+        }
+    },
+    "65_check_echallan_apk" to {
+        val input = "Your vehicle challan of Rs 2,000 is pending. Download mParivahan.apk from this link to pay: http://rto-pay.in/m.apk"
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            CheckScreen(CheckUiState(input, com.altercall.ai.guard.CheckAnything.check(input)), CheckActions(), p)
+        }
+    },
+    "66_backup" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            BackupScreen(BackupUiState(onPhone = "4,812 texts in 213 conversations",
+                result = "Backup saved: 4,812 texts, 2 guardians, 1 auto-reply and your settings. Keep the password safe."), BackupActions(), p)
+        }
+    },
+    "67_backup_password" to {
+        MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
+            BackupScreen(BackupUiState(onPhone = "4,812 texts in 213 conversations"), BackupActions(), p)
+            PasswordDialog("Choose a backup password", "Choose where to save", needConfirm = true, onConfirm = {}, onDismiss = {})
+        }
+    },
+    "68_call_say_for_me" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.AI_SCREENING,
+            callerInfo = listOf("Not in your contacts"),
+            live = com.altercall.ai.LiveScreeningState(
+                phase = com.altercall.ai.LiveScreeningState.Phase.LISTENING, level = 0.35f,
+                turns = listOf(
+                    com.altercall.ai.LiveScreeningState.Turn(com.altercall.domain.Speaker.AI, "Hi, this is Asha's assistant. May I know who's calling and why?", 0),
+                    com.altercall.ai.LiveScreeningState.Turn(com.altercall.domain.Speaker.CALLER, "Amazon se delivery hai, parcel le ke gate pe khada hoon", 1, CallerIntent.DELIVERY),
+                ),
+                intent = com.altercall.domain.IntentResult(CallerIntent.DELIVERY, 0.86),
+            )), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "69_receptionist_rules" to {
+        MainScaffold(Tab.RULES, {}) { p ->
+            androidx.compose.foundation.layout.Column(Modifier.padding(p).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                ReceptionistCard(com.altercall.ai.receptionist.ReceptionistRules(
+                    delivery = com.altercall.ai.receptionist.RuleAction.ReplyAndEnd(com.altercall.ai.receptionist.ReceptionistRules.DELIVERY_REPLIES.first()),
+                    scams = com.altercall.ai.receptionist.RuleAction.KeepBusy,
+                )) {}
+            }
+        }
+    },
+)
+
+private val familyState = FamilyUiState(
+    elderMode = true, guardianAlerts = true, ownerName = "Asha",
+    guardians = listOf(GuardianUi("+91 98123 45678", "Rahul (son)"), GuardianUi("+91 98200 11223", "Priya (daughter)")),
+    preview = com.altercall.ai.guard.GuardianAlerts.alert("Asha", com.altercall.ai.guard.SensitiveKind.OTP, "+919830122110", 1_765_543_440_000L,
+        java.util.TimeZone.getTimeZone("Asia/Kolkata")),
+    lastAlert = "Test text 2 days ago, to Rahul (son), Priya (daughter)",
 )
 
 private fun shots(): List<Pair<String, @Composable () -> Unit>> = baseShots() + newShots()

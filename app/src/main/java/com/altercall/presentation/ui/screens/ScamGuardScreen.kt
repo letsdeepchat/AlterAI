@@ -62,6 +62,10 @@ data class ScamGuardUi(
     val sender: String,
     val callerLabel: String,
     val live: Boolean,
+    /** 1.3.0: the first family guardian, for "Call Rahul". */
+    val guardianName: String? = null,
+    /** 1.3.0: "Rahul and Priya" when Callion has just texted them. */
+    val guardiansTexted: String? = null,
 )
 
 class ScamGuardActions(
@@ -69,6 +73,7 @@ class ScamGuardActions(
     val onCall1930: () -> Unit = {},
     val onReveal: () -> Unit = {},
     val onDismiss: () -> Unit = {},
+    val onCallGuardian: () -> Unit = {},
 )
 
 /** Red, full-screen, over the call screen and the lock screen. The safe choice is always the big button. */
@@ -118,6 +123,18 @@ fun ScamGuardScreen(state: ScamGuardUi, actions: ScamGuardActions) {
             OutlinedButton(onClick = actions.onCall1930, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) {
                 Icon(Icons.Filled.LocalPhone, null, tint = AlterColors.Amber); Spacer(Modifier.width(10.dp))
                 Text(if (state.kind == SensitiveKind.MONEY_SENT) "Lost money? Call 1930 now" else "Call 1930 (Cyber Crime Helpline)", color = AlterColors.Amber)
+            }
+            if (state.guardianName != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = actions.onCallGuardian, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) {
+                    Icon(Icons.Filled.LocalPhone, null, tint = AlterColors.Emerald); Spacer(Modifier.width(10.dp))
+                    Text("Call ${state.guardianName} (family)", color = AlterColors.Emerald, maxLines = 1)
+                }
+            }
+            if (state.guardiansTexted != null) {
+                Spacer(Modifier.height(10.dp))
+                Text("We've texted ${state.guardiansTexted} to call you. The code wasn't shared.", style = MaterialTheme.typography.bodyMedium,
+                    color = AlterColors.Emerald, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

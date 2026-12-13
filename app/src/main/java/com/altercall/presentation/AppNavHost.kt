@@ -57,6 +57,8 @@ import com.altercall.presentation.ui.screens.BlockFilterActions
 import com.altercall.presentation.ui.screens.CheckActions
 import com.altercall.presentation.ui.screens.CheckScreen
 import com.altercall.presentation.ui.screens.HelplinesScreen
+import com.altercall.presentation.ui.screens.FamilyActions
+import com.altercall.presentation.ui.screens.FamilySafetyScreen
 import com.altercall.presentation.ui.screens.ReportSheet
 import com.altercall.presentation.ui.screens.BlockFilterScreen
 import com.altercall.presentation.ui.screens.ContactDetailActions
@@ -82,17 +84,21 @@ import com.altercall.presentation.ui.screens.TrashActions
 import com.altercall.presentation.ui.screens.MoneyScreen
 import com.altercall.presentation.ui.screens.MoneyActions
 import com.altercall.presentation.ui.screens.AutoRepliesScreen
+import com.altercall.presentation.ui.screens.BackupActions
+import com.altercall.presentation.ui.screens.BackupScreen
 import com.altercall.presentation.ui.screens.AutoRepliesActions
 import com.altercall.presentation.ui.screens.AutoReplyDialog
 import com.altercall.presentation.ui.screens.VaultScreen
 import com.altercall.presentation.ui.screens.VoiceActions
 import com.altercall.presentation.guard.ReportLauncher
 import com.altercall.presentation.viewmodel.ActivityViewModel
+import com.altercall.presentation.viewmodel.BackupViewModel
 import com.altercall.presentation.viewmodel.CheckViewModel
 import com.altercall.presentation.viewmodel.ContactDetailViewModel
 import com.altercall.presentation.viewmodel.ContactEvent
 import com.altercall.presentation.viewmodel.ContactsViewModel
 import com.altercall.presentation.viewmodel.DialerViewModel
+import com.altercall.presentation.viewmodel.FamilyViewModel
 import com.altercall.presentation.viewmodel.MessagesViewModel
 import com.altercall.presentation.viewmodel.MoneyViewModel
 import com.altercall.presentation.viewmodel.AutoRepliesViewModel
@@ -125,8 +131,10 @@ private const val TRASH = "msg_trash"
 private const val CHECK = "check"
 private const val CHECK_ROUTE = "$CHECK?text={text}"
 private const val HELPLINES = "helplines"
+private const val FAMILY = "family_safety"
 private const val MONEY = "msg_money"
 private const val AUTO_REPLIES = "msg_auto_replies"
+private const val BACKUP = "msg_backup"
 
 private fun threadRoute(key: String? = null, to: String? = null, body: String? = null) = buildString {
     append(THREAD).append('?')
@@ -162,7 +170,7 @@ fun AppNavHost(activity: MainActivity) {
         route == null -> Tab.DIALER
         route.startsWith(THREAD) || route == BLOCK_FILTER || route == TRASH -> Tab.MESSAGES
         route.startsWith(SETTINGS) && entry?.arguments?.getString("page") == SettingsPage.MESSAGES.name -> Tab.MESSAGES
-        route.startsWith(CHECK) || route == HELPLINES -> Tab.SHIELD
+        route.startsWith(CHECK) || route == HELPLINES || route == FAMILY -> Tab.SHIELD
         else -> Tab.entries.firstOrNull { it.name == route } ?: Tab.DIALER
     }
     fun go(t: Tab) = nav.navigate(t.name) {
@@ -305,6 +313,7 @@ fun AppNavHost(activity: MainActivity) {
                         HeaderAction("Blocked numbers") { nav.navigate(BLOCK_FILTER) },
                         HeaderAction("Check anything") { nav.navigate(checkRoute()) },
                         HeaderAction("Real helplines") { nav.navigate(HELPLINES) },
+                        HeaderAction("Family safety") { nav.navigate(FAMILY) },
                     ) + sharedMenu + HeaderAction("Test the AI screener") { go(Tab.VAULT) } +
                         HeaderAction("Clear call history", destructive = true) { confirmClear = true },
                     contentPadding = padding,
@@ -348,6 +357,7 @@ fun AppNavHost(activity: MainActivity) {
                     menu = listOf(
                         HeaderAction("Money") { nav.navigate(MONEY) },
                         HeaderAction("Auto-replies & reminders") { nav.navigate(AUTO_REPLIES) },
+                        HeaderAction("Backup & restore") { nav.navigate(BACKUP) },
                         HeaderAction("Edit / Manage") { vm.startSelection() },
                         HeaderAction("Favourites") {
                             if (state.favouriteCount == 0) toast("No favourites yet: touch and hold a conversation, then tap the star")
@@ -405,6 +415,7 @@ fun AppNavHost(activity: MainActivity) {
                         onPickerTab = vm::setPickerTab, onPickerToggle = vm::togglePicked, onPickerToggleGroup = vm::toggleGroup,
                         onPickerDone = vm::pickerDone, onCreateGroup = { vm.createGroup(it) }, onDeleteGroup = { vm.deleteGroup(it) },
                         onShareContact = vm::openSharePicker,
+                        onQuickReply = vm::setDraft,
                         onReveal = vm::reveal,
                         onReport = { vm.report(it) },
                     ),
@@ -450,6 +461,26 @@ fun AppNavHost(activity: MainActivity) {
                 val vm: MoneyViewModel = hiltViewModel()
                 val st by vm.state.collectAsStateWithLifecycle()
                 MoneyScreen(st, MoneyActions(onBack = { nav.popBackStack() }, onMonth = vm::setMonth, onOpen = { nav.navigate(threadRoute(key = it)) }), padding)
+            }
+            composable(BACKUP) {
+                val vm: BackupViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                val restoreUri by vm.restoreUri.collectAsStateWithLifecycle()
+                val restoreError by vm.restoreError.collectAsStateWithLifecycle()
+                val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(com.altercall.data.backup.BackupManager.MIME)) { uri ->
+                    if (uri != null) vm.export(uri) else vm.cancelCreate()
+                }
+                val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::pickedForRestore) }
+                BackupScreen(
+                    st,
+                    BackupActions(
+                        onBack = { nav.popBackStack() },
+                        onCreate = { p -> vm.holdPassword(p); save.launch(vm.suggestedName()) },
+                        onPickRestore = { open.launch(arrayOf("*/*")) },
+                        onRestore = { vm.restore(it) }, onCancelRestore = vm::cancelRestore,
+                    ),
+                    padding, askRestorePassword = restoreUri != null, restoreError = restoreError,
+                )
             }
             composable(AUTO_REPLIES) {
                 val vm: AutoRepliesViewModel = hiltViewModel()
@@ -643,6 +674,23 @@ fun AppNavHost(activity: MainActivity) {
                     onCheck = { nav.navigate(checkRoute()) },
                     onHelplines = { nav.navigate(HELPLINES) },
                     onToggleScreening = vm::setScreeningOn,
+                    onFamily = { nav.navigate(FAMILY) },
+                )
+            }
+            composable(FAMILY) {
+                val vm: FamilyViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                val sugg by vm.suggestions.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { vm.onResume(); onPauseOrDispose { } }
+                FamilySafetyScreen(
+                    st, sugg,
+                    FamilyActions(
+                        onBack = { nav.popBackStack() }, onElderMode = { vm.setElderMode(it) }, onGuardianAlerts = { vm.setGuardianAlerts(it) },
+                        onAdd = { n, num -> vm.add(n, num) }, onRemove = { vm.remove(it) }, onTest = { vm.sendTest() },
+                        onOwnerName = { vm.setOwnerName(it) }, onSearch = { vm.search(it) }, onSetSmsApp = { requestRole(AppRole.SMS) },
+                    ),
+                    padding,
                 )
             }
             composable(CHECK_ROUTE, arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) {
@@ -691,6 +739,7 @@ fun AppNavHost(activity: MainActivity) {
                         onTestInSimulator = { go(Tab.VAULT) },
                         onImportModel = { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
                     ),
+                    onReceptionist = { vm.setReceptionist(it) },
                 )
             }
             composable(Tab.VAULT.name) {
@@ -702,6 +751,7 @@ fun AppNavHost(activity: MainActivity) {
                 VaultScreen(
                     state, onStartSimulator = { vm.startSimulator() }, onStopSimulator = vm::stopSimulator,
                     onGrantMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, onWipe = { vm.wipe() }, contentPadding = padding,
+                    onReply = { t, end -> vm.reply(t, end) },
                 )
             }
         }

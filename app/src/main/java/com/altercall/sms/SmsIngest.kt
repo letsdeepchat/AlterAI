@@ -31,6 +31,8 @@ class SmsIngest(
     private val notifications: SmsNotifications,
     /** 1.0.9 OTP-on-call guard; null in tests and imports. */
     private val guard: ScamGuard? = null,
+    /** 1.3.0 family guardian over SMS; null in tests and imports. */
+    private val guardian: com.altercall.guard.GuardianNotifier? = null,
     private val classifier: SmsSpamClassifier = SmsSpamClassifier(),
 ) {
     suspend fun onSms(address: String, body: String, timestamp: Long, subId: Int): Long {
@@ -45,7 +47,10 @@ class SmsIngest(
             guarded = decision != null,
         ))
         notify(key, contactName ?: address, verdict.label)
-        if (decision != null) guard?.raise(GuardAlert(decision, contactName ?: address, key, id, body, timestamp))
+        if (decision != null) {
+            guard?.raise(GuardAlert(decision, contactName ?: address, key, id, body, timestamp))
+            guardian?.onGuardAlert(decision, timestamp)
+        }
         return id
     }
 

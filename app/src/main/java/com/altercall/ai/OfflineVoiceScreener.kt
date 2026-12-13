@@ -1,5 +1,7 @@
 package com.altercall.ai
 
+import com.altercall.ai.receptionist.ReceptionistRules
+import kotlinx.coroutines.cancelAndJoin
 import android.media.AudioAttributes
 import android.util.Log
 import com.altercall.ai.ScreeningStateMachine.Action
@@ -56,10 +58,11 @@ class OfflineVoiceScreener(
         sensitivity: Sensitivity,
         control: ScreeningCallControl,
         audioUsage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION,
+        rules: ReceptionistRules = ReceptionistRules.DEFAULT,
     ) {
         stop()
         this.control = control
-        val sm = ScreeningStateMachine(classifier, script, sensitivity)
+        val sm = ScreeningStateMachine(classifier, script, sensitivity, rules)
         machine = sm
         resolvedReported = false
         _state.value = LiveScreeningState(phase = LiveScreeningState.Phase.GREETING)
@@ -80,6 +83,26 @@ class OfflineVoiceScreener(
     }
 
     fun userTakeOver() { scope.launch { dispatch(Event.UserTakeOver) } }
+
+    /**
+     * 1.3.0: say a line the user tapped. Whatever the assistant was doing (talking or listening) stops first, then the
+     * conversation carries on from the reply, or ends after it when [endCall] is set.
+     */
+    fun reply(text: String, endCall: Boolean) {
+        val old = job
+        job = scope.launch {
+            try {
+                old?.cancelAndJoin()
+                tts.stop()
+                dispatch(Event.UserReply(text, endCall))
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.e(TAG, "reply failed", t)
+                dispatch(Event.EngineFailure(t.message ?: t.javaClass.simpleName))
+            }
+        }
+    }
     fun callerHungUp() { scope.launch { dispatch(Event.CallerHungUp) } }
 
     fun stop() {
@@ -105,7 +128,7 @@ class OfflineVoiceScreener(
         val ctl = control ?: return
         when (action) {
             is Action.Speak -> {
-                _state.update { it.copy(phase = phaseForSpeaking(sm.state)) }
+                _state.update { it.copy(phase = phaseForSpeaking(sm.state), keepingBusy = sm.state is ScreeningStateMachine.State.KeepingBusy) }
                 addTurn(Speaker.AI, action.text, null)
                 ctl.onAiSpeaking(true)
                 val ok = withTimeoutOrNull(20_000) { tts.speak(action.text) } ?: false
@@ -174,7 +197,7 @@ class OfflineVoiceScreener(
 
     private fun phaseForSpeaking(s: ScreeningStateMachine.State) = when (s) {
         ScreeningStateMachine.State.Greeting -> LiveScreeningState.Phase.GREETING
-        is ScreeningStateMachine.State.Probing -> LiveScreeningState.Phase.PROBING
+        is ScreeningStateMachine.State.Probing, is ScreeningStateMachine.State.KeepingBusy -> LiveScreeningState.Phase.PROBING
         ScreeningStateMachine.State.Closing -> LiveScreeningState.Phase.CLOSING
         is ScreeningStateMachine.State.Resolved -> LiveScreeningState.Phase.ESCALATED
         else -> LiveScreeningState.Phase.GREETING

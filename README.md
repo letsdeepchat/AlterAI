@@ -82,6 +82,16 @@ New in 1.2.0 (call screen, sequential screening, copilot):
 |---|---|---|---|---|---|
 | ![](docs/screenshots/54_call_controls.png) | ![](docs/screenshots/55_call_more_menu.png) | ![](docs/screenshots/56_call_note.png) | ![](docs/screenshots/57_incoming_intent.png) | ![](docs/screenshots/58_shield_screening_off_full.png) | ![](docs/screenshots/59_call_summary_full.png) |
 
+New in 1.3.0 (family safety, Indian scam scripts, Hindi screening, AI receptionist, encrypted backup):
+
+| Family safety | Add a guardian | Scam Guard + family | Scam Guard card | Suggested replies |
+|---|---|---|---|---|
+| ![](docs/screenshots/60_family_safety.png) | ![](docs/screenshots/61_family_add_guardian.png) | ![](docs/screenshots/62_scam_guard_guardian.png) | ![](docs/screenshots/63_shield_family_link.png) | ![](docs/screenshots/64_quick_replies.png) |
+
+| Check: e-challan .apk | Backup | Backup password | Say for me (live call) | AI receptionist rules |
+|---|---|---|---|---|
+| ![](docs/screenshots/65_check_echallan_apk.png) | ![](docs/screenshots/66_backup.png) | ![](docs/screenshots/67_backup_password.png) | ![](docs/screenshots/68_call_say_for_me.png) | ![](docs/screenshots/69_receptionist_rules.png) |
+
 ## Architecture
 
 ```
@@ -304,6 +314,45 @@ Everything here runs on the phone; the app still has no `INTERNET` permission. C
   normal call, so there is no transcript of the conversation after you pick up. Summaries are extractive and
   rule-based in this release; an on-device LLM is planned for the next one.
 * **Schema 4** of `altercall.db` (the calls database; `messages.db` has its own numbering) adds `call_records.note` by AutoMigration 3 → 4.
+
+## Family safety, scam scripts, Hindi, receptionist and backup (1.3.0)
+
+Still all on the phone: no `INTERNET`, no new permission, no server. Code: `core/.../ai/guard/FamilyGuardian`,
+`core/.../ai/sms/SmsSpamClassifier` (`ScamScript`), `core/.../ai/IntentClassifier`, `core/.../ai/receptionist`,
+`core/.../ai/inbox/SmartReplies` and `core/.../backup/BackupCrypto` (pure Kotlin, unit-tested), plus
+`app/.../guard/GuardianNotifier` and `app/.../data/backup/BackupManager`.
+
+* **Family safety** (Shield › Scam Guard › Family safety). Up to two guardians. When Scam Guard warns about a code,
+  a UPI request or a debit during a call with an unknown number, Callion texts them from the user's own SIM:
+  "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam.
+  Please call Asha now." Never the code, the message or the full number; at most one text per 10 minutes and five a
+  day. The warning screen gets a *Call Rahul (family)* button. *Send a test text* tells the guardian what to expect.
+* **Elder mode.** About 20 % larger text everywhere in Callion, Balanced screening moved to Strict (Contacts only
+  stays), call screening and guardian alerts switched on. Turning it off puts each setting back unless the user
+  changed it meanwhile.
+* **Indian scam scripts.** `SmsSpamClassifier` (rules version 4) names twelve scripts with a plain reason each:
+  e-challan with an `.apk`, TRAI/DoT disconnection, digital arrest, AnyDesk or screen sharing, electricity cut-off,
+  parcel on hold, reward points, tax refund links, stock-tips groups, review jobs, no-CIBIL loans and fake 5G/eSIM
+  upgrades. A text that warns *about* these scams (bank, police, TRAI, Sanchar Saathi) is not filed as spam. Hindi
+  and Hinglish lures count too.
+* **Hindi and Hinglish callers.** `IntentClassifier.normalize` used to drop every letter outside a to z, so a Hindi
+  transcript read as silence. It now keeps Devanagari, and every caller type has Hinglish and Hindi cues ("parcel
+  gate pe hai", "OTP batao", "khata band ho jayega"). A strong money or code demand outweighs family words, which
+  is how the "your son is in trouble" scam sounds.
+* **AI receptionist** (Rules). Per caller type: ring me, take a message, say a line and hang up (deliveries: "leave
+  it at the door / with the guard"), decline, or for scams *keep them busy*: a slow, polite listener for up to about
+  three minutes that never shares anything. Family and friends always ring. During screening the call screen offers
+  *Say for me* lines picked for what the caller said; the ones that hang up afterwards carry an end-call mark. A new
+  outcome, *AI replied*, shows in Recents.
+* **Suggested replies.** In a conversation with a person, up to three short replies in English, Hinglish or Hindi
+  (gender-neutral), from their last text. Never for codes, banks, businesses or spam. A tap fills the box; nothing is
+  sent until Send.
+* **Encrypted backup** (Messages › ⋮ › Backup & restore). Texts, favourites, groups, guardians, auto-replies and
+  settings in one file, saved and opened with Android's file picker. Format: `CALLIONBK` header (version,
+  iterations, salt, IV) used as AES-GCM associated data; PBKDF2-HMAC-SHA256 with 600,000 iterations; AES-256-GCM over
+  gzipped JSON. Wrong passwords and other files are refused; restore adds only what is missing.
+* **Schema 5** of `messages.db` adds `guardians` and `guardian_alerts` by AutoMigration 4 → 5. `altercall.db` is
+  unchanged since 1.2.0.
 
 ## Neural voice (Kokoro / Piper via sherpa-onnx)
 

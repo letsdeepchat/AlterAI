@@ -141,6 +141,23 @@ user picks, which the Data safety form does not count as the app sharing data.
   Android's share sheet. No calendar permission; nothing is written without the user saving it in that app.
 * call notes, stored in the encrypted calls database (schema 4). The privacy policy line is in section 4.
 
+1.3.0 (family safety, Indian scam scripts, Hindi screening, AI receptionist, encrypted backup) adds **no permission,
+no SDK and no declaration**, and the manifest is unchanged. The Data safety answers stay the same: nothing is
+collected or shared by the app. Three things to know:
+
+* **Family guardian texts are SMS sent from the user's number** with the `SEND_SMS` permission the SMS role already
+  grants. They go only to the one or two people the user adds in Shield › Scam Guard › Family safety, only after
+  Scam Guard has warned about a code, a payment request or a debit during a call with an unknown number, at most one
+  every 10 minutes and five a day. They never contain the code, the message or the full caller number. The SMS
+  declaration text below now mentions them.
+* **Encrypted backup** writes one file through Android's own file picker (Storage Access Framework), to a place the
+  user picks, and reads one back the same way. No storage permission, nothing sent anywhere. The file is sealed
+  with a password only the user knows (PBKDF2-SHA256, AES-256-GCM); Callion keeps no copy of the password. Moving a
+  backup off the phone is something the user does themselves, which the Data safety form does not count as the
+  app sharing data.
+* **AI receptionist replies** are spoken to the caller by the same on-device voice that already screens calls. The
+  "keep them busy" option for scam callers only ever says scripted filler lines and never shares anything.
+
 1.1.0 (Smart inbox) adds no permission and no declaration, and the Data safety answers stay the same. Smart
 folders, the money inbox, bill reminders and auto-replies all work on the phone from messages Callion already stores.
 Two things to keep in mind:
@@ -164,7 +181,9 @@ Core functionality: **Default SMS handler**.
 > device by an offline spam classifier, and messages judged as spam or phishing are filed in a
 > separate Spam view. It also sorts texts into folders, shows bank and UPI payments and bills due from those
 > texts, and, only when the user sets up an auto-reply rule (for example "Driving, 6 to 7 PM"), texts back a
-> person who called or messaged during that time. Messages are stored only on the device in an encrypted database; the app
+> person who called or messaged during that time. If the user adds family guardians, it texts them to call the user
+> when a one-time code or payment request arrives during a call with an unknown number; the code itself is never
+> sent. Messages are stored only on the device in an encrypted database; the app
 > has no internet permission, so no message content can leave the device. The SMS permissions
 > are used only while Callion holds the default SMS role and are never requested otherwise.
 
@@ -258,6 +277,12 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
    calls database. Call summaries and action items are worked out on the device from the note and the AI-screened
    part of the call. They leave the phone only if the user taps Add to calendar or Save to notes, which hands them
    to an app the user picks.
+
+9. Family safety and backup (1.3.0): the names and numbers of up to two family guardians, and the time and kind of
+   each alert sent to them, are stored in the encrypted messages database. A guardian alert is an ordinary text sent
+   from the user's number and never contains the code, the message or the full caller number. A backup is a file
+   the user saves through Android's file picker, encrypted with a password only they know; Callion does not send it
+   anywhere and keeps no copy of the password.
 
 ## 5. Pre-submission checklist
 

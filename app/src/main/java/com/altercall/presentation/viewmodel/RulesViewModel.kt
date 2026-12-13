@@ -68,6 +68,7 @@ class RulesViewModel @Inject constructor(
                 playsAs = neural.describe(VoiceCatalog.byId(s.voiceId), s.speechRate)?.description,
                 previewing = p, importing = i,
             ),
+            receptionist = s.receptionist,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RulesUiState(voice = VoiceUi(options = options)))
 
@@ -101,6 +102,7 @@ class RulesViewModel @Inject constructor(
     }
     fun setRetention(d: Int) = viewModelScope.launch { settings.setRetentionDays(d) }
     fun setBiometric(v: Boolean) = viewModelScope.launch { settings.setBiometricLock(v) }
+    fun setReceptionist(r: com.altercall.ai.receptionist.ReceptionistRules) = viewModelScope.launch { settings.setReceptionist(r) }
 
     /** Selecting a chip while a preview plays restarts the preview in the new voice. */
     fun setVoice(id: String) = viewModelScope.launch {

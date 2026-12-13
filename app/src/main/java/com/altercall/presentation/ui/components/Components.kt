@@ -122,6 +122,7 @@ fun outcomeColor(o: CallOutcome): Color = when (o) {
     CallOutcome.AI_ESCALATED, CallOutcome.USER_TOOK_OVER, CallOutcome.ALLOWED -> AlterColors.Emerald
     CallOutcome.MESSAGE_TAKEN, CallOutcome.FAILED_OPEN -> AlterColors.Amber
     CallOutcome.MISSED, CallOutcome.DECLINED -> AlterColors.Crimson
+    CallOutcome.AI_REPLIED -> AlterColors.Sky
 }
 
 fun outcomeLabel(o: CallOutcome): String = when (o) {
@@ -134,6 +135,7 @@ fun outcomeLabel(o: CallOutcome): String = when (o) {
     CallOutcome.MISSED -> "Missed"
     CallOutcome.FAILED_OPEN -> "Rang normally"
     CallOutcome.DECLINED -> "Declined"
+    CallOutcome.AI_REPLIED -> "AI replied"
 }
 
 fun intentLabel(i: CallerIntent): String = when (i) {
@@ -264,4 +266,21 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
             }
         }
     }
+}
+
+/** Elder mode (1.3.0): text this much larger than the phone's own setting, capped so layouts still fit. */
+const val ELDER_FONT_BOOST = 1.2f
+
+/**
+ * Elder mode's bigger text for everything inside [content]. It scales on top of the phone's font size and stops at
+ * 2x, the largest size every Callion screen is checked at.
+ */
+@Composable
+fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) {
+    // Always the same provider, so switching elder mode only rescales text. Branching here would make Compose
+    // rebuild everything inside, which resets navigation back to the start screen.
+    val d = LocalDensity.current
+    val boost = if (enabled) ELDER_FONT_BOOST else 1f
+    val scaled = androidx.compose.ui.unit.Density(d.density, (d.fontScale * boost).coerceAtMost(maxOf(2f, d.fontScale)))
+    androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaled, content = content)
 }
