@@ -16,6 +16,7 @@ import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.util.Log
 import com.altercall.ai.CallPipeline
+import com.altercall.ai.IntentPredictor
 import com.altercall.ai.IntentClassifier
 import com.altercall.ai.IntentPrediction
 import com.altercall.ai.OfflineStt
@@ -360,7 +361,7 @@ class AlterInCallService : InCallService() {
 
         // Steps 2–3 · Switch and rules: the risk engine's verdict, routed by the global screening switch.
         val raw = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, null) }
-        s.predicted = predicting.await()
+        s.predicted = IntentPredictor.badge(predicting.await(), raw?.verdict?.score)
         val step = CallPipeline.route(raw?.verdict, settings.current().screeningOn)
         s.evaluated = raw?.routed(step)
         // The caller may have hung up while we were scoring: never ring or answer a call that is gone.

@@ -94,13 +94,20 @@ class InCallActivity : ComponentActivity() {
      */
     private fun openContact(number: String?) {
         vm.contactFor(number) { id ->
-            runCatching {
-                startActivity(Intent(this, com.altercall.presentation.MainActivity::class.java)
-                    .setAction(com.altercall.presentation.MainActivity.ACTION_OPEN_CONTACT)
-                    .putExtra(com.altercall.presentation.MainActivity.EXTRA_CONTACT_ID, id ?: -1L)
-                    .putExtra(com.altercall.presentation.MainActivity.EXTRA_NUMBER, number)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            val open = {
+                runCatching {
+                    startActivity(Intent(this, com.altercall.presentation.MainActivity::class.java)
+                        .setAction(com.altercall.presentation.MainActivity.ACTION_OPEN_CONTACT)
+                        .putExtra(com.altercall.presentation.MainActivity.EXTRA_CONTACT_ID, id ?: -1L)
+                        .putExtra(com.altercall.presentation.MainActivity.EXTRA_NUMBER, number)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }
             }
+            // This screen shows over the lock screen; contacts don't, so unlock first rather than open them unseen.
+            val km = getSystemService(KeyguardManager::class.java)
+            if (km?.isKeyguardLocked == true) km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() { open() }
+            }) else open()
         }
     }
 

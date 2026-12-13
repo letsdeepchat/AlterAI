@@ -18,7 +18,7 @@ import javax.inject.Inject
  *
  * On: contacts ring at once and unknown callers talk to the AI first. Off: every call rings straight through (numbers
  * the user blocked are still declined). Same setting as Shield and Settings › AI call screening. The tile reads the
- * setting each time the panel opens, so it never shows a stale state.
+ * setting each time the panel opens, so it never shows a stale state. On a locked phone it asks to unlock first.
  */
 @AndroidEntryPoint
 class ScreeningTileService : TileService() {
@@ -33,6 +33,11 @@ class ScreeningTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        // Turning call screening off from the lock screen would let anyone holding the phone do it: unlock first.
+        if (isLocked) unlockAndRun { toggle() } else toggle()
+    }
+
+    private fun toggle() {
         scope.launch {
             val on = !settings.current().screeningOn
             settings.setScreeningOn(on)

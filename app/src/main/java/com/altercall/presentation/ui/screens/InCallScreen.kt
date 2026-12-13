@@ -244,7 +244,7 @@ fun InCallScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) { ConferenceMembers(state.participants, onSeparate, onEndParticipant, Modifier) }
         } else if (showNote && state.phase != InCallPhase.RINGING && state.phase != InCallPhase.ENDED) {
             Spacer(Modifier.height(14.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) { NoteEditor(state.note.orEmpty(), onDone = { onNote(it); showNote = false }) }
+            Box(Modifier.weight(1f).fillMaxWidth()) { NoteEditor(state.note.orEmpty(), onChange = onNote, onDone = { onNote(it); showNote = false }) }
         } else if (showKeypad && (state.phase == InCallPhase.ACTIVE || state.phase == InCallPhase.HOLDING)) {
             Spacer(Modifier.weight(1f))
             InCallKeypad(onDtmf)
@@ -399,9 +399,9 @@ private fun MenuRow(icon: ImageVector, title: String, subtitle: String? = null, 
     )
 }
 
-/** ⋮ › Note: jot something down while you talk. Saved with this call; the call summary turns to-dos into action items. */
+/** ⋮ › Note: jot something down while you talk. Saved with this call as you type; the call summary turns to-dos into action items. */
 @Composable
-private fun NoteEditor(initial: String, onDone: (String) -> Unit) {
+private fun NoteEditor(initial: String, onChange: (String) -> Unit, onDone: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlterColors.Card).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -409,7 +409,8 @@ private fun NoteEditor(initial: String, onDone: (String) -> Unit) {
             TextButton(onClick = { onDone(text) }) { Text("Done", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold) }
         }
         OutlinedTextField(
-            value = text, onValueChange = { text = it.take(2_000) },
+            // Saved as you type, so a call that ends with the note still open keeps it.
+            value = text, onValueChange = { text = it.take(2_000); onChange(text) },
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp),
             placeholder = { Text("Names, numbers, \"call back tomorrow at 5\"…", color = AlterColors.TextMuted) },
         )

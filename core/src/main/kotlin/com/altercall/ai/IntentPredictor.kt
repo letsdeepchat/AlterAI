@@ -53,6 +53,16 @@ object IntentPredictor {
 
     const val MIN_EVIDENCE = 1.2
 
+    /** Risk at which the call screen shows the risk score (CallLabels.RISK_WORTH_SHOWING in the app). */
+    const val RISKY = 0.35
+
+    /**
+     * The badge to show next to a risk score. A risky caller is never badged "Likely personal", which would contradict
+     * the risk; the other categories stay (a "bank" call with high risk is worth seeing as both).
+     */
+    fun badge(p: IntentPrediction?, riskScore: Double?): IntentPrediction? =
+        p?.takeUnless { it.category == CallCategory.PERSONAL && (riskScore ?: 0.0) >= RISKY }
+
     fun predict(c: Clues): IntentPrediction? {
         val score = HashMap<CallCategory, Double>()
         val reasons = HashMap<CallCategory, Pair<Double, String>>()

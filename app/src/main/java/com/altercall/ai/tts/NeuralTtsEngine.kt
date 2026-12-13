@@ -89,7 +89,7 @@ class NeuralTtsEngine(
     /** Off while a call loads the voice: the caller shouldn't wait for a benchmark. */
     @Volatile private var benchmarkOnLoad = true
     /** Screened calls using the voice right now; while > 0 the idle timer never unloads it. */
-    @Volatile private var callHolds = 0
+    private val callHolds = java.util.concurrent.atomic.AtomicInteger(0)
     private val prefs = context.getSharedPreferences("neural_tts", Context.MODE_PRIVATE)
 
     /** Low-RAM devices (or < 3 GB) get Piper whenever it is installed: ~50 MB resident vs ~200 MB for Kokoro. */
@@ -129,7 +129,7 @@ class NeuralTtsEngine(
      * Each call balances this with [releaseAfterCall].
      */
     suspend fun loadForCall(tier: TtsTier, timeoutMs: Long): Boolean {
-        callHolds++
+        callHolds.incrementAndGet()
         if (tier == TtsTier.SYSTEM) return false
         prewarm(tier, benchmark = false)
         return withTimeoutOrNull(timeoutMs) { status.first { it.checked && !it.loading } }?.ready == true
@@ -137,8 +137,7 @@ class NeuralTtsEngine(
 
     /** The AI is done with a call: unload the voice now, unless another screened call still uses it. */
     fun releaseAfterCall() {
-        callHolds = (callHolds - 1).coerceAtLeast(0)
-        if (callHolds == 0) release()
+        if (callHolds.updateAndGet { (it - 1).coerceAtLeast(0) } == 0) release()
     }
 
     /**
@@ -165,7 +164,7 @@ class NeuralTtsEngine(
         idleJob?.cancel()
         idleJob = scope.launch {
             kotlinx.coroutines.delay(IDLE_RELEASE_MS)
-            if (callHolds == 0 && player == null && backend != null) { Log.i(TAG, "idle: unloading the neural voice"); release() }
+            if (callHolds.get() == 0 && player == null && backend != null) { Log.i(TAG, "idle: unloading the neural voice"); release() }
         }
     }
 
@@ -203,7 +202,7 @@ class NeuralTtsEngine(
                 tier = policy.choose(s.kokoro.toState(), s.piper.toState(), preferred, lowMemory)
             }
             _status.update { it.copy(tier = tier, ready = tier != TtsTier.SYSTEM && backend != null, loading = false, checked = true, standby = false) }
-            if (backend != null && callHolds == 0) scheduleIdleRelease()
+            if (backend != null && callHolds.get() == 0) scheduleIdleRelease()
         } catch (t: Throwable) {
             Log.e(TAG, "neural TTS init failed", t)
             unload()
@@ -315,7 +314,7 @@ class NeuralTtsEngine(
         } finally {
             out.release()
             if (player === out) player = null
-            if (callHolds == 0) scheduleIdleRelease()
+            if (callHolds.get() == 0) scheduleIdleRelease()
         }
     }
 

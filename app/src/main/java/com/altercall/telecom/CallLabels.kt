@@ -36,7 +36,7 @@ object CallLabels {
         return parts.joinToString(" · ").ifEmpty { "Incoming call" }
     }
 
-    const val RISK_WORTH_SHOWING = 0.35
+    const val RISK_WORTH_SHOWING = com.altercall.ai.IntentPredictor.RISKY
 
     /** The handle's number, or null when it is missing or blank. */
     fun number(schemeSpecificPart: String?): String? = schemeSpecificPart?.trim()?.takeIf { it.isNotEmpty() }

@@ -55,4 +55,15 @@ class IntentPredictorTest {
         assertThat(IntentPredictor.mentions("Delivery agent: Ravi 98xxxxx211", n)).isFalse()
         assertThat(IntentPredictor.mentions("OTP 482193 for order 12345678", n)).isFalse()
     }
+
+    @Test fun `a risky caller is never badged personal, other badges stay`() {
+        val personal = IntentPredictor.predict(Clues(repliedToNumber = true, textsFromNumber = 4))!!
+        assertThat(personal.category).isEqualTo(CallCategory.PERSONAL)
+        assertThat(IntentPredictor.badge(personal, 0.1)).isEqualTo(personal)
+        assertThat(IntentPredictor.badge(personal, null)).isEqualTo(personal)
+        assertThat(IntentPredictor.badge(personal, 0.8)).isNull()
+        val bank = personal.copy(category = CallCategory.FINANCIAL)
+        assertThat(IntentPredictor.badge(bank, 0.8)).isEqualTo(bank)
+        assertThat(IntentPredictor.badge(null, 0.8)).isNull()
+    }
 }
