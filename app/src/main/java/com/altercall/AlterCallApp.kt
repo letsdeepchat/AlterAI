@@ -9,7 +9,6 @@ import com.altercall.data.local.DatabaseHolder
 import com.altercall.data.work.TranscriptPurgeWorker
 import com.altercall.di.ApplicationScope
 import com.altercall.ai.tts.NeuralTtsEngine
-import com.altercall.ai.tts.VoiceCatalog
 import com.altercall.data.prefs.SettingsRepository
 import com.altercall.sms.SmsNotifications
 import com.altercall.telecom.CallManager
@@ -33,6 +32,8 @@ class AlterCallApp : Application(), Configuration.Provider {
     @Inject lateinit var callManager: CallManager
     @Inject lateinit var smsIngest: com.altercall.sms.SmsIngest
     @Inject lateinit var smsNotifications: SmsNotifications
+    @Inject lateinit var ttsStore: com.altercall.ai.tts.TtsModelStore
+    @Inject lateinit var voicePack: com.altercall.ai.tts.VoicePack
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -54,10 +55,14 @@ class AlterCallApp : Application(), Configuration.Provider {
         appScope.launch {
             runCatching { db.db() }.onFailure { CrashLog.breadcrumb("warm-up: database failed: ${it.javaClass.simpleName}") }
             runCatching { model.load() }
-            // Load the neural voice off the main thread (Dispatchers.Default/IO via appScope).
-            // Native failures are handled inside: NativeGuard skips a tier that crashed before.
-            runCatching { neuralTts.prewarm(VoiceCatalog.byId(settings.current().voiceId).family) }
-                .onFailure { CrashLog.breadcrumb("warm-up: voice failed: ${it.javaClass.simpleName}") }
+            // 1.2.0: the neural voice (≈150–250 MB) is no longer loaded here. The call pipeline loads it only for a
+            // caller the AI answers and frees it afterwards (see NeuralTtsEngine.loadForCall).
+            // Play installs get the voices as a fast-follow pack; if that download failed or was cleared, ask Play again.
+            runCatching {
+                if (ttsStore.locate(com.altercall.ai.tts.TtsTier.KOKORO) == null && ttsStore.locate(com.altercall.ai.tts.TtsTier.PIPER) == null) {
+                    voicePack.requestIfMissing()
+                }
+            }
             // New spam rules: re-sort messages stored before this version (once).
             runCatching {
                 val prefs = getSharedPreferences("sms_classifier", MODE_PRIVATE)
@@ -70,7 +75,7 @@ class AlterCallApp : Application(), Configuration.Provider {
         }
     }
 
-    /** Kokoro holds ~150–250 MB native memory: give it back when backgrounded and no call is active. */
+    /** Kokoro holds ~150–250 MB native memory: if a preview left it loaded, give it back when backgrounded and no call is active. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND && callManager.call.value == null) neuralTts.release()

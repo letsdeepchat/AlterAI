@@ -69,6 +69,7 @@ fun ShieldScreen(
     onToggleOtpGuard: (Boolean) -> Unit = {},
     onCheck: () -> Unit = {},
     onHelplines: () -> Unit = {},
+    onToggleScreening: (Boolean) -> Unit = {},
 ) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -81,6 +82,7 @@ fun ShieldScreen(
             }
         }
         item { MasterToggle(state, onToggleAi) }
+        item { ScreeningCard(state, onToggleScreening) }
         item { ScamGuardCard(state.otpGuard, state.reportsMade, onToggleOtpGuard, onCheck, onHelplines) }
         item {
             SectionCard(title = "Sensitivity") {
@@ -91,9 +93,9 @@ fun ShieldScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     when (state.sensitivity) {
-                        Sensitivity.STRICT -> "Screen or block anything that looks even slightly risky. Some legitimate callers will be screened."
-                        Sensitivity.BALANCED -> "On-device model + your rules decide. Recommended."
-                        Sensitivity.CONTACTS_ONLY -> "Only contacts ring through; everyone else talks to the AI first."
+                        Sensitivity.STRICT -> "Declines likely spam before it rings, and takes a message when a caller stays vague. Texts are filtered harder."
+                        Sensitivity.BALANCED -> "Declines only near-certain spam; other unknown callers talk to the AI first. Recommended."
+                        Sensitivity.CONTACTS_ONLY -> "Calls as in Balanced. Texts from numbers you haven't saved are filtered harder."
                     },
                     style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary,
                 )
@@ -191,6 +193,49 @@ private fun MasterToggle(state: ShieldUiState, onToggle: (Boolean) -> Unit) {
             color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(12.dp))
         Switch(checked = state.aiEnabled, onCheckedChange = onToggle, colors = alterSwitchColors())
+    }
+}
+
+/**
+ * The global call-screening switch (1.2.0) and what it does, step by step: the check runs in this order for every
+ * incoming call, and the AI's voice is only loaded for the last step.
+ */
+@Composable
+private fun ScreeningCard(state: ShieldUiState, onToggle: (Boolean) -> Unit) {
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Screen unknown callers", style = MaterialTheme.typography.titleMedium)
+                Text(if (state.screeningOn) "The AI checks who's calling before your phone rings" else "Off: every call rings straight through",
+                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+            }
+            Switch(checked = state.screeningOn, onCheckedChange = onToggle, colors = alterSwitchColors())
+        }
+        Spacer(Modifier.height(12.dp))
+        val on = state.screeningOn
+        FlowStep(1, "Contacts ring straight away", "No AI, nothing loaded", AlterColors.Emerald)
+        FlowStep(2, "Numbers you blocked are declined", "Always, even with screening off", AlterColors.Crimson)
+        FlowStep(3, "Unknown callers talk to the AI first", if (on) "It asks who they are and why they're calling" else "Skipped: they ring like anyone else", if (on) AlterColors.Amber else AlterColors.TextMuted)
+        FlowStep(4, "Real callers ring you; the rest leave a summary", if (on) "Bank 1600 lines and numbers you allowed always ring" else "Skipped", if (on) AlterColors.Sky else AlterColors.TextMuted)
+        if (on && !state.dialerRoleHeld) {
+            Spacer(Modifier.height(4.dp))
+            Text("Make Callion your phone app for the AI to answer. Until then it can only silence likely spam.",
+                style = MaterialTheme.typography.bodySmall, color = AlterColors.Amber)
+        }
+    }
+}
+
+@Composable
+private fun FlowStep(n: Int, title: String, detail: String, color: Color) {
+    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(24.dp).clip(CircleShape).background(color.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            Text("$n", color = color, style = MaterialTheme.typography.labelMedium)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = if (color == AlterColors.TextMuted) AlterColors.TextMuted else AlterColors.TextPrimary)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+        }
     }
 }
 

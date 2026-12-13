@@ -77,8 +77,36 @@ class InCallActivity : ComponentActivity() {
                     onAnswerWaiting = { vm.answerWaiting(it) },
                     onSeparate = { vm.separate(it) }, onEndParticipant = { vm.endParticipant(it) },
                     onSelectSim = { vm.selectSim(it) },
+                    onBluetooth = vm::bluetooth,
+                    onBluetoothSettings = { runCatching { startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) } },
+                    onContact = { openContact(state.number) },
+                    onBlock = { vm.block(state.number) },
+                    onNote = vm::saveNote,
                 )
             }
+        }
+    }
+
+    /**
+     * ⋮ › View contact / Add to contacts. Opens Callion's own contact page (or a new contact with the number filled in)
+     * over the call; the call keeps going and its notification brings this screen back.
+     */
+    private fun openContact(number: String?) {
+        vm.contactFor(number) { id ->
+            val open = {
+                runCatching {
+                    startActivity(Intent(this, com.altercall.presentation.MainActivity::class.java)
+                        .setAction(com.altercall.presentation.MainActivity.ACTION_OPEN_CONTACT)
+                        .putExtra(com.altercall.presentation.MainActivity.EXTRA_CONTACT_ID, id ?: -1L)
+                        .putExtra(com.altercall.presentation.MainActivity.EXTRA_NUMBER, number)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }
+            }
+            // This screen shows over the lock screen; contacts don't, so unlock first rather than open them unseen.
+            val km = getSystemService(KeyguardManager::class.java)
+            if (km?.isKeyguardLocked == true) km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() { open() }
+            }) else open()
         }
     }
 

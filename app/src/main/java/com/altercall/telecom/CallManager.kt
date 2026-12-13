@@ -29,6 +29,13 @@ data class CallUi(
     val known: Boolean = false,
     /** 1.0.9 Scam Guard: the user placed this call. */
     val outgoing: Boolean = false,
+    /** 1.2.0: where the call's audio plays and whether Bluetooth can take it. */
+    val audio: AudioRoutes = AudioRoutes(),
+    /** 1.2.0 copilot: "Likely delivery" for an unknown caller, and the clue behind it. */
+    val predicted: String? = null,
+    val predictedWhy: String? = null,
+    /** 1.2.0: the note typed in the call screen during this call. */
+    val note: String? = null,
 )
 
 /** The last call that ended, kept for [com.altercall.ai.guard.OtpGuard.GRACE_MS] so a code that arrives just after is still guarded. */
@@ -88,6 +95,8 @@ class CallManager {
     fun toggleMute() = svc?.toggleMute()
     fun toggleSpeaker() = svc?.toggleSpeaker()
     fun toggleHold() = svc?.toggleHold()
+    fun toggleBluetooth() = svc?.toggleBluetooth()
+    fun setNote(text: String) = svc?.setNote(text)
     fun swap(): Boolean = svc?.swap() ?: false
     fun merge(): Boolean = svc?.merge() ?: false
     /** Answer the waiting call; [endCurrent] hangs up the call you're on first, otherwise Android holds it. */

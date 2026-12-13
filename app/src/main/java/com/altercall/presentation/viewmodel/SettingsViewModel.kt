@@ -69,7 +69,7 @@ class SettingsViewModel @Inject constructor(
         combine(smsRole, voicemail) { a, b -> a to b },
     ) { s, blocked, callCount, spam, (held, vm) ->
         CallSettingsUi(
-            filterSpam = s.aiEnabled, showSpamId = s.showSpamId, sensitivity = s.sensitivity,
+            filterSpam = s.aiEnabled, screenCalls = s.screeningOn, showSpamId = s.showSpamId, sensitivity = s.sensitivity,
             assistedDialing = s.assistedDialing, homeCountry = cc.callingCode(),
             keepTranscripts = s.keepTranscripts, retentionDays = s.retentionDays,
             announce = s.announce, flipToSilence = s.flipToSilence, gesture = s.gesture,
@@ -103,6 +103,7 @@ class SettingsViewModel @Inject constructor(
         when (id) {
             SettingId.SHOW_SPAM_ID -> settings.setShowSpamId(on)
             SettingId.FILTER_SPAM -> settings.setAiEnabled(on)
+            SettingId.SCREEN_CALLS -> settings.setScreeningOn(on)
             SettingId.ASSISTED -> settings.setAssistedDialing(on)
             SettingId.KEEP_TRANSCRIPTS -> settings.setKeepTranscripts(on)
             SettingId.FLIP -> settings.setFlipToSilence(on)

@@ -91,6 +91,10 @@ class RecentsActions(
     val onPlay: (CallItemUi) -> Unit = {},
     /** Scam Guard: report this caller to TRAI 1909, Chakshu or 1930. */
     val onReport: (CallItemUi) -> Unit = {},
+    /** Copilot: put an action item in the calendar app (its editor opens, filled in). */
+    val onAddToCalendar: (CallItemUi, com.altercall.ai.copilot.ActionItem) -> Unit = { _, _ -> },
+    /** Copilot: send the summary to a notes app. */
+    val onShareSummary: (CallItemUi) -> Unit = {},
 )
 
 private val KEYS = listOf(

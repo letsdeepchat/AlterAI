@@ -18,6 +18,7 @@ sqlite = "2.6.1"
 sqlcipher = "4.10.0"
 datastore = "1.1.7"
 work = "2.10.5"
+playAssetDelivery = "2.3.0"
 biometric = "1.1.0"
 litert = "1.4.0"
 junit = "4.13.2"
@@ -28,6 +29,7 @@ robolectric = "4.18.1"
 androidxTestCore = "1.7.0"
 
 [libraries]
+play-asset-delivery-ktx = { module = "com.google.android.play:asset-delivery-ktx", version.ref = "playAssetDelivery" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }

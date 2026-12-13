@@ -33,6 +33,7 @@ class ShieldViewModel @Inject constructor(
     private val readiness: OfflineReadiness,
     calls: CallLogRepository,
     neural: NeuralTtsEngine,
+    private val voicePack: com.altercall.ai.tts.VoicePack,
     sms: SmsRepository,
 ) : ViewModel() {
 
@@ -56,14 +57,15 @@ class ShieldViewModel @Inject constructor(
     ) { b, s, t, x, r -> listOf(b, s, t, x, r) }
 
     /** Static checks (TTS voice, STT, LiteRT, DB) + the live neural-engine status. */
-    private val readinessLive = combine(readinessState, neural.status) { rd, n ->
-        val nu = n.toUi()
+    private val packNote = MutableStateFlow<String?>(null)
+    private val readinessLive = combine(readinessState, neural.status, packNote) { rd, n, pack ->
+        val nu = n.toUi(pack)
         rd.copy(neural = nu.check, neuralDetail = nu.title + " · " + nu.detail)
     }
 
     val state: StateFlow<ShieldUiState> = combine(settings.settings, rolesState, permsState, readinessLive, counts) { st, r, p, rd, c ->
         ShieldUiState(
-            aiEnabled = st.aiEnabled, screeningRoleHeld = r.screening, dialerRoleHeld = r.dialer,
+            aiEnabled = st.aiEnabled, screeningOn = st.screeningOn, screeningRoleHeld = r.screening, dialerRoleHeld = r.dialer,
             screeningRoleAvailable = r.screeningAvail, dialerRoleAvailable = r.dialerAvail,
             sensitivity = st.sensitivity, readiness = rd,
             blockedToday = c[0], screenedToday = c[1], totalToday = c[2],
@@ -76,6 +78,7 @@ class ShieldViewModel @Inject constructor(
     init { refreshReadiness() }
 
     fun setAiEnabled(v: Boolean) = viewModelScope.launch { settings.setAiEnabled(v) }
+    fun setScreeningOn(v: Boolean) = viewModelScope.launch { settings.setScreeningOn(v) }
     fun setSensitivity(s: Sensitivity) = viewModelScope.launch { settings.setSensitivity(s) }
     fun setOtpGuard(v: Boolean) = viewModelScope.launch { settings.setOtpGuard(v) }
 
@@ -87,7 +90,10 @@ class ShieldViewModel @Inject constructor(
 
     fun roleIntent(role: AppRole) = roles.requestIntent(role)
 
-    fun refreshReadiness() = viewModelScope.launch { readinessState.value = readiness.check().toUi() }
+    fun refreshReadiness() = viewModelScope.launch {
+        readinessState.value = readiness.check().toUi()
+        packNote.value = voicePack.describe()
+    }
 
     private fun readRoles() = Roles(
         roles.isHeld(AppRole.CALL_SCREENING), roles.isHeld(AppRole.DIALER),

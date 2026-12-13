@@ -73,7 +73,7 @@ class StaleCallCleanupTest {
         val store = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create {
             java.io.File(context.cacheDir, "incall-test-${System.nanoTime()}.preferences_pb")
         }
-        val vm = InCallViewModel(calls, com.altercall.data.prefs.SettingsRepository(store))
+        val vm = InCallViewModel(calls, com.altercall.data.prefs.SettingsRepository(store)) { error("More menu isn't used here") }
         assertThat(vm.callGone.first()).isTrue()          // opened with no call at all
         assertThat(vm.noLiveCall()).isTrue()
         calls.publish(CallUi("Rahul", null, CallUiState.RINGING))
