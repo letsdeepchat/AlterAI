@@ -91,6 +91,8 @@ class CallManager {
     fun declineWithMessage(text: String): Boolean = svc?.declineWithMessage(text) ?: false
     fun hangUp(): Boolean = svc?.hangUpFocused() ?: false
     fun takeOver(): Boolean = svc?.takeOver() ?: false
+    /** 1.3.0: the screening assistant says [text] to the caller, then hangs up when [endCall] is set. */
+    fun sayForMe(text: String, endCall: Boolean): Boolean = svc?.sayForMe(text, endCall) ?: false
     internal fun notificationAction(action: String, key: Long): Boolean = svc?.notificationAction(action, key) ?: false
     fun toggleMute() = svc?.toggleMute()
     fun toggleSpeaker() = svc?.toggleSpeaker()

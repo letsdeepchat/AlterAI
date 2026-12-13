@@ -82,6 +82,7 @@ class InCallActivity : ComponentActivity() {
                     onContact = { openContact(state.number) },
                     onBlock = { vm.block(state.number) },
                     onNote = vm::saveNote,
+                    onSayForMe = { text, end -> vm.sayForMe(text, end) },
                 )
             }
         }

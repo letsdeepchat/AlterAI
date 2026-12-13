@@ -1,5 +1,6 @@
 package com.altercall.data.backup
 
+import com.altercall.ai.receptionist.ReceptionistRules
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.backup.BackupCrypto
 import com.altercall.data.local.AutoReplyRuleEntity
@@ -63,6 +64,11 @@ class BackupManager @Inject constructor(
             .put("otpGuard", s.otpGuard).put("guardContacts", s.guardContacts).put("reminders", s.reminders)
             .put("guardianAlerts", s.guardianAlerts).put("elderMode", s.elderMode).put("retentionDays", s.retentionDays)
             .put("quickResponses", JSONArray(s.quickResponses))
+            .put("callScreening", s.callScreening)
+            .put("receptionist", JSONObject().put("delivery", ReceptionistRules.encode(s.receptionist.delivery))
+                .put("appointments", ReceptionistRules.encode(s.receptionist.appointments))
+                .put("sales", ReceptionistRules.encode(s.receptionist.sales))
+                .put("scams", ReceptionistRules.encode(s.receptionist.scams)))
     }
 
     private suspend fun restoreSettings(j: JSONObject) {
@@ -77,6 +83,16 @@ class BackupManager @Inject constructor(
         if (j.has("guardianAlerts")) settings.setGuardianAlerts(j.getBoolean("guardianAlerts"))
         if (j.has("retentionDays")) settings.setRetentionDays(j.getInt("retentionDays"))
         j.optJSONArray("quickResponses")?.let { a -> settings.setQuickResponses((0 until a.length()).map { a.getString(it) }) }
+        // After elder mode, which switches screening on: the saved switch wins.
+        if (j.has("callScreening")) settings.setScreeningOn(j.getBoolean("callScreening"))
+        j.optJSONObject("receptionist")?.let { r ->
+            val d = ReceptionistRules.DEFAULT
+            fun pick(k: String, fb: com.altercall.ai.receptionist.RuleAction) = ReceptionistRules.decode(r.optString(k).ifEmpty { null }, fb)
+            settings.setReceptionist(ReceptionistRules(
+                delivery = pick("delivery", d.delivery), appointments = pick("appointments", d.appointments),
+                personal = d.personal, sales = pick("sales", d.sales), scams = pick("scams", d.scams),
+            ))
+        }
     }
 
     companion object {

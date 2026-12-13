@@ -83,6 +83,7 @@ class InCallViewModel @Inject constructor(
     fun reply(text: String) = calls.declineWithMessage(text)
     fun hangUp() = calls.hangUp()
     fun takeOver() = calls.takeOver()
+    fun sayForMe(text: String, endCall: Boolean) = calls.sayForMe(text, endCall)
     fun mute() = calls.toggleMute()
     fun speaker() = calls.toggleSpeaker()
     fun hold() = calls.toggleHold()

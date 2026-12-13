@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -155,7 +159,7 @@ private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Un
             Pill("Keeping a scammer busy · nothing real is shared", AlterColors.Amber); Spacer(Modifier.height(10.dp))
         }
         if (sim.running && live.resolution == null && live.phase != LiveScreeningState.Phase.GREETING) {
-            CallReplyChips(live.intent?.intent, onReply)
+            CallReplyChips(live.intent?.intent, onReply = onReply)
             Spacer(Modifier.height(10.dp))
         }
         if (sim.running && live.phase == LiveScreeningState.Phase.LISTENING) {
@@ -209,20 +213,57 @@ fun phaseLabel(p: LiveScreeningState.Phase) = when (p) {
     LiveScreeningState.Phase.FAILED -> "Fallback"
 }
 
-/** Lines the user can tap for the assistant to say to the caller, picked for what the caller said. */
+/**
+ * Lines the user can tap for the assistant to say to the caller, picked for what the caller said. Lines that hang up
+ * afterwards carry an end-call mark. [compact] puts them in one sideways-scrolling row (the live call screen, where the
+ * transcript needs the height).
+ */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun CallReplyChips(intent: com.altercall.domain.CallerIntent?, onReply: (String, Boolean) -> Unit) {
-    Text("Say for me", fontSize = 12.sp, color = AlterColors.TextSecondary)
-    Spacer(Modifier.height(6.dp))
-    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        com.altercall.ai.receptionist.CallQuickReplies.forIntent(intent).forEach { r ->
-            Box(
-                Modifier.clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, (if (r.endsCall) AlterColors.Sky else AlterColors.Emerald).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                    .clickable(onClickLabel = if (r.endsCall) "Say this and hang up" else "Say this") { onReply(r.text, r.endsCall) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) { Text(r.text, fontSize = 13.sp, color = AlterColors.TextPrimary) }
+fun CallReplyChips(intent: com.altercall.domain.CallerIntent?, compact: Boolean = false, onReply: (String, Boolean) -> Unit) {
+    val replies = com.altercall.ai.receptionist.CallQuickReplies.forIntent(intent)
+    if (compact && androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) {
+        // Largest font sizes: one button and a menu, so the transcript keeps its room on the call screen.
+        var open by remember { mutableStateOf(false) }
+        Box {
+            androidx.compose.material3.OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Say for me…", color = AlterColors.TextPrimary)
+            }
+            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
+                replies.forEach { r ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(r.text) },
+                        onClick = { open = false; onReply(r.text, r.endsCall) },
+                        trailingIcon = if (r.endsCall) { { Icon(Icons.Filled.CallEnd, contentDescription = "Hangs up after", tint = AlterColors.Sky) } } else null,
+                    )
+                }
+            }
         }
+        return
+    }
+    Text("Say for me", fontSize = if (compact) com.altercall.presentation.ui.components.cappedSp(12.sp) else 12.sp, color = AlterColors.TextSecondary)
+    Spacer(Modifier.height(6.dp))
+    val chip: @Composable (com.altercall.ai.receptionist.CallQuickReply) -> Unit = { r ->
+        Row(
+            Modifier.then(if (compact) Modifier.widthIn(max = 230.dp) else Modifier)
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, (if (r.endsCall) AlterColors.Sky else AlterColors.Emerald).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                .clickable(onClickLabel = if (r.endsCall) "Say this and hang up" else "Say this") { onReply(r.text, r.endsCall) }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // On the call screen the size is capped, so the lines stay readable without pushing the transcript away.
+            Text(r.text, fontSize = if (compact) com.altercall.presentation.ui.components.cappedSp(13.sp) else 13.sp, color = AlterColors.TextPrimary, maxLines = if (compact) 2 else Int.MAX_VALUE,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (r.endsCall) {
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.CallEnd, contentDescription = null, tint = AlterColors.Sky, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+    if (compact) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        replies.forEach { chip(it) }
+    } else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        replies.forEach { chip(it) }
     }
 }

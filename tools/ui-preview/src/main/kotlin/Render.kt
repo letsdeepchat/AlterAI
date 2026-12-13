@@ -548,8 +548,11 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         }
     },
     "63_shield_family_link" to {
+        // Shield › Scam Guard card, which sits below the 1.2.0 screening card (07_shield_full shows the whole page).
         MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
-            ShieldScreen(shieldState.copy(otpGuard = true, reportsMade = 2), {}, {}, {}, {}, p)
+            androidx.compose.foundation.layout.Column(Modifier.padding(p).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                ScamGuardCard(otpGuard = true, reportsMade = 2, onToggleOtpGuard = {}, onCheck = {}, onHelplines = {}, onFamily = {})
+            }
         }
     },
     "64_quick_replies" to {
@@ -579,6 +582,28 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
             BackupScreen(BackupUiState(onPhone = "4,812 texts in 213 conversations"), BackupActions(), p)
             PasswordDialog("Choose a backup password", "Choose where to save", needConfirm = true, onConfirm = {}, onDismiss = {})
+        }
+    },
+    "68_call_say_for_me" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.AI_SCREENING,
+            callerInfo = listOf("Not in your contacts"),
+            live = com.altercall.ai.LiveScreeningState(
+                phase = com.altercall.ai.LiveScreeningState.Phase.LISTENING, level = 0.35f,
+                turns = listOf(
+                    com.altercall.ai.LiveScreeningState.Turn(com.altercall.domain.Speaker.AI, "Hi, this is Asha's assistant. May I know who's calling and why?", 0),
+                    com.altercall.ai.LiveScreeningState.Turn(com.altercall.domain.Speaker.CALLER, "Amazon se delivery hai, parcel le ke gate pe khada hoon", 1, CallerIntent.DELIVERY),
+                ),
+                intent = com.altercall.domain.IntentResult(CallerIntent.DELIVERY, 0.86),
+            )), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "69_receptionist_rules" to {
+        MainScaffold(Tab.RULES, {}) { p ->
+            androidx.compose.foundation.layout.Column(Modifier.padding(p).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                ReceptionistCard(com.altercall.ai.receptionist.ReceptionistRules(
+                    delivery = com.altercall.ai.receptionist.RuleAction.ReplyAndEnd(com.altercall.ai.receptionist.ReceptionistRules.DELIVERY_REPLIES.first()),
+                    scams = com.altercall.ai.receptionist.RuleAction.KeepBusy,
+                )) {}
+            }
         }
     },
 )

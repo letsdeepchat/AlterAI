@@ -132,6 +132,8 @@ fun InCallScreen(
     onBlock: () -> Unit = {},
     /** ⋮ › Note: saved with this call in the history. */
     onNote: (String) -> Unit = {},
+    /** 1.3.0 · Say for me: the screening assistant says the line to the caller; true hangs up after it. */
+    onSayForMe: (String, Boolean) -> Unit = { _, _ -> },
     /** Opens the ⋮ menu on first draw (screenshots only). */
     menuOpenInitially: Boolean = false,
     /** Opens the note editor on first draw (screenshots only). */
@@ -140,6 +142,8 @@ fun InCallScreen(
     var showReplies by remember { mutableStateOf(false) }
     var showKeypad by remember { mutableStateOf(false) }
     var showNote by remember { mutableStateOf(noteOpenInitially) }
+    // After a "say this and hang up" line, the call is ending: no more lines to pick.
+    var endingReply by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
     if (confirmBlock) AlertDialog(
         onDismissRequest = { confirmBlock = false },
@@ -174,7 +178,9 @@ fun InCallScreen(
             Icon(if (state.phase == InCallPhase.AI_SCREENING) Icons.Filled.SmartToy else Icons.Filled.PhoneInTalk, null, tint = accent, modifier = Modifier.size(42.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text(state.label, style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+        // Capped so a number still fits on one line at the largest font sizes (uncapped, 200 % showed only "+91").
+        Text(state.label, style = MaterialTheme.typography.headlineMedium, fontSize = cappedSp(MaterialTheme.typography.headlineMedium.fontSize, 1.1f),
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         if (state.number != null && state.number != state.label) Text(state.number, color = AlterColors.TextSecondary)
         if (state.elapsedLabel.isNotEmpty()) Text(state.elapsedLabel, color = AlterColors.TextSecondary, fontSize = 14.sp)
         if (state.showSpamId) state.callerInfo.forEach {
@@ -282,6 +288,14 @@ fun InCallScreen(
             // The activity is closing: no buttons that would act on a call that no longer exists.
             InCallPhase.ENDED -> Spacer(Modifier.height(72.dp))
             InCallPhase.AI_SCREENING, InCallPhase.AI_ESCALATED -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // While the assistant is still on the line (not yet ringing you), tap a line for it to say.
+                val live = state.live
+                if (state.phase == InCallPhase.AI_SCREENING && live != null && live.resolution == null && !endingReply) {
+                    Column(Modifier.fillMaxWidth()) {
+                        CallReplyChips(live.intent?.intent, compact = true) { text, end -> if (end) endingReply = true; onSayForMe(text, end) }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
                 Button(
                     onClick = onTakeOver, modifier = Modifier.fillMaxWidth().height(56.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AlterColors.Emerald, contentColor = AlterColors.Background),
