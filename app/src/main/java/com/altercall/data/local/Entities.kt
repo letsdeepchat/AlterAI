@@ -41,6 +41,8 @@ data class CallRecordEntity(
     @ColumnInfo(defaultValue = "INCOMING") val direction: CallDirection = CallDirection.INCOMING,
     /** Added in schema 3 (1.0.8): the caller's name as the network presented it (CNAP), for numbers that aren't contacts. */
     val networkName: String? = null,
+    /** Added in schema 4 (1.2.0): what the user typed in the call screen's ⋮ › Note during the call. */
+    val note: String? = null,
 )
 
 @Entity(

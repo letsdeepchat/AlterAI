@@ -63,7 +63,16 @@ data class AppSettings(
     val elderMode: Boolean = false,
     /** What the AI receptionist does with confident delivery, appointment, sales and scam callers. */
     val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
+    // ── Sequential screening (1.2.0) ──
+    /**
+     * The global call-screening switch. On: saved contacts ring at once and every other caller is verified by the AI
+     * first. Off: every call rings straight through, except numbers the user blocked.
+     */
+    val callScreening: Boolean = true,
 ) {
+    /** Calls are screened only when the shield as a whole is on and call screening is on. */
+    val screeningOn: Boolean get() = aiEnabled && callScreening
+
     companion object { val RETENTION_CHOICES = listOf(7, 30, 90) }
 }
 
@@ -108,6 +117,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
                     scams = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_SCAMS], d.scams),
                 )
             },
+            callScreening = p[CALL_SCREENING] ?: true,
         )
     }
 
@@ -154,9 +164,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     }
 
     /**
-     * Elder mode in ONE edit. On: remembers the current screening sensitivity, moves Balanced up to Strict (Contacts
-     * only is already tighter, so it stays) and turns guardian alerts on. Off: puts the sensitivity back, unless the
-     * user picked a different level while elder mode was on.
+     * Elder mode in ONE edit. On: remembers the current screening sensitivity and switches, moves Balanced up to Strict
+     * (Contacts only is already tighter, so it stays), turns call screening and guardian alerts on. Off: puts the
+     * sensitivity and the screening switches back, unless the user changed them while elder mode was on.
      */
     suspend fun setElderMode(v: Boolean) = store.edit {
         if (v == (it[ELDER] ?: false)) return@edit
@@ -166,14 +176,33 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             it[ELDER_PREV_SENSITIVITY] = current
             if (current == Sensitivity.BALANCED.name) it[SENSITIVITY] = Sensitivity.STRICT.name
             it[GUARDIAN_ALERTS] = true
+            // Strict screening means nothing while screening or the whole shield is switched off.
+            it[ELDER_PREV_AI] = it[AI_ENABLED] ?: true
+            it[ELDER_PREV_SCREENING] = it[CALL_SCREENING] ?: true
+            it[AI_ENABLED] = true
+            it[CALL_SCREENING] = true
         } else {
             val prev = it[ELDER_PREV_SENSITIVITY]
             val untouched = current == Sensitivity.STRICT.name || current == prev
             if (prev != null && untouched) it[SENSITIVITY] = prev
+            // Switch screening back off only if it was off before and the user hasn't touched it since.
+            if (it[ELDER_PREV_SCREENING] == false && (it[CALL_SCREENING] ?: true)) it[CALL_SCREENING] = false
+            if (it[ELDER_PREV_AI] == false && (it[AI_ENABLED] ?: true)) it[AI_ENABLED] = false
             it.remove(ELDER_PREV_SENSITIVITY)
+            it.remove(ELDER_PREV_AI)
+            it.remove(ELDER_PREV_SCREENING)
         }
     }
 
+
+    /**
+     * The global switch from Shield, Settings and the Quick Settings tile. Turning screening on also turns the shield
+     * itself on, because screening can't run while the whole shield is paused.
+     */
+    suspend fun setScreeningOn(v: Boolean) = store.edit {
+        it[CALL_SCREENING] = v
+        if (v) it[AI_ENABLED] = true
+    }
     /** Keeps the newest 100 dismissals; keys carry the message time, so older ones can't match anything still shown. */
     suspend fun dismissNudge(key: String) = store.edit {
         val kept = ((it[DISMISSED] ?: emptySet()) + key).sortedByDescending { k -> k.substringAfterLast('|').toLongOrNull() ?: 0L }.take(100)
@@ -210,10 +239,13 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
         val ELDER = booleanPreferencesKey("elder_mode")
         val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
+        val ELDER_PREV_AI = booleanPreferencesKey("elder_prev_ai")
+        val ELDER_PREV_SCREENING = booleanPreferencesKey("elder_prev_screening")
         val RX_DELIVERY = stringPreferencesKey("rx_delivery")
         val RX_APPOINTMENTS = stringPreferencesKey("rx_appointments")
         val RX_SALES = stringPreferencesKey("rx_sales")
         val RX_SCAMS = stringPreferencesKey("rx_scams")
+        val CALL_SCREENING = booleanPreferencesKey("call_screening")
         const val SEP = "\u001F"
 
         inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =

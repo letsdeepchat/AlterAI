@@ -21,7 +21,7 @@ data class ReadinessReport(
     val keySecurity: KeySecurityLevel?,
 ) {
     /** Screening can run (STT is optional thanks to the VAD fallback; neural voice falls back to system). */
-    val screeningReady get() = (neural.ready || offlineTtsVoice) && databaseEncryptedAndOpen
+    val screeningReady get() = (neural.ready || neural.standby || offlineTtsVoice) && databaseEncryptedAndOpen
 }
 
 /** Verifies every offline dependency the screener needs, for the Shield dashboard indicator. */
@@ -38,7 +38,7 @@ class OfflineReadiness(
         val sttOk = withContext(Dispatchers.Main) { runCatching { stt.isOnDeviceAvailable() }.getOrDefault(false) }
         val modelStatus = withContext(Dispatchers.Default) { model.load() }
         val dbOk = runCatching { db.db(); db.isOpen }.getOrDefault(false)
-        neural.prewarm() // non-blocking: the Shield row follows neural.status live
+        neural.inspect() // non-blocking, and loads nothing: the Shield row follows neural.status live
         return ReadinessReport(neural.status.value, tts, sttOk, modelStatus, dbOk, keystore.securityLevel())
     }
 

@@ -61,7 +61,7 @@ private val FONT_SCALE = System.getenv("PREVIEW_FONT_SCALE")?.toFloatOrNull() ?:
 
 fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
-    val tall = mapOf("07_shield" to 1680, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
+    val tall = mapOf("07_shield" to 2100, "58_shield_screening_off" to 2100, "59_call_summary" to 1500, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
     // Optional second argument: only render shots whose name starts with it (e.g. "2" or "18_").
     val only = args.getOrNull(1)
     val jobs = shots().map { Triple(it.first, it.second, H_DP) } +
@@ -487,19 +487,58 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
             AutoReplyDialog(com.altercall.ai.inbox.AutoReplyPresets.DRIVING.toDraft(), {}, {}, {}, {}, {})
         }
     },
+    // ── 1.2.0: call screen, sequential screening, copilot ──
+    "54_call_controls" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "01:12",
+            bluetoothAvailable = true, bluetoothOn = true, bluetoothName = "Pixel Buds", canAddCall = true,
+            callerInfo = listOf("Not in your contacts")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "55_call_more_menu" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "01:12",
+            bluetoothAvailable = false, canAddCall = true, callerInfo = listOf("Not in your contacts")),
+            {}, {}, {}, {}, {}, {}, {}, {}, menuOpenInitially = true)
+    },
+    "56_call_note" to {
+        InCallScreen(InCallUiState(label = "Ravi (Amazon delivery)", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "02:40",
+            known = true, note = "Parcel at the gate. Call back tomorrow at 5 pm to reschedule"),
+            {}, {}, {}, {}, {}, {}, {}, {}, noteOpenInitially = true)
+    },
+    "57_incoming_intent" to {
+        InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.RINGING, riskScore = 0.08,
+            predicted = "Likely delivery", predictedWhy = "A delivery text mentioned this number today",
+            callerInfo = listOf("Not in your contacts")), {}, {}, {}, {}, {}, {}, {}, {})
+    },
+    "58_shield_screening_off" to {
+        MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p -> ShieldScreen(shieldState.copy(screeningOn = false), {}, {}, {}, {}, p) }
+    },
+    "59_call_summary" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            val item = sampleCalls.first().copy(note = "Parcel at the gate. Call back tomorrow at 5 pm to reschedule")
+            DialerHomeScreen(
+                false, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, listOf(item) + sampleCalls.drop(1), expandedId = 1, transcript = transcript, missedCount = 1,
+                    copilot = com.altercall.ai.copilot.CallCopilot.summarize(com.altercall.ai.copilot.CallCopilot.Input(
+                        who = "Ravi (Amazon delivery)", intent = CallerIntent.DELIVERY,
+                        callerLines = listOf("This is Ravi from Amazon, I have your parcel at the gate.", "Please pay 499 cash on delivery."),
+                        note = item.note, endedAt = 1_765_530_000_000L, flagged = false,
+                    ))),
+                RecentsActions(), menu, p,
+            )
+        }
+    },
     // ── 1.3.0 Family safety, scam scripts, suggested replies, encrypted backup ──
-    "54_family_safety" to {
+    "60_family_safety" to {
         MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
             FamilySafetyScreen(familyState, emptyList(), FamilyActions(), p)
         }
     },
-    "55_family_add_guardian" to {
+    "61_family_add_guardian" to {
         MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
             FamilySafetyScreen(familyState.copy(guardians = familyState.guardians.take(1)), emptyList(), FamilyActions(), p)
             AddGuardianDialog(listOf(ContactSuggestionUi("Priya (daughter)", "+91 98200 11223"), ContactSuggestionUi("Priya Gym", "+91 99300 44556")), {}, { _, _ -> }, {})
         }
     },
-    "56_scam_guard_guardian" to {
+    "62_scam_guard_guardian" to {
         val body = "123456 is your OTP for a transaction of Rs 49,999 at PAYU. Do not share it with anyone. -HDFC Bank"
         val d = com.altercall.ai.guard.OtpGuard.decide(body, com.altercall.ai.guard.CallContext(onCall = true, endedAgoMs = 0, callerKnown = false,
             callerLabel = "+91 98301 22110", callerNumber = "+919830122110", outgoing = false))!!
@@ -508,12 +547,12 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
                 guardianName = "Rahul", guardiansTexted = "Rahul and Priya"), ScamGuardActions())
         }
     },
-    "57_shield_family_link" to {
+    "63_shield_family_link" to {
         MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
             ShieldScreen(shieldState.copy(otpGuard = true, reportsMade = 2), {}, {}, {}, {}, p)
         }
     },
-    "58_quick_replies" to {
+    "64_quick_replies" to {
         MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
             ThreadScreen(ThreadUiState(key = "+919876543210", title = "Mom", subtitle = "+91 98765 43210",
                 messages = listOf(
@@ -524,19 +563,19 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
                 ThreadActions(), p)
         }
     },
-    "59_check_echallan_apk" to {
+    "65_check_echallan_apk" to {
         val input = "Your vehicle challan of Rs 2,000 is pending. Download mParivahan.apk from this link to pay: http://rto-pay.in/m.apk"
         MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
             CheckScreen(CheckUiState(input, com.altercall.ai.guard.CheckAnything.check(input)), CheckActions(), p)
         }
     },
-    "60_backup" to {
+    "66_backup" to {
         MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
             BackupScreen(BackupUiState(onPhone = "4,812 texts in 213 conversations",
                 result = "Backup saved: 4,812 texts, 2 guardians, 1 auto-reply and your settings. Keep the password safe."), BackupActions(), p)
         }
     },
-    "61_backup_password" to {
+    "67_backup_password" to {
         MainScaffold(Tab.MESSAGES, {}, showBottomBar = false) { p ->
             BackupScreen(BackupUiState(onPhone = "4,812 texts in 213 conversations"), BackupActions(), p)
             PasswordDialog("Choose a backup password", "Choose where to save", needConfirm = true, onConfirm = {}, onDismiss = {})

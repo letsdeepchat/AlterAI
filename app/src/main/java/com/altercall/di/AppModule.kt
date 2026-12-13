@@ -93,7 +93,8 @@ object AppModule {
     @Provides @Singleton fun spamRiskEngine(m: LiteRtSpamModel) = SpamRiskEngine(m, BurstDetector())
     @Provides @Singleton fun intentClassifier() = IntentClassifier()
     @Provides fun offlineStt(@ApplicationContext c: Context) = OfflineStt(c)
-    @Provides @Singleton fun ttsModelStore(@ApplicationContext c: Context) = TtsModelStore(c)
+    @Provides @Singleton fun voicePack(@ApplicationContext c: Context) = com.altercall.ai.tts.VoicePack(c)
+    @Provides @Singleton fun ttsModelStore(@ApplicationContext c: Context, pack: com.altercall.ai.tts.VoicePack) = TtsModelStore(c, pack)
     @Provides @Singleton fun neuralTts(@ApplicationContext c: Context, s: TtsModelStore, @ApplicationScope scope: CoroutineScope) =
         NeuralTtsEngine(c, s, scope)
     @Provides @Singleton fun voiceOutputs(@ApplicationContext c: Context, n: NeuralTtsEngine, s: SettingsRepository) =
@@ -122,8 +123,10 @@ object AppModule {
     @Provides @Singleton fun outgoing(@ApplicationContext c: Context, s: SettingsRepository, cc: CountryCodeProvider, @ApplicationScope scope: CoroutineScope) =
         OutgoingCalls(c, s, cc, scope)
     @Provides @Singleton fun contactsDirectory(@ApplicationContext c: Context) = com.altercall.data.repository.ContactsDirectory(c)
+    @Provides @Singleton fun postCallCopilot(l: CallLogRepository, s: SettingsRepository, n: com.altercall.telecom.CallNotifications) =
+        com.altercall.telecom.PostCallCopilot(l, s, n)
     @Provides @Singleton fun coordinator(
         e: SpamRiskEngine, m: LiteRtSpamModel, r: RuleRepository, s: SettingsRepository,
-        c: ContactsLookup, cc: CountryCodeProvider, l: CallLogRepository,
-    ) = ScreeningCoordinator(e, m, r, s, c, cc, l)
+        c: ContactsLookup, cc: CountryCodeProvider, l: CallLogRepository, sms: SmsRepository,
+    ) = ScreeningCoordinator(e, m, r, s, c, cc, l, sms)
 }

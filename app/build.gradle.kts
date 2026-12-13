@@ -16,7 +16,7 @@ val sherpaSrc = File(sherpaDir, "kotlin-api")           // fallback layout: Tts.
 val hasSherpa = sherpaAar.isFile || File(sherpaSrc, "Tts.kt").isFile
 val ttsAssets = rootProject.file("tts_assets/src/main/assets")
 val hasTtsModels = File(ttsAssets, "tts").isDirectory
-// -PbundleTtsModels=true → models inside the APK (sideload builds). Default: Play install-time asset pack.
+// -PbundleTtsModels=true → models inside the APK (sideload builds). Default: Play fast-follow asset pack (1.2.0).
 val bundleTtsModels = (findProperty("bundleTtsModels") as String?)?.toBoolean() ?: false
 // -Pabis=arm64-v8a → smaller sideload APK. Default: every ABI the native deps ship.
 val abiList = (findProperty("abis") as String?)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -141,6 +141,9 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)
+    // 1.2.0: finds the fast-follow voice pack Play downloads after install. Talks to the Play Store app over IPC;
+    // adds no INTERNET permission (checked in the merged manifest).
+    implementation(libs.play.asset.delivery.ktx)
     implementation(libs.androidx.biometric)
     implementation(libs.litert)
 

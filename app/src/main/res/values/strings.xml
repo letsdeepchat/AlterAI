@@ -11,6 +11,8 @@
     <string name="channel_incoming">Incoming calls</string>
     <string name="channel_incoming_desc">Ringing calls that passed screening.</string>
     <string name="channel_blocked">Blocked and screened summary</string>
+    <string name="channel_copilot">Call summaries</string>
+    <string name="channel_copilot_desc">A summary and action items after a call you took notes on or that the AI answered. Made on this phone.</string>
     <string name="action_take_over">Take over call</string>
     <string name="action_answer">Answer</string>
     <string name="action_decline">Decline</string>
@@ -25,4 +27,7 @@
     <string name="check_with_callion">Check with Callion</string>
     <string name="biometric_title">Unlock transcript vault</string>
     <string name="biometric_subtitle">Transcripts are encrypted on this device</string>
+    <string name="tile_screening">AI screening</string>
+    <string name="tile_screening_on">Unknown callers screened</string>
+    <string name="tile_screening_off">All calls ring</string>
 </resources>

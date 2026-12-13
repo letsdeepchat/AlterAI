@@ -3,10 +3,11 @@ package com.altercall.telecom
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.util.Log
+import com.altercall.ai.CallPipeline
 import com.altercall.data.local.HandlingMode
+import com.altercall.data.prefs.SettingsRepository
 import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
-import com.altercall.domain.ScreeningDecision
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ class AlterCallScreeningService : CallScreeningService() {
     @Inject lateinit var mapper: CallSignalsMapper
     @Inject lateinit var roles: RoleHelper
     @Inject lateinit var notifications: CallNotifications
+    @Inject lateinit var settings: SettingsRepository
     @Inject @com.altercall.di.ApplicationScope lateinit var appScope: CoroutineScope
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -40,39 +42,46 @@ class AlterCallScreeningService : CallScreeningService() {
         fun respond(r: CallResponse) { if (responded.compareAndSet(false, true)) respondToCall(callDetails, r) }
 
         scope.launch {
-            val evaluated = withTimeoutOrNull(BUDGET_MS) {
+            val routed = withTimeoutOrNull(BUDGET_MS) {
                 var name: String? = null
                 val signals = mapper.map(callDetails) { raw -> coordinator.contactName(raw).also { name = it } != null }
                 if (signals.direction != CallDirection.INCOMING) return@withTimeoutOrNull null
-                coordinator.evaluate(signals, name)
+                // Step 1: a saved contact rings at once, without being scored. Mode B logs it when the call ends.
+                CallPipeline.identify(signals.isContact)?.let { step -> return@withTimeoutOrNull coordinator.contact(signals, name!!) to step }
+                val e = coordinator.evaluate(signals, name)
+                val on = settings.current().screeningOn
+                val step = if (roles.isModeB) CallPipeline.route(e.verdict, on) else CallPipeline.routeScreeningOnly(e.verdict, on)
+                e.routed(step) to step
             }
-            if (evaluated == null) { respond(allow()); return@launch }
+            if (routed == null) { respond(allow()); return@launch }
+            val (evaluated, step) = routed
 
             val modeB = roles.isModeB
-            val response = when (evaluated.verdict.decision) {
-                ScreeningDecision.ALLOW -> allow()
-                ScreeningDecision.BLOCK -> CallResponse.Builder()
+            val response = when (step.route) {
+                CallPipeline.Route.RING -> allow()
+                CallPipeline.Route.DECLINE -> CallResponse.Builder()
                     .setDisallowCall(true)
                     .setRejectCall(true)
                     .setSkipNotification(true)
                     .setSkipCallLog(false)          // keep it auditable in the system log too
                     .build()
-                ScreeningDecision.SCREEN_WITH_AI ->
-                    if (modeB) allow()              // AlterInCallService answers it silently
-                    else CallResponse.Builder().setSilenceCall(true).build()
+                CallPipeline.Route.VERIFY -> allow() // Mode B: AlterInCallService answers it silently and the AI verifies the caller
+                CallPipeline.Route.SILENCE -> CallResponse.Builder().setSilenceCall(true).build()
             }
             respond(response)
 
             // Logging happens after responding (in the app scope, which outlives this service's
-            // binding) so it never eats into the telecom deadline.
+            // binding) so it never eats into the telecom deadline. In Mode B a declined call never
+            // reaches AlterInCallService, so it is logged here; every other call is logged there when it ends.
+            if (modeB && step.route != CallPipeline.Route.DECLINE) return@launch
             appScope.launch { runCatching {
-                when (evaluated.verdict.decision) {
-                    ScreeningDecision.BLOCK -> coordinator.log(evaluated, HandlingMode.SCREENING_ROLE, CallOutcome.BLOCKED)
-                    ScreeningDecision.SCREEN_WITH_AI -> if (!modeB) {
+                when (step.route) {
+                    CallPipeline.Route.DECLINE -> coordinator.log(evaluated, HandlingMode.SCREENING_ROLE, CallOutcome.BLOCKED)
+                    CallPipeline.Route.SILENCE, CallPipeline.Route.VERIFY -> {
                         val id = coordinator.log(evaluated, HandlingMode.SCREENING_ROLE, CallOutcome.MISSED)
                         notifications.postSilencedScreening(id, evaluated)
                     }
-                    ScreeningDecision.ALLOW -> if (!modeB) coordinator.log(evaluated, HandlingMode.SCREENING_ROLE, CallOutcome.ALLOWED)
+                    CallPipeline.Route.RING -> coordinator.log(evaluated, HandlingMode.SCREENING_ROLE, CallOutcome.ALLOWED)
                 }
             }.onFailure { Log.e(TAG, "post-response logging failed", it) } }
         }

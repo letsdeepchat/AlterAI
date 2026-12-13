@@ -7,10 +7,12 @@ import com.altercall.presentation.ui.model.InCallUiState
 import com.altercall.presentation.ui.model.OtherCallUi
 import com.altercall.presentation.ui.model.ConferenceMemberUi
 import com.altercall.presentation.ui.model.SimOptionUi
+import com.altercall.telecom.AudioRoute
 import com.altercall.telecom.CallManager
 import com.altercall.telecom.CallUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,8 @@ import javax.inject.Inject
 class InCallViewModel @Inject constructor(
     private val calls: CallManager,
     settings: com.altercall.data.prefs.SettingsRepository,
+    /** More menu: contact lookup and blocking. Lazy: built only when the user opens one of them. */
+    private val actions: dagger.Lazy<CallScreenActions>,
 ) : ViewModel() {
 
     private val ticker = flow { while (true) { emit(System.currentTimeMillis()); delay(1_000) } }
@@ -57,7 +61,11 @@ class InCallViewModel @Inject constructor(
             // Not on a call to an official helpline: Scam Guard doesn't act there (bank IVRs send OTPs).
             guardWatching = st.otpGuard && !c.known && c.state == CallUiState.ACTIVE &&
                 com.altercall.ai.guard.VerifiedDirectory.helplineFor(c.number) == null,
-        )
+            bluetoothAvailable = c.audio.bluetoothAvailable, bluetoothOn = c.audio.current == AudioRoute.BLUETOOTH,
+            bluetoothName = c.audio.bluetoothName, known = c.known,
+            predicted = c.predicted?.takeIf { !c.known }, predictedWhy = c.predictedWhy?.takeIf { !c.known },
+            note = c.note,
+        ).let { ui -> if (c.audio.reported) ui.copy(speaker = c.audio.current == AudioRoute.SPEAKER) else ui }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), InCallUiState())
 
     /**
@@ -85,4 +93,20 @@ class InCallViewModel @Inject constructor(
     fun separate(key: Long) = calls.separate(key)
     fun endParticipant(key: Long) = calls.endParticipant(key)
     fun selectSim(id: String) = calls.selectSim(id)
+    fun bluetooth() = calls.toggleBluetooth()
+    fun saveNote(text: String) = calls.setNote(text)
+
+    /** ⋮ › View contact / Add to contacts: the contact's id when the number is saved, else null (start a new one). */
+    fun contactFor(number: String?, done: (Long?) -> Unit) = viewModelScope.launch {
+        done(runCatching { actions.get().contactId(number) }.getOrNull())
+    }
+
+    /** ⋮ › Block number: future calls and texts from it are declined, and this call ends. */
+    fun block(number: String?) {
+        val raw = number?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            runCatching { actions.get().block(raw) }
+            calls.hangUp()
+        }
+    }
 }

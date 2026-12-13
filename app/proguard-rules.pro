@@ -17,3 +17,7 @@
 -keepclassmembers class com.altercall.ai.tts.SherpaChunkCallback {
     public java.lang.Integer invoke(float[]);
 }
+
+# 1.2.0 Play asset delivery (voice pack): asset-delivery-ktx 2.3.0 references a build-time-only annotation from a
+# newer play-services-basement. It is never loaded at runtime.
+-dontwarn com.google.android.gms.common.annotation.NoNullnessRewrite

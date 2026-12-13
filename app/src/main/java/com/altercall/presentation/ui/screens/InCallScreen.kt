@@ -51,7 +51,26 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -103,9 +122,32 @@ fun InCallScreen(
     onSeparate: (Long) -> Unit = {},
     onEndParticipant: (Long) -> Unit = {},
     onSelectSim: (String) -> Unit = {},
+    /** Move the call to the Bluetooth headset or car kit, or back to the phone. */
+    onBluetooth: () -> Unit = {},
+    /** No Bluetooth device connected: open Android's Bluetooth settings to connect one. */
+    onBluetoothSettings: () -> Unit = {},
+    /** ⋮ › View contact (saved number) or Add to contacts. */
+    onContact: () -> Unit = {},
+    /** ⋮ › Block number: future calls and texts are declined and this call ends. */
+    onBlock: () -> Unit = {},
+    /** ⋮ › Note: saved with this call in the history. */
+    onNote: (String) -> Unit = {},
+    /** Opens the ⋮ menu on first draw (screenshots only). */
+    menuOpenInitially: Boolean = false,
+    /** Opens the note editor on first draw (screenshots only). */
+    noteOpenInitially: Boolean = false,
 ) {
     var showReplies by remember { mutableStateOf(false) }
     var showKeypad by remember { mutableStateOf(false) }
+    var showNote by remember { mutableStateOf(noteOpenInitially) }
+    var confirmBlock by remember { mutableStateOf(false) }
+    if (confirmBlock) AlertDialog(
+        onDismissRequest = { confirmBlock = false },
+        title = { Text("Block ${state.label.ifBlank { state.number ?: "this number" }}?") },
+        text = { Text("This call ends now and future calls from this number are declined. You can unblock it in Settings › Blocked numbers.") },
+        confirmButton = { TextButton(onClick = { confirmBlock = false; onBlock() }) { Text("Block", color = AlterColors.Crimson) } },
+        dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text("Cancel") } },
+    )
     val accent = when (state.phase) {
         InCallPhase.AI_SCREENING -> AlterColors.Amber
         InCallPhase.AI_ESCALATED, InCallPhase.ACTIVE -> AlterColors.Emerald
@@ -120,7 +162,8 @@ fun InCallScreen(
             .padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        state.otherCalls.forEach { OtherCallBar(it, canSwap = state.canSwap, onSwap = onSwap) }
+        // Swap and Merge live on the held-call bar, next to the call they act on.
+        state.otherCalls.forEachIndexed { i, c -> OtherCallBar(c, canSwap = state.canSwap, onSwap = onSwap, canMerge = i == 0 && state.canMerge, onMerge = onMerge) }
         Spacer(Modifier.height(if (state.otherCalls.isEmpty()) 24.dp else 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (state.phase == InCallPhase.AI_SCREENING || state.phase == InCallPhase.RINGING) { PulsingDot(accent); Spacer(Modifier.width(8.dp)) }
@@ -136,6 +179,14 @@ fun InCallScreen(
         if (state.elapsedLabel.isNotEmpty()) Text(state.elapsedLabel, color = AlterColors.TextSecondary, fontSize = 14.sp)
         if (state.showSpamId) state.callerInfo.forEach {
             Text(it, color = AlterColors.Sky, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+        }
+        // Copilot: what an unknown caller is probably calling about, before anyone speaks (on-device clues only).
+        if (state.showSpamId && state.predicted != null && state.live?.intent == null) {
+            Spacer(Modifier.height(8.dp))
+            Pill(state.predicted, AlterColors.Sky, icon = Icons.Filled.AutoAwesome)
+            state.predictedWhy?.takeIf { why -> state.callerInfo.none { why.contains(it) || it.contains(why) } }?.let {
+                Text(it, color = AlterColors.TextSecondary, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+            }
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -185,6 +236,9 @@ fun InCallScreen(
             Spacer(Modifier.height(14.dp))
             // The card hugs its rows; with a long list it fills the free space and scrolls.
             Box(Modifier.weight(1f).fillMaxWidth()) { ConferenceMembers(state.participants, onSeparate, onEndParticipant, Modifier) }
+        } else if (showNote && state.phase != InCallPhase.RINGING && state.phase != InCallPhase.ENDED) {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.weight(1f).fillMaxWidth()) { NoteEditor(state.note.orEmpty(), onDone = { onNote(it); showNote = false }) }
         } else if (showKeypad && (state.phase == InCallPhase.ACTIVE || state.phase == InCallPhase.HOLDING)) {
             Spacer(Modifier.weight(1f))
             InCallKeypad(onDtmf)
@@ -236,20 +290,23 @@ fun InCallScreen(
                 Spacer(Modifier.height(14.dp))
                 RoundAction(Icons.Filled.CallEnd, "Hang up", AlterColors.Crimson, onHangUp)
             }
+            // 1.2.0: the controls you need mid-call stay on screen (Mute, Speaker, Hold, Keypad, Bluetooth); the rest
+            // (add call, contact, note, block, recording) is one tap away under More.
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     ToggleAction(if (state.muted) Icons.Filled.MicOff else Icons.Filled.Mic, "Mute", state.muted, onMute)
-                    ToggleAction(Icons.Filled.Dialpad, "Keypad", showKeypad) { showKeypad = !showKeypad; onKeypad() }
-                    ToggleAction(Icons.Filled.VolumeUp, "Speaker", state.speaker, onSpeaker)
-                    ToggleAction(Icons.Filled.Pause, "Hold", state.phase == InCallPhase.HOLDING, onHold)
+                    ToggleAction(Icons.AutoMirrored.Filled.VolumeUp, "Speaker", state.speaker, onSpeaker)
+                    ToggleAction(Icons.Filled.Pause, if (state.phase == InCallPhase.HOLDING) "Resume" else "Hold", state.phase == InCallPhase.HOLDING, onHold)
                 }
-                // Swap lives on the held-call bar above, next to the call it brings back.
-                if (state.canAddCall || state.canMerge) {
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        if (state.canAddCall) ToggleAction(Icons.Filled.AddIcCall, "Add call", false, onAddCall)
-                        if (state.canMerge) ToggleAction(Icons.Filled.CallMerge, "Merge", false, onMerge)
-                    }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    ToggleAction(Icons.Filled.Dialpad, "Keypad", showKeypad, onClick = { showKeypad = !showKeypad; if (showKeypad) showNote = false; onKeypad() })
+                    if (state.bluetoothAvailable) {
+                        ToggleAction(if (state.bluetoothOn) Icons.Filled.BluetoothAudio else Icons.Filled.Bluetooth,
+                            state.bluetoothName ?: "Bluetooth", state.bluetoothOn, onBluetooth)
+                    } else ToggleAction(Icons.Filled.BluetoothDisabled, "Bluetooth", false, onBluetoothSettings, dimmed = true)
+                    MoreAction(state, menuOpenInitially, onAddCall = onAddCall, onMerge = onMerge, onContact = onContact, onBlock = { confirmBlock = true },
+                        onNote = { showNote = true; showKeypad = false })
                 }
                 Spacer(Modifier.height(20.dp))
                 RoundAction(Icons.Filled.CallEnd, "End", AlterColors.Crimson, onHangUp)
@@ -262,7 +319,10 @@ fun InCallScreen(
 
 /** "On hold · Mom   Swap": the other call while you talk on this one. */
 @Composable
-private fun OtherCallBar(call: com.altercall.presentation.ui.model.OtherCallUi, canSwap: Boolean, onSwap: () -> Unit) {
+private fun OtherCallBar(
+    call: com.altercall.presentation.ui.model.OtherCallUi, canSwap: Boolean, onSwap: () -> Unit,
+    canMerge: Boolean = false, onMerge: () -> Unit = {},
+) {
     Row(
         Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(16.dp)).background(AlterColors.Card)
             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -274,10 +334,73 @@ private fun OtherCallBar(call: com.altercall.presentation.ui.model.OtherCallUi, 
             Text(call.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(call.status, color = AlterColors.TextSecondary, fontSize = 12.sp)
         }
+        if (canMerge) TextButton(onClick = onMerge) {
+            Icon(Icons.Filled.CallMerge, null, tint = AlterColors.Sky); Spacer(Modifier.width(4.dp))
+            Text("Merge", color = AlterColors.Sky, maxLines = 1)
+        }
         if (canSwap) TextButton(onClick = onSwap) {
-            Icon(Icons.Filled.SwapCalls, null, tint = AlterColors.Emerald); Spacer(Modifier.width(6.dp))
+            Icon(Icons.Filled.SwapCalls, null, tint = AlterColors.Emerald); Spacer(Modifier.width(4.dp))
             Text("Swap", color = AlterColors.Emerald, maxLines = 1)
         }
+    }
+}
+
+/**
+ * More (⋮): what you need less often during a call. Recording is listed but switched off, with the reason, because
+ * Android doesn't let a dialer that isn't part of the phone's system record call audio; Callion never pretends to.
+ */
+@Composable
+private fun MoreAction(
+    state: InCallUiState, openInitially: Boolean,
+    onAddCall: () -> Unit, onMerge: () -> Unit, onContact: () -> Unit, onBlock: () -> Unit, onNote: () -> Unit,
+) {
+    var open by remember { mutableStateOf(openInitially) }
+    Box {
+        ToggleAction(Icons.Filled.MoreVert, "More", open, onClick = { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(AlterColors.CardHigh)) {
+            if (state.canAddCall) MenuRow(Icons.Filled.AddIcCall, "Add call") { open = false; onAddCall() }
+            if (state.canMerge && state.otherCalls.isEmpty()) MenuRow(Icons.Filled.CallMerge, "Merge calls") { open = false; onMerge() }
+            if (state.number != null) {
+                if (state.known) MenuRow(Icons.Filled.Person, "View contact") { open = false; onContact() }
+                else MenuRow(Icons.Filled.PersonAdd, "Add to contacts") { open = false; onContact() }
+            }
+            MenuRow(Icons.Filled.EditNote, if (state.note.isNullOrBlank()) "Take a note" else "Edit note") { open = false; onNote() }
+            if (state.number != null && !state.known) MenuRow(Icons.Filled.Block, "Block number", "Ends this call. Future calls and texts are declined", AlterColors.Crimson) { open = false; onBlock() }
+            MenuRow(Icons.Filled.FiberManualRecord, "Record call", "Android doesn't let dialer apps record calls", enabled = false) {}
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector, title: String, subtitle: String? = null, tint: Color = AlterColors.TextPrimary, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(title, color = if (enabled) tint else AlterColors.TextMuted)
+                subtitle?.let { Text(it, fontSize = cappedSp(12.sp), color = AlterColors.TextMuted) }
+            }
+        },
+        leadingIcon = { Icon(icon, null, tint = if (enabled) tint else AlterColors.TextMuted) },
+        enabled = enabled, onClick = onClick,
+    )
+}
+
+/** ⋮ › Note: jot something down while you talk. Saved with this call; the call summary turns to-dos into action items. */
+@Composable
+private fun NoteEditor(initial: String, onDone: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlterColors.Card).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Note for this call", color = AlterColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { onDone(text) }) { Text("Done", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold) }
+        }
+        OutlinedTextField(
+            value = text, onValueChange = { text = it.take(2_000) },
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp),
+            placeholder = { Text("Names, numbers, \"call back tomorrow at 5\"…", color = AlterColors.TextMuted) },
+        )
+        Text("Saved on this phone with the call. To-dos become action items in the call summary.",
+            fontSize = 11.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -339,14 +462,17 @@ private fun RoundAction(icon: ImageVector, label: String, color: Color, onClick:
 }
 
 @Composable
-private fun ToggleAction(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(58.dp).clip(CircleShape).background(if (on) AlterColors.TextPrimary else AlterColors.CardHigh).clickable(onClick = onClick),
+private fun ToggleAction(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit, dimmed: Boolean = false) {
+    Column(Modifier.width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(62.dp).clip(CircleShape).background(if (on) AlterColors.TextPrimary else AlterColors.CardHigh)
+            .semantics { role = Role.Button; stateDescription = if (on) "On" else "Off" }
+            .clickable(onClick = onClick),
             contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = if (on) AlterColors.Background else AlterColors.TextPrimary)
+            Icon(icon, label, tint = when { on -> AlterColors.Background; dimmed -> AlterColors.TextMuted; else -> AlterColors.TextPrimary })
         }
         Spacer(Modifier.height(6.dp))
-        Text(label, fontSize = cappedSp(12.sp), color = AlterColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = cappedSp(12.sp), color = if (dimmed) AlterColors.TextMuted else AlterColors.TextSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 

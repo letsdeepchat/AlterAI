@@ -70,6 +70,29 @@ class FamilySafetyTest {
         assertThat(repo.current().sensitivity).isEqualTo(Sensitivity.BALANCED)
     }
 
+    @Test fun elderModeTurnsScreeningOnAndBackOff() = runBlocking {
+        repo.setScreeningOn(false)
+        repo.setElderMode(true)
+        assertThat(repo.current().screeningOn).isTrue()
+        repo.setElderMode(false)
+        assertThat(repo.current().callScreening).isFalse()
+        assertThat(repo.current().aiEnabled).isTrue() // the shield itself was on before
+
+        repo.setAiEnabled(false)
+        repo.setElderMode(true)
+        assertThat(repo.current().screeningOn).isTrue()
+        repo.setElderMode(false)
+        assertThat(repo.current().aiEnabled).isFalse()
+
+        repo.setScreeningOn(false)
+        repo.setElderMode(true)
+        repo.setElderMode(false)
+        repo.setScreeningOn(true) // user turns it on afterwards; a later round trip keeps it on
+        repo.setElderMode(true)
+        repo.setElderMode(false)
+        assertThat(repo.current().screeningOn).isTrue()
+    }
+
     @Test fun addGuardianNeedsAValidNumber() {
         var added: Pair<String, String>? = null
         compose.setContent {
