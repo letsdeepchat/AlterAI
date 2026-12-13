@@ -31,10 +31,13 @@ class PostCallCopilot(
     ))
 
     suspend fun afterCall(recordId: Long, contactName: String?) {
-        if (!settings.current().aiEnabled) return
+        val st = settings.current()
+        if (!st.aiEnabled) return
         val r = calls.get(recordId) ?: return
         if (r.outcome == CallOutcome.AI_REJECTED || r.outcome == CallOutcome.BLOCKED) return // spam needs no follow-up
-        val lines = calls.transcript(recordId).filter { it.speaker == Speaker.CALLER }.map { it.text }
+        // Vault › biometric lock hides transcripts until unlocked; a notification must not show them either.
+        val lines = if (st.biometricLock) emptyList()
+        else calls.transcript(recordId).filter { it.speaker == Speaker.CALLER }.map { it.text }
         val summary = summarize(r, lines)
         if (summary.isEmpty) return
         val name = contactName ?: who(r) ?: r.e164 ?: "Unknown caller"
