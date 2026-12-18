@@ -158,6 +158,25 @@ collected or shared by the app. Three things to know:
 * **AI receptionist replies** are spoken to the caller by the same on-device voice that already screens calls. The
   "keep them busy" option for scam callers only ever says scripted filler lines and never shares anything.
 
+1.4.0 (guardian picker, secret vault, font size, voice preview fix) adds **no permission, no SDK and no
+declaration**. The Data safety answers stay the same: nothing is collected or shared by the app. What changed:
+
+* **`<queries>` gains a launcher intent** (`ACTION_MAIN` with `CATEGORY_LAUNCHER`), so Vault › Secret vault › Apps
+  can list the apps that have a launcher icon and open the ones the user pins as shortcuts. This is intent-based
+  package visibility, not `QUERY_ALL_PACKAGES`, so the Package visibility declaration is not needed. The list stays
+  on the phone. Callion does not hide, lock or block other apps, and the screen says that Android only lets the
+  launcher, a Work profile or Private space hide apps.
+* **Guardian picker** reads contacts with the `READ_CONTACTS` permission the app already had. The permission is now
+  asked for on the *Add guardians* screen, when the user opens it, with a rationale and an *Open app settings* path
+  after a permanent denial. Up to 30 guardians (was two); the alert limits are unchanged.
+* **Secret vault.** The user's vault code is never stored, only a salted HMAC-SHA256 under a key sealed by the
+  Android Keystore. The dialer checks it only on Callion's own keypad, and never for emergency numbers or carrier
+  (USSD/MMI) codes. Private numbers, private notes and pinned apps are kept in the encrypted calls database
+  (schema 5). Calls and texts with private numbers stay where they were and are only left out of the normal lists.
+  The vault screen sets `FLAG_SECURE`. A forgotten code is reset after `BiometricPrompt` (fingerprint, face or the
+  screen lock), which the app already used.
+* **Font size** is a setting in the app's own DataStore.
+
 1.1.0 (Smart inbox) adds no permission and no declaration, and the Data safety answers stay the same. Smart
 folders, the money inbox, bill reminders and auto-replies all work on the phone from messages Callion already stores.
 Two things to keep in mind:
@@ -278,11 +297,16 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
    part of the call. They leave the phone only if the user taps Add to calendar or Save to notes, which hands them
    to an app the user picks.
 
-9. Family safety and backup (1.3.0): the names and numbers of up to two family guardians, and the time and kind of
-   each alert sent to them, are stored in the encrypted messages database. A guardian alert is an ordinary text sent
+9. Family safety and backup (1.3.0): the names and numbers of the family guardians the user adds (up to 30 since
+   1.4.0), and the time and kind of each alert sent to them, are stored in the encrypted messages database. A guardian alert is an ordinary text sent
    from the user's number and never contains the code, the message or the full caller number. A backup is a file
    the user saves through Android's file picker, encrypted with a password only they know; Callion does not send it
    anywhere and keeps no copy of the password.
+
+10. Secret vault (1.4.0): the numbers the user marks as private, the notes they write in the vault and the apps they
+   pin there are stored in the encrypted calls database. The vault code itself is never stored, only a salted, keyed
+   hash of it. Calls and texts with private numbers stay in the same encrypted databases and are only hidden from the
+   normal lists. Vault › Wipe everything erases all of it.
 
 ## 5. Pre-submission checklist
 
