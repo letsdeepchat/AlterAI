@@ -1,11 +1,20 @@
 package com.altercall.ai.tts
 
+import android.media.AudioAttributes
+import android.util.Log
+import com.altercall.BuildConfig
 import com.altercall.ai.OfflineTts
 
 /**
- * Neural voice with a SILENT fallback to the Android system TTS: if models are missing, corrupt,
- * too slow, still loading after [neuralWaitMs], or a chunk fails mid-call, the line is spoken by
- * the system engine instead. The caller never hears an error, and the call is never dropped.
+ * Neural voice with a fallback to the Android system TTS, for live calls and the simulator: if models are missing,
+ * corrupt, too slow, still loading after [neuralWaitMs], or a chunk fails mid-call, the line is spoken by the system
+ * engine instead. The caller never hears an error, and the call is never dropped.
+ *
+ * 1.4.0: the fallback is no longer invisible to the user. A call that spoke with the system voice is recorded on the
+ * engine ([NeuralTtsEngine.noteCallVoice]) and shown in Rules › Voice style; debug builds log every line's source. And
+ * a call that started on the system voice because the model was still loading switches to the chosen voice as soon
+ * as it is ready, instead of staying on the system voice for the whole call. Rules › Preview doesn't use this class
+ * any more: it waits for the real voice or shows why it can't play (see [NeuralTtsEngine.prepareVoice]).
  */
 class HybridVoiceOutput(
     private val neural: NeuralTtsEngine,
@@ -36,14 +45,24 @@ class HybridVoiceOutput(
         val (voice, speed) = voiceProvider()
         // Preview and simulator: the engine unloads itself after a minute idle, so bring it back first.
         if (neuralReady && !neural.isReady) neuralReady = neural.awaitReady(neuralWaitMs)
+        // Started on the system voice because the model was still loading: switch as soon as it is ready (no wait).
+        if (!neuralReady && voice.family != TtsTier.SYSTEM && neural.isReady) neuralReady = true
         if (neuralReady && voice.family != TtsTier.SYSTEM) {
-            if (neural.speak(text, voice, speed, usage)) { lastLabel = labelFor(voice); return true }
+            if (neural.speak(text, voice, speed, usage)) {
+                lastLabel = labelFor(voice)
+                if (usage == AudioAttributes.USAGE_VOICE_COMMUNICATION) neural.noteCallVoice(usedSystem = false)
+                return true
+            }
             if (stopped) return false
         }
         if (!systemReady) systemReady = system.init(usage = usage)
         lastLabel = "System voice"
+        if (BuildConfig.DEBUG) Log.d(TAG, "speak voiceId=${voice.id} source=android-system-tts reason=${if (neuralReady) "neural line failed" else neural.failureReason()} usage=$usage")
+        if (usage == AudioAttributes.USAGE_VOICE_COMMUNICATION) neural.noteCallVoice(usedSystem = true)
         return systemReady && system.speak(text)
     }
+
+    private companion object { const val TAG = "HybridVoiceOutput" }
 
     private fun labelFor(v: VoiceStyle): String = neural.describe(v)?.description ?: "System voice"
 

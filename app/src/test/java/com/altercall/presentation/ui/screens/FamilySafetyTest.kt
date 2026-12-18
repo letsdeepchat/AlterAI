@@ -1,6 +1,7 @@
 package com.altercall.presentation.ui.screens
 
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +13,11 @@ import com.altercall.data.prefs.SettingsRepository
 import com.altercall.domain.Sensitivity
 import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
+import com.altercall.presentation.ui.model.ContactsAccess
+import com.altercall.presentation.ui.model.GuardianPickerUi
+import com.altercall.presentation.ui.model.PickedGuardianUi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,30 +99,80 @@ class FamilySafetyTest {
         assertThat(repo.current().screeningOn).isTrue()
     }
 
-    @Test fun addGuardianNeedsAValidNumber() {
+    @Test fun addGuardiansOpensThePicker() {
+        var picked = 0
+        compose.setContent { FamilySafetyScreen(FamilyUiState(), FamilyActions(onPick = { picked++ })) }
+        compose.onNodeWithText("Add guardians").performClick()
+        assertThat(picked).isEqualTo(1)
+    }
+
+    @Test fun manualEntryNeedsAValidNumber() {
         var added: Pair<String, String>? = null
         compose.setContent {
-            FamilySafetyScreen(FamilyUiState(), emptyList(), FamilyActions(onAdd = { n, num -> added = n to num }))
+            GuardianPickerScreen(GuardianPickerUi(access = ContactsAccess.BLOCKED), GuardianPickerActions(onManual = { n, num -> added = n to num }))
         }
-        compose.onNodeWithText("Add a guardian").performClick()
+        compose.onNodeWithText("Open app settings").assertExists() // permanently denied: settings, plus typing a number
+        compose.onNodeWithText("Add number manually").performClick()
         compose.onNodeWithText("Name").performTextInput("Rahul")
-        compose.onNodeWithText("Mobile number").performTextInput("98765")
+        compose.onNodeWithText("Phone number").performTextInput("98765")
         compose.onNodeWithText("Add").assertIsNotEnabled()
-        compose.onNodeWithText("Mobile number").performTextInput("43210")
+        compose.onNodeWithText("Phone number").performTextInput("43210")
         compose.onNodeWithText("Add").assertIsEnabled().performClick()
         assertThat(added).isEqualTo("Rahul" to "9876543210")
     }
 
-    @Test fun twoGuardiansIsTheLimitAndThePreviewShows() {
-        val state = FamilyUiState(
+    @Test fun pickerTicksSeveralNumbersAndSkipsOnesAlreadyAdded() {
+        val contacts = com.altercall.ai.guard.GuardianPicker.build(
+            listOf(
+                com.altercall.ai.guard.PhoneRow(1, "Meera", "+91 99876 54321", "Mobile"),
+                com.altercall.ai.guard.PhoneRow(1, "Meera", "+91 99876 00000", "Work"),
+                com.altercall.ai.guard.PhoneRow(2, "Rahul", "+91 98123 45678", "Mobile"),
+            ),
+            listOf("+919812345678"), "91",
+        )
+        val toggled = mutableListOf<String>()
+        val meera = contacts.first { it.name == "Meera" }
+        compose.setContent {
+            GuardianPickerScreen(
+                GuardianPickerUi(
+                    access = ContactsAccess.GRANTED, contacts = contacts, totalContacts = contacts.size, remaining = 29,
+                    selected = meera.numbers.map { PickedGuardianUi(it.key, "Meera", it.number) },
+                ),
+                GuardianPickerActions(onToggle = { toggled += it }),
+            )
+        }
+        compose.onNodeWithText("Add 2 guardians").assertIsEnabled()
+        compose.onNodeWithText("2 selected").assertExists()
+        compose.onNodeWithText("+91 99876 00000 · Work").assertExists() // each number with its type
+        // The contact list (not the chip row) scrolled to Rahul, whose only number is already a guardian.
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToKeyAction())
+            .filterToOne(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("+91 99876 00000 · Work")))
+            .performScrollToKey(contacts.first { it.name == "Rahul" }.contactId)
+        compose.onNodeWithText("Already added").assertExists()
+        compose.onNodeWithText("+91 98123 45678 · Mobile").performClick() // already a guardian: not selectable
+        assertThat(toggled).isEmpty()
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToKeyAction())
+            .filterToOne(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("+91 98123 45678 · Mobile")))
+            .performScrollToKey(meera.contactId)
+        compose.onNodeWithText("+91 99876 54321 · Mobile").performClick()
+        assertThat(toggled).containsExactly(meera.numbers.first().key)
+    }
+
+    @Test fun moreGuardiansCanBeAddedUntilTheLimitAndThePreviewShows() {
+        val two = FamilyUiState(
             guardians = listOf(GuardianUi("9876543210", "Rahul"), GuardianUi("9876500000", "Priya")),
             ownerName = "Asha", preview = "Callion: Asha got a one-time code during a call",
         )
-        compose.setContent { FamilySafetyScreen(state, emptyList(), FamilyActions()) }
-        assertThat(compose.onAllNodesWithTextCount("Add another")).isEqualTo(0)
+        var state by androidx.compose.runtime.mutableStateOf(two)
+        compose.setContent { FamilySafetyScreen(state, FamilyActions()) }
+        compose.onNodeWithText("Add more").assertExists()
         compose.onNodeWithText("Send them a test text").assertExists()
         compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToKey("preview")
         compose.onNodeWithText("\u201CCallion: Asha got a one-time code during a call\u201D").assertExists()
+
+        state = two.copy(guardians = (0 until com.altercall.ai.guard.GuardianAlerts.MAX_GUARDIANS).map { GuardianUi("98765%05d".format(it), "G$it") })
+        compose.waitForIdle()
+        assertThat(compose.onAllNodesWithTextCount("Add more")).isEqualTo(0)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(t: String) =

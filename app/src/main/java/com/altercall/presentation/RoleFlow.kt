@@ -39,7 +39,11 @@ class MainViewModel @Inject constructor(
     val roles: RoleHelper,
     sms: SmsRepository,
     private val outgoing: com.altercall.telecom.OutgoingCalls,
+    private val vaultSession: com.altercall.security.vault.VaultSession,
 ) : ViewModel() {
+    /** Leaving Callion (or the screen turning off) locks the secret vault. */
+    fun lockVault() = vaultSession.lock()
+
     /** Call from anywhere (contacts, call history). False = CALL_PHONE is missing and must be asked for. */
     fun call(number: String): Boolean = if (!outgoing.canPlace()) false else { outgoing.place(number); true }
 

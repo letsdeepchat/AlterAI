@@ -75,3 +75,32 @@ data class TranscriptTurnEntity(
     val atMs: Long,
     val intent: CallerIntent? = null,
 )
+
+// ── Secret vault (schema 5, 1.4.0) ──
+// Everything here lives in the same SQLCipher file as the call history, so the cryptographic wipe destroys it too.
+
+/** A private contact: its calls, texts and contact row are shown only inside the unlocked vault. */
+@Entity(tableName = "vault_numbers")
+data class VaultNumberEntity(
+    /** E.164 when it can be formed, else the number as typed. */
+    @PrimaryKey val number: String,
+    val name: String,
+    val addedAt: Long,
+)
+
+/** A note kept only in the vault. */
+@Entity(tableName = "vault_notes", indices = [Index("updatedAt")])
+data class VaultNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val body: String,
+    val updatedAt: Long,
+)
+
+/** A launcher shortcut to another app, opened from the vault. It doesn't hide that app: Android doesn't allow that. */
+@Entity(tableName = "vault_apps")
+data class VaultAppEntity(
+    @PrimaryKey val packageName: String,
+    val label: String,
+    val addedAt: Long,
+)

@@ -8,14 +8,16 @@ data class Guardian(val number: String, val name: String)
 
 /**
  * Family guardian over SMS (1.3.0). When Scam Guard warns about a code, a UPI request or a debit that arrived during a
- * call with an unknown number, Callion can text one or two people the user chose ("Please call Asha now"). It is an
- * ordinary SMS from the user's own SIM: there is no server and no account.
+ * call with an unknown number, Callion can text the people the user chose ("Please call Asha now"). It is an
+ * ordinary SMS from the user's own SIM: there is no server and no account. 1.4.0 lets the user pick up to
+ * [MAX_GUARDIANS] guardians from their contacts in one pass (see [GuardianPicker]).
  *
  * What it never does: include the code, the text that arrived or the full caller number; send more than
  * [MAX_PER_DAY] alerts a day or more than one every [MIN_GAP_MS]; text anyone the user didn't add.
  */
 object GuardianAlerts {
-    const val MAX_GUARDIANS = 2
+    /** 1.3.0 allowed two; the contact picker (1.4.0) is built for a family list of ten or more. */
+    const val MAX_GUARDIANS = 30
     const val MAX_PER_DAY = 5
     const val MIN_GAP_MS = 10 * 60_000L
 

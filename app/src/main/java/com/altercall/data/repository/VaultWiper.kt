@@ -16,11 +16,15 @@ class VaultWiper(
     private val keyProvider: SqlCipherKeyProvider,
     private val holder: DatabaseHolder,
     private val settings: SettingsRepository,
+    private val vaultCode: com.altercall.security.vault.VaultSecretStore,
+    private val vaultSession: com.altercall.security.vault.VaultSession,
 ) {
     suspend fun wipeEverything() {
+        vaultSession.lock()
         keystore.destroyMasterKey()
-        holder.closeAndDelete()
+        holder.closeAndDelete() // includes the secret vault's tables
         keyProvider.reset()
         settings.clear()
+        vaultCode.clear() // its sealed key was already unusable once the master key went
     }
 }

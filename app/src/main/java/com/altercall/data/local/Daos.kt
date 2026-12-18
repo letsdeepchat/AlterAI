@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import com.altercall.domain.CallOutcome
@@ -65,4 +66,28 @@ interface TranscriptDao {
     fun observeForCall(callId: Long): Flow<List<TranscriptTurnEntity>>
     @Query("SELECT * FROM transcript_turns WHERE callId = :callId ORDER BY atMs ASC")
     suspend fun getForCall(callId: Long): List<TranscriptTurnEntity>
+}
+
+/** Secret vault (1.4.0). */
+@Dao
+interface VaultDao {
+    @Query("SELECT * FROM vault_numbers ORDER BY name COLLATE NOCASE") fun observeNumbers(): Flow<List<VaultNumberEntity>>
+    @Upsert suspend fun upsertNumber(n: VaultNumberEntity)
+    @Query("DELETE FROM vault_numbers WHERE number = :number") suspend fun deleteNumber(number: String)
+
+    @Query("SELECT * FROM vault_notes ORDER BY updatedAt DESC") fun observeNotes(): Flow<List<VaultNoteEntity>>
+    @Upsert suspend fun upsertNote(n: VaultNoteEntity): Long
+    @Query("DELETE FROM vault_notes WHERE id = :id") suspend fun deleteNote(id: Long)
+
+    @Query("SELECT * FROM vault_apps ORDER BY label COLLATE NOCASE") fun observeApps(): Flow<List<VaultAppEntity>>
+    @Upsert suspend fun upsertApp(a: VaultAppEntity)
+    @Query("DELETE FROM vault_apps WHERE packageName = :pkg") suspend fun deleteApp(pkg: String)
+
+    @Query("DELETE FROM vault_numbers") suspend fun deleteAllNumbers()
+    @Query("DELETE FROM vault_notes") suspend fun deleteAllNotes()
+    @Query("DELETE FROM vault_apps") suspend fun deleteAllApps()
+
+    /** Turning the vault off: private contacts go back to the normal tabs; notes and shortcuts are deleted. */
+    @Transaction
+    suspend fun clearAll() { deleteAllNumbers(); deleteAllNotes(); deleteAllApps() }
 }

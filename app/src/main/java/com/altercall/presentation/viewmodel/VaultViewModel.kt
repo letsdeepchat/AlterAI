@@ -14,7 +14,9 @@ import com.altercall.ai.tts.VoiceOutputFactory
 import com.altercall.data.prefs.SettingsRepository
 import com.altercall.data.repository.VaultWiper
 import com.altercall.domain.IntentResult
+import com.altercall.presentation.ui.model.KeyStorageUi
 import com.altercall.presentation.ui.model.PrivacyUi
+import com.altercall.presentation.ui.model.SmsAccessUi
 import com.altercall.presentation.ui.model.SimulatorUiState
 import com.altercall.presentation.ui.model.VaultUiState
 import com.altercall.security.KeySecurityLevel
@@ -48,31 +50,31 @@ class VaultViewModel @Inject constructor(
 ) : AndroidViewModel(app) {
 
     // Same HybridVoiceOutput as live calls: the selected Kokoro/Piper voice + speed, silent system fallback.
-    private val screener = OfflineVoiceScreener(voices.create(), OfflineStt(app), VoiceActivityDetector(), classifier, viewModelScope)
+    // 1.4.0: waits up to 10 s for the chosen voice (a mock call has no ringing deadline), then upgrades mid-call if it was slower.
+    private val screener = OfflineVoiceScreener(voices.create(neuralWaitMs = 10_000), OfflineStt(app), VoiceActivityDetector(), classifier, viewModelScope)
     private val running = MutableStateFlow(false)
     private val mic = MutableStateFlow(true)
     private val wiping = MutableStateFlow(false)
 
     private val privacy = flow {
         val level = when (keystore.securityLevel()) {
-            KeySecurityLevel.STRONGBOX -> "Android Keystore (StrongBox)"
-            KeySecurityLevel.TEE -> "Android Keystore (TEE)"
-            KeySecurityLevel.SOFTWARE -> "Android Keystore (software)"
-            null -> "Android Keystore"
+            KeySecurityLevel.STRONGBOX -> KeyStorageUi.STRONGBOX
+            KeySecurityLevel.TEE -> KeyStorageUi.SECURE_HARDWARE
+            KeySecurityLevel.SOFTWARE -> KeyStorageUi.SOFTWARE
+            null -> KeyStorageUi.UNKNOWN
         }
         while (true) {
             val r = auditor.report()
             val s = settings.current()
             emit(PrivacyUi(
                 r.txBytes, r.rxBytes, r.internetPermissionDeclared,
-                smsAccess = when {
-                    r.smsRoleHeld -> "Via SMS role only · encrypted"
-                    r.smsGranted -> "Granted outside the SMS role"
-                    else -> "None (not the SMS app)"
+                sms = when {
+                    r.smsRoleHeld -> SmsAccessUi.ROLE_ONLY
+                    r.smsGranted -> SmsAccessUi.OUTSIDE_ROLE
+                    else -> SmsAccessUi.NONE
                 },
-                smsOk = r.smsRoleHeld || !r.smsGranted,
                 callLogDeclared = r.callLogPermissionDeclared,
-                cipher = "SQLCipher AES-256 · calls + messages", keyStorage = level, retentionDays = s.retentionDays,
+                keyStorage = level, retentionDays = s.retentionDays,
             ))
             delay(2_000)
         }

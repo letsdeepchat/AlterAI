@@ -1,7 +1,6 @@
 import androidx.compose.foundation.layout.Box
 import com.altercall.presentation.ui.screens.FamilySafetyScreen
 import com.altercall.presentation.ui.screens.FamilyActions
-import com.altercall.presentation.ui.screens.AddGuardianDialog
 import com.altercall.presentation.ui.screens.BackupScreen
 import com.altercall.presentation.ui.screens.BackupActions
 import com.altercall.presentation.ui.screens.PasswordDialog
@@ -529,14 +528,12 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     // ── 1.3.0 Family safety, scam scripts, suggested replies, encrypted backup ──
     "60_family_safety" to {
         MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
-            FamilySafetyScreen(familyState, emptyList(), FamilyActions(), p)
+            FamilySafetyScreen(familyState, FamilyActions(), p)
         }
     },
+    // 1.4.0: "Add guardians" opens a multi-select contact picker (typing a number is the small secondary option).
     "61_family_add_guardian" to {
-        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
-            FamilySafetyScreen(familyState.copy(guardians = familyState.guardians.take(1)), emptyList(), FamilyActions(), p)
-            AddGuardianDialog(listOf(ContactSuggestionUi("Priya (daughter)", "+91 98200 11223"), ContactSuggestionUi("Priya Gym", "+91 99300 44556")), {}, { _, _ -> }, {})
-        }
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p -> GuardianPickerScreen(pickerState, GuardianPickerActions(), p) }
     },
     "62_scam_guard_guardian" to {
         val body = "123456 is your OTP for a transaction of Rs 49,999 at PAYU. Do not share it with anyone. -HDFC Bank"
@@ -596,6 +593,45 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
                 intent = com.altercall.domain.IntentResult(CallerIntent.DELIVERY, 0.86),
             )), {}, {}, {}, {}, {}, {}, {}, {})
     },
+    "70_guardian_picker_blocked" to {
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            GuardianPickerScreen(GuardianPickerUi(access = ContactsAccess.BLOCKED, remaining = 28), GuardianPickerActions(), p)
+        }
+    },
+    "71_font_size" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+            SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.STANDARD), SettingsActions(), p)
+        }
+    },
+    "72_secret_vault_calls" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p -> SecretVaultScreen(vaultState, SecretVaultActions(), p) }
+    },
+    "73_secret_vault_contacts" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p -> SecretVaultScreen(vaultState.copy(section = VaultSection.CONTACTS), SecretVaultActions(), p) }
+    },
+    "74_secret_vault_apps_empty" to {
+        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p -> SecretVaultScreen(vaultState.copy(section = VaultSection.APPS), SecretVaultActions(), p) }
+    },
+    "75_vault_tab" to {
+        MainScaffold(Tab.VAULT, {}) { p ->
+            VaultScreen(
+                VaultUiState(privacy = PrivacyUi(0, 0, false, sms = SmsAccessUi.ROLE_ONLY, callLogDeclared = false, keyStorage = KeyStorageUi.SECURE_HARDWARE, retentionDays = 30)),
+                {}, {}, {}, {}, p,
+                secretVault = {
+                    SecretVaultSetupCard(SecretVaultSetupUi(codeSet = true, itemCount = 6, setLabel = "Code set 2 Dec 2026", verifiedLabel = "Code verified 18 Dec, 9:41 AM"), VaultSetupActions())
+                },
+            )
+        }
+    },
+    "76_font_size_large" to {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.LARGE, false)),
+        ) {
+            MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+                SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.LARGE), SettingsActions(), p)
+            }
+        }
+    },
     "69_receptionist_rules" to {
         MainScaffold(Tab.RULES, {}) { p ->
             androidx.compose.foundation.layout.Column(Modifier.padding(p).padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -606,6 +642,42 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
             }
         }
     },
+)
+
+// ── 1.4.0 guardian picker, font size, secret vault, privacy check ──
+private val pickerContacts = com.altercall.ai.guard.GuardianPicker.build(
+    listOf(
+        com.altercall.ai.guard.PhoneRow(1, "Aarav Kapoor", "+91 98111 22334", "Mobile", isPrimary = true),
+        com.altercall.ai.guard.PhoneRow(2, "Meera Iyer", "+91 99876 54321", "Mobile"),
+        com.altercall.ai.guard.PhoneRow(2, "Meera Iyer", "022 2654 1100", "Work"),
+        com.altercall.ai.guard.PhoneRow(3, "Neighbour Sunil", "+91 90040 11223", "Home"),
+        com.altercall.ai.guard.PhoneRow(4, "Priya (daughter)", "+91 98200 11223", "Mobile"),
+        com.altercall.ai.guard.PhoneRow(5, "Rahul (son)", "+91 98123 45678", "Mobile"),
+        com.altercall.ai.guard.PhoneRow(5, "Rahul (son)", "+91 70450 99881", "Work"),
+        com.altercall.ai.guard.PhoneRow(6, "Dr. Kavita Rao", "+91 98330 77661", "Mobile"),
+        com.altercall.ai.guard.PhoneRow(7, "Zoya Khan", "+91 98190 44120", "Mobile"),
+    ),
+    listOf("+919812345678"), "91",
+)
+private val pickerState = GuardianPickerUi(
+    access = ContactsAccess.GRANTED, contacts = pickerContacts, totalContacts = pickerContacts.size,
+    selected = listOf("Meera Iyer" to 0, "Neighbour Sunil" to 0, "Priya (daughter)" to 0, "Rahul (son)" to 1).map { (name, i) ->
+        val n = pickerContacts.first { it.name == name }.numbers[i]
+        PickedGuardianUi(n.key, name, n.number)
+    },
+    remaining = 29,
+)
+private val vaultState = SecretVaultUi(
+    section = VaultSection.CALLS, itemCount = 6, verifiedLabel = "Code verified 9:41 AM",
+    contacts = listOf(VaultContactUi("+919845012345", "Dr. Anand (clinic)", 3, 1), VaultContactUi("+919900112233", "Kiran", 2, 2)),
+    calls = listOf(
+        VaultCallUi(1, "Dr. Anand (clinic)", "+91 98450 12345", com.altercall.domain.CallDirection.INCOMING, VaultCallStatus.ANSWERED, "9:41 AM", "4 min 12 s", null),
+        VaultCallUi(2, "Kiran", "+91 99001 12233", com.altercall.domain.CallDirection.OUTGOING, VaultCallStatus.OUTGOING, "Yesterday, 6:05 PM", "12 min 40 s", "Talked about the surprise party on Saturday"),
+        VaultCallUi(3, "Dr. Anand (clinic) · Reception desk, Bandra West branch", "+91 98450 12345", com.altercall.domain.CallDirection.INCOMING, VaultCallStatus.MISSED, "12 Mar, 11:20 AM", null, null),
+        VaultCallUi(4, "+91 99001 12233", null, com.altercall.domain.CallDirection.INCOMING, VaultCallStatus.MESSAGE, "9 Mar, 8:02 PM", "48 s", "Asked you to call back about the results"),
+    ),
+    threads = listOf(VaultThreadUi("+919900112233", "Kiran", "Don't tell anyone yet!", "8:15 AM", 1)),
+    notes = listOf(VaultNoteUi(1, "Gift ideas", "Watch strap, concert tickets", "Yesterday, 10:12 PM")),
 )
 
 private val familyState = FamilyUiState(
@@ -688,8 +760,8 @@ private fun baseShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     "11_vault_simulator" to {
         MainScaffold(Tab.VAULT, {}) { p ->
             VaultScreen(VaultUiState(
-                privacy = PrivacyUi(0, 0, false, smsAccess = "Via SMS role only · encrypted", smsOk = true, callLogDeclared = false,
-                    cipher = "SQLCipher AES-256 · calls + messages", keyStorage = "Android Keystore (StrongBox)", retentionDays = 30),
+                privacy = PrivacyUi(0, 0, false, sms = SmsAccessUi.ROLE_ONLY, callLogDeclared = false,
+                    keyStorage = KeyStorageUi.STRONGBOX, retentionDays = 30),
                 simulator = SimulatorUiState(running = true, live = LiveScreeningState(
                     phase = LiveScreeningState.Phase.THINKING, turns = liveTurns,
                     intent = IntentResult(CallerIntent.BANK_VERIFIED, 0.83, listOf("clinic", "appointment")),

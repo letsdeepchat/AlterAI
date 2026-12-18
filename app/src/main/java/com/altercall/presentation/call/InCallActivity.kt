@@ -19,6 +19,7 @@ import com.altercall.telecom.CallActionReceiver
 import com.altercall.telecom.CallCleanup
 import com.altercall.telecom.CallManager
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import com.altercall.presentation.ui.theme.AlterTheme
@@ -39,6 +40,7 @@ class InCallActivity : ComponentActivity() {
 
     private val vm: InCallViewModel by viewModels()
     @Inject lateinit var callManager: CallManager
+    @Inject lateinit var settings: com.altercall.data.prefs.SettingsRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,7 +65,10 @@ class InCallActivity : ComponentActivity() {
             }
         }
         setContent {
-            AlterTheme {
+            // Settings › Font size and elder mode apply to the call screen too.
+            val text by androidx.compose.runtime.remember { settings.settings.map { it.fontSize to it.elderMode } }
+                .collectAsStateWithLifecycle(com.altercall.domain.FontSizePreset.DEFAULT to false)
+            AlterTheme { com.altercall.presentation.ui.components.AppTextScale(text.first, text.second) {
                 SecureScreen() // live transcript must never appear in screenshots / recents
                 val state by vm.state.collectAsStateWithLifecycle()
                 InCallScreen(
@@ -84,7 +89,7 @@ class InCallActivity : ComponentActivity() {
                     onNote = vm::saveNote,
                     onSayForMe = { text, end -> vm.sayForMe(text, end) },
                 )
-            }
+            } }
         }
     }
 

@@ -85,8 +85,14 @@ object AppModule {
     @Provides @Singleton fun callLogRepository(h: DatabaseHolder) = CallLogRepository(h)
     @Provides @Singleton fun contacts(@ApplicationContext c: Context) = ContactsLookup(c)
     @Provides @Singleton fun countryCode(@ApplicationContext c: Context) = CountryCodeProvider(c)
-    @Provides @Singleton fun vaultWiper(k: KeystoreManager, kp: SqlCipherKeyProvider, h: DatabaseHolder, s: SettingsRepository) =
-        VaultWiper(k, kp, h, s)
+    @Provides @Singleton fun vaultWiper(
+        k: KeystoreManager, kp: SqlCipherKeyProvider, h: DatabaseHolder, s: SettingsRepository,
+        code: com.altercall.security.vault.VaultSecretStore, session: com.altercall.security.vault.VaultSession,
+    ) = VaultWiper(k, kp, h, s, code, session)
+    // ── secret vault (1.4.0) ──
+    @Provides @Singleton fun vaultSecretStore(@ApplicationContext c: Context, k: KeystoreManager) = com.altercall.security.vault.VaultSecretStore(c, k)
+    @Provides @Singleton fun vaultSession(@ApplicationContext c: Context) = com.altercall.security.vault.VaultSession(c)
+    @Provides @Singleton fun vaultRepository(h: DatabaseHolder, cc: CountryCodeProvider) = com.altercall.data.repository.VaultRepository(h, cc)
 
     // ── ai ──
     @Provides @Singleton fun liteRtModel(@ApplicationContext c: Context) = LiteRtSpamModel(c)
@@ -115,8 +121,8 @@ object AppModule {
         com.altercall.guard.ScamGuard(c, calls, s, rules, cc)
     @Provides @Singleton fun smsIngest(
         r: SmsRepository, c: ContactsLookup, rules: RuleRepository, s: SettingsRepository, cc: CountryCodeProvider, n: SmsNotifications,
-        g: com.altercall.guard.ScamGuard, gn: com.altercall.guard.GuardianNotifier,
-    ) = SmsIngest(r, c, rules, s, cc, n, g, gn)
+        g: com.altercall.guard.ScamGuard, gn: com.altercall.guard.GuardianNotifier, v: com.altercall.data.repository.VaultRepository,
+    ) = SmsIngest(r, c, rules, s, cc, n, g, gn, vault = v)
     @Provides @Singleton fun smsSender(@ApplicationContext c: Context, r: SmsRepository, k: ContactsLookup, n: SmsNotifications) = SmsSender(c, r, k, n)
     @Provides @Singleton fun smsBridge(@ApplicationContext c: Context, r: SmsRepository, i: SmsIngest, k: ContactsLookup) = SmsProviderBridge(c, r, i, k)
     @Provides @Singleton fun mapper(cc: CountryCodeProvider) = CallSignalsMapper(cc)

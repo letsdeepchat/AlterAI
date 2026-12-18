@@ -31,6 +31,44 @@ class ContactsLookup(private val context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * Every phone number of every contact, for the guardian picker (1.4.0). Call off the main thread: a large address
+     * book takes a few hundred ms. The type label ("Mobile", "Work", a custom label) comes localised from Android.
+     * Results live only in the ViewModel's memory.
+     */
+    fun phoneRows(): List<com.altercall.ai.guard.PhoneRow> {
+        if (!hasPermission()) return emptyList()
+        val p = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val out = ArrayList<com.altercall.ai.guard.PhoneRow>()
+        runCatching {
+            context.contentResolver.query(
+                p,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.LABEL,
+                    ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                ),
+                null, null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val number = c.getString(2)?.takeIf { it.isNotBlank() } ?: continue
+                    val type = if (c.isNull(3)) ContactsContract.CommonDataKinds.Phone.TYPE_OTHER else c.getInt(3)
+                    val label = ContactsContract.CommonDataKinds.Phone.getTypeLabel(context.resources, type, c.getString(4)).toString()
+                    out += com.altercall.ai.guard.PhoneRow(
+                        contactId = c.getLong(0), name = c.getString(1).orEmpty(), number = number, typeLabel = label,
+                        isPrimary = c.getInt(5) != 0, photoUri = c.getString(6),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
     /** Dialer search by name or digits. Results live only in the ViewModel's memory. */
     fun search(query: String, limit: Int = 50): List<ContactEntry> {
         if (!hasPermission()) return emptyList()

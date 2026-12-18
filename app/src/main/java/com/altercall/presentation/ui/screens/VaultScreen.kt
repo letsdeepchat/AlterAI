@@ -1,6 +1,27 @@
 package com.altercall.presentation.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.AutoDelete
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.altercall.R
+import com.altercall.presentation.ui.model.KeyStorageUi
+import com.altercall.presentation.ui.model.PrivacyUi
+import com.altercall.presentation.ui.model.SmsAccessUi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,6 +90,8 @@ fun VaultScreen(
     contentPadding: PaddingValues = PaddingValues(),
     /** 1.3.0: a tapped reply for the assistant to say; true = hang up after it. */
     onReply: (String, Boolean) -> Unit = { _, _ -> },
+    /** 1.4.0: the Secret vault card (set up / change / forgot / turn off). */
+    secretVault: (@Composable () -> Unit)? = null,
 ) {
     var confirmWipe by remember { mutableStateOf(false) }
     LazyColumn(
@@ -76,28 +99,10 @@ fun VaultScreen(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { ScreenHeader("Vault & Simulator", "Privacy audit · offline test mode") }
+        item { ScreenHeader("Vault & Simulator", "Secret vault · privacy check · offline test mode") }
+        if (secretVault != null) item(key = "secret-vault") { secretVault() }
         item { Simulator(state, onStartSimulator, onStopSimulator, onGrantMic, onReply) }
-        item {
-            val p = state.privacy
-            SectionCard(title = "Privacy audit (measured live)") {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(p.txBytes?.toString() ?: "n/a", fontSize = 44.sp, fontWeight = FontWeight.Bold, color = AlterColors.Emerald)
-                    Spacer(Modifier.width(8.dp))
-                    Text("bytes transmitted", color = AlterColors.TextSecondary, modifier = Modifier.padding(bottom = 10.dp))
-                }
-                Text("Kernel per-app socket counter (TrafficStats, this app's UID). Received: ${p.rxBytes ?: "n/a"} bytes.",
-                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
-                Spacer(Modifier.height(12.dp))
-                AuditRow("INTERNET permission", if (p.internetDeclared) "Declared" else "Not declared — sockets impossible", !p.internetDeclared)
-                AuditRow("SMS access", p.smsAccess, p.smsOk)
-                AuditRow("Call-log permission", if (p.callLogDeclared) "Declared" else "Never requested", !p.callLogDeclared)
-                AuditRow("Database", "${p.cipher} · active", true)
-                AuditRow("Key storage", p.keyStorage, true)
-                AuditRow("Ads / analytics SDKs", "None bundled", true)
-                AuditRow("Auto-purge", "Transcripts older than ${p.retentionDays} days", true)
-            }
-        }
+        item(key = "privacy") { PrivacyCheck(state.privacy) }
         item {
             SectionCard(title = "Danger zone") {
                 Text("Cryptographic wipe destroys the hardware-backed key first, making every stored call, rule and transcript permanently unreadable — then deletes the files.",
@@ -123,13 +128,76 @@ fun VaultScreen(
     }
 }
 
+/**
+ * Vault tab › Privacy check (1.4.0): measured live, said in plain words. A headline for the network counter, then one
+ * row per fact with an icon, a label and a short value that wraps instead of overflowing. No cipher names, flags or
+ * monospaced dumps.
+ */
 @Composable
-private fun AuditRow(label: String, value: String, good: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (good) AlterColors.Emerald else AlterColors.Crimson))
-        Spacer(Modifier.width(10.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Text(value, style = MonoStyle.copy(fontSize = 12.sp), color = AlterColors.TextSecondary)
+private fun PrivacyCheck(p: PrivacyUi) {
+    SectionCard(title = stringResource(R.string.privacy_title)) {
+        val sent = p.txBytes
+        val (headline, tint) = when {
+            sent == null -> stringResource(R.string.privacy_headline_unknown) to AlterColors.TextSecondary
+            sent == 0L -> stringResource(R.string.privacy_headline_none) to AlterColors.Emerald
+            else -> stringResource(R.string.privacy_headline_some) to AlterColors.Amber
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(if (sent == 0L) Icons.Filled.CloudOff else Icons.Filled.Cloud, null, tint = tint, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(headline, style = MaterialTheme.typography.titleMedium)
+                if (sent != null) Text(
+                    stringResource(R.string.privacy_traffic, bytes(sent), bytes(p.rxBytes ?: 0L)),
+                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary,
+                )
+            }
+        }
+        Text(stringResource(R.string.privacy_traffic_note), style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted,
+            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+        HorizontalDivider(color = AlterColors.Outline.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 6.dp))
+        AuditRow(Icons.Filled.Public, R.string.privacy_internet,
+            stringResource(if (p.internetDeclared) R.string.privacy_internet_declared else R.string.privacy_internet_none), !p.internetDeclared)
+        AuditRow(Icons.Filled.Sms, R.string.privacy_sms, stringResource(when (p.sms) {
+            SmsAccessUi.ROLE_ONLY -> R.string.privacy_sms_role
+            SmsAccessUi.OUTSIDE_ROLE -> R.string.privacy_sms_outside
+            SmsAccessUi.NONE -> R.string.privacy_sms_none
+        }), p.smsOk)
+        AuditRow(Icons.Filled.History, R.string.privacy_call_log,
+            stringResource(if (p.callLogDeclared) R.string.privacy_requested else R.string.privacy_never), !p.callLogDeclared)
+        AuditRow(Icons.Filled.Lock, R.string.privacy_storage, stringResource(R.string.privacy_storage_value), true)
+        AuditRow(Icons.Filled.Key, R.string.privacy_key, stringResource(when (p.keyStorage) {
+            KeyStorageUi.STRONGBOX -> R.string.privacy_key_strongbox
+            KeyStorageUi.SECURE_HARDWARE, KeyStorageUi.UNKNOWN -> R.string.privacy_key_hardware
+            KeyStorageUi.SOFTWARE -> R.string.privacy_key_software
+        }), true)
+        AuditRow(Icons.Filled.Block, R.string.privacy_trackers, stringResource(R.string.privacy_trackers_value), true)
+        AuditRow(Icons.Filled.AutoDelete, R.string.privacy_purge, pluralStringResource(R.plurals.privacy_purge_value, p.retentionDays, p.retentionDays), true)
+    }
+}
+
+/** "0 B", "12 KB", "3.4 MB": byte counts people can read. */
+private fun bytes(n: Long): String = when {
+    n < 1_024 -> "$n B"
+    n < 1_024 * 1_024 -> "${n / 1_024} KB"
+    else -> String.format(java.util.Locale.getDefault(), "%.1f MB", n / (1_024.0 * 1_024.0))
+}
+
+@Composable
+private fun AuditRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, value: String, good: Boolean) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = AlterColors.TextSecondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(stringResource(label), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(12.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall, color = if (good) AlterColors.TextSecondary else AlterColors.Amber,
+            textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Icon(if (good) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, null,
+            tint = if (good) AlterColors.Emerald else AlterColors.Amber, modifier = Modifier.size(16.dp))
     }
 }
 

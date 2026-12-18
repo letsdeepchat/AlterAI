@@ -1,5 +1,6 @@
 package com.altercall.sms
 
+import kotlinx.coroutines.flow.first
 import com.altercall.ai.sms.MmsNotificationInd
 import com.altercall.ai.sms.SmsLabel
 import com.altercall.ai.sms.SmsRuleVerdict
@@ -34,6 +35,8 @@ class SmsIngest(
     /** 1.3.0 family guardian over SMS; null in tests and imports. */
     private val guardian: com.altercall.guard.GuardianNotifier? = null,
     private val classifier: SmsSpamClassifier = SmsSpamClassifier(),
+    /** 1.4.0 secret vault: texts from private contacts get a notification that names no one; null in tests and imports. */
+    private val vault: com.altercall.data.repository.VaultRepository? = null,
 ) {
     suspend fun onSms(address: String, body: String, timestamp: Long, subId: Int): Long {
         val key = repo.threadKey(address)
@@ -131,6 +134,8 @@ class SmsIngest(
         if (label == SmsLabel.SPAM) {
             val since = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
             notifications.spamFiled(repo.countSpamSince(since), title)
+        } else if (vault?.let { v -> runCatching { v.privateNumbers().first().hides(key) }.getOrDefault(false) } == true) {
+            notifications.privateMessage()
         } else {
             notifications.showThread(key, title, repo.recent(key))
         }

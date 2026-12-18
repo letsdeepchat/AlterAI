@@ -15,6 +15,7 @@ class SettingsRowsTest {
             is SettingsRow.Choice -> it.title
             is SettingsRow.Action -> it.title
             is SettingsRow.Info -> "i"
+            is SettingsRow.FontSize -> "Font size"
         }
     }
 
@@ -22,7 +23,7 @@ class SettingsRowsTest {
         assertThat(titles(main)).containsExactly(
             "# Call Assist", "AI call screening", "Caller ID & spam",
             "# General", "Accessibility", "Assisted dialing", "Blocked numbers", "Calling accounts", "Call recording",
-            "Display options", "Incoming call gesture", "Quick responses", "Sounds and vibration", "Voicemail",
+            "Font size", "Display options", "Incoming call gesture", "Quick responses", "Sounds and vibration", "Voicemail",
             "# Advanced", "Caller ID announcement", "Flip to silence",
             "# Management", "Clear call history", "Help and feedback",
         ).inOrder()
@@ -56,7 +57,7 @@ class SettingsRowsTest {
     @Test fun `every page builds and ids are unique per page`() {
         SettingsPage.entries.forEach { page ->
             val ids = settingsRows(page, CallSettingsUi()).mapNotNull {
-                when (it) { is SettingsRow.Nav -> it.id; is SettingsRow.Toggle -> it.id; is SettingsRow.Choice -> it.id; is SettingsRow.Action -> it.id; else -> null }
+                when (it) { is SettingsRow.Nav -> it.id; is SettingsRow.Toggle -> it.id; is SettingsRow.Choice -> it.id; is SettingsRow.Action -> it.id; is SettingsRow.FontSize -> it.id; else -> null }
             }
             assertThat(ids).containsNoDuplicates()
         }
@@ -66,5 +67,13 @@ class SettingsRowsTest {
         SettingsPage.entries.flatMap { settingsRows(it, CallSettingsUi(retentionDays = 45)) }.filterIsInstance<SettingsRow.Choice>().forEach {
             assertThat(it.selected).isIn(it.options.indices)
         }
+    }
+
+    @Test fun `font size is on the main page and under accessibility, showing the saved preset`() {
+        val large = com.altercall.domain.FontSizePreset.LARGE
+        listOf(SettingsPage.MAIN, SettingsPage.ACCESSIBILITY).forEach { page ->
+            assertThat(settingsRows(page, CallSettingsUi(fontSize = large)).filterIsInstance<SettingsRow.FontSize>().single().preset).isEqualTo(large)
+        }
+        assertThat(SettingsPage.FONT_SIZE.titleRes).isNotEqualTo(0)
     }
 }

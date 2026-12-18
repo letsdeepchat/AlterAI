@@ -201,22 +201,47 @@ data class VoiceUi(
     val engineCheck: Check = Check.PENDING,
     /** What the selected chip plays as on this phone, e.g. "Piper · VCTK p300 · American female". */
     val playsAs: String? = null,
-    val previewing: Boolean = false,
+    val preview: VoicePreviewUi = VoicePreviewUi(),
     val importing: Boolean = false,
-)
+    /** A problem the user should know about even when not previewing (e.g. the last call used the system voice). */
+    val warning: String? = null,
+) {
+    val previewing: Boolean get() = preview.phase == VoicePreviewUi.Phase.LOADING || preview.phase == VoicePreviewUi.Phase.PLAYING
+}
 
+/** Rules › Voice style › Preview (1.4.0): loading, playing (Stop) or a readable error. Never a silent default voice. */
+data class VoicePreviewUi(
+    val phase: Phase = Phase.IDLE,
+    /** The chip being previewed, e.g. "Bella". */
+    val voiceLabel: String = "",
+    /** ERROR: why it can't play. PLAYING: what it plays as. */
+    val message: String? = null,
+) {
+    enum class Phase { IDLE, LOADING, PLAYING, ERROR }
+}
+
+/** How Callion can reach text messages, in words the Vault tab can show. */
+enum class SmsAccessUi { ROLE_ONLY, OUTSIDE_ROLE, NONE }
+
+/** Where the master key lives, from the most to the least protected. */
+enum class KeyStorageUi { STRONGBOX, SECURE_HARDWARE, SOFTWARE, UNKNOWN }
+
+/**
+ * The Vault tab's privacy check, measured live. Semantic values only: the screen words them (1.4.0), so no raw flag,
+ * cipher name or byte dump reaches the user.
+ */
 data class PrivacyUi(
     val txBytes: Long? = 0,
     val rxBytes: Long? = 0,
     val internetDeclared: Boolean = false,
-    /** "Via SMS role only" / "None (not the SMS app)"; smsOk = false only if SMS access exists WITHOUT the role. */
-    val smsAccess: String = "None (not the SMS app)",
-    val smsOk: Boolean = true,
+    val sms: SmsAccessUi = SmsAccessUi.NONE,
     val callLogDeclared: Boolean = false,
-    val cipher: String = "SQLCipher AES-256",
-    val keyStorage: String = "Android Keystore (TEE)",
+    val keyStorage: KeyStorageUi = KeyStorageUi.SECURE_HARDWARE,
     val retentionDays: Int = 30,
-)
+) {
+    /** SMS access is fine unless it exists without the SMS role. */
+    val smsOk: Boolean get() = sms != SmsAccessUi.OUTSIDE_ROLE
+}
 
 data class SimulatorUiState(
     val running: Boolean = false,
@@ -438,6 +463,40 @@ data class BackupUiState(
 
 /** A contact offered while adding a guardian. */
 data class ContactSuggestionUi(val name: String, val number: String)
+
+/** Whether the guardian picker can read the address book, and what to show when it can't. */
+enum class ContactsAccess {
+    /** Not checked yet: nothing is drawn for a frame. */
+    UNKNOWN,
+    GRANTED,
+    /** Not granted and Android shows no rationale: first visit (the system dialog is about to open). */
+    ASK,
+    /** Denied once: explain why before asking again. */
+    RATIONALE,
+    /** Denied with "Don't ask again" (or by policy): only App settings can turn it on. */
+    BLOCKED,
+}
+
+data class PickedGuardianUi(val key: String, val name: String, val number: String)
+
+/** Shield › Family safety › Choose guardians (1.4.0): a multi-select contact picker. */
+data class GuardianPickerUi(
+    val access: ContactsAccess = ContactsAccess.UNKNOWN,
+    val loading: Boolean = false,
+    val query: String = "",
+    /** Contacts matching [query], each with its numbers. */
+    val contacts: List<com.altercall.ai.guard.PickableContact> = emptyList(),
+    /** Contacts with a phone number on the phone, before the search. */
+    val totalContacts: Int = 0,
+    /** In the order they were ticked; shown as removable chips. */
+    val selected: List<PickedGuardianUi> = emptyList(),
+    /** Room left under the guardian limit before this selection. */
+    val remaining: Int = com.altercall.ai.guard.GuardianAlerts.MAX_GUARDIANS,
+    val saving: Boolean = false,
+) {
+    val selectedKeys: Set<String> get() = selected.mapTo(HashSet()) { it.key }
+    val full: Boolean get() = selected.size >= remaining
+}
 
 /** Messages › Recently deleted. */
 data class TrashItemUi(val key: String, val title: String, val snippet: String, val count: Int, val deletedLabel: String, val daysLeft: Int)

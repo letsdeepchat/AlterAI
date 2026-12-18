@@ -51,7 +51,10 @@ sealed interface ContactEvent {
 class ContactsViewModel @Inject constructor(
     private val directory: ContactsDirectory,
     settings: SettingsRepository,
+    vault: com.altercall.data.repository.VaultRepository,
 ) : ViewModel() {
+    /** Contacts with a number in the secret vault are shown only there (1.4.0). */
+    private val privateNumbers = vault.privateNumbers()
 
     private val query = MutableStateFlow("")
     private val filters = MutableStateFlow(emptySet<ContactKindFilter>())
@@ -61,7 +64,10 @@ class ContactsViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
     private var pendingAdd: Pair<Long, String>? = null
 
-    val state: StateFlow<ContactsUiState> = combine(query, filters, all, needsPermission, settings.settings) { q, f, list, perm, s ->
+    val state: StateFlow<ContactsUiState> = combine(
+        query, filters, combine(all, privateNumbers) { list, private -> list?.filterNot { c -> c.phones.any(private::hides) } },
+        needsPermission, settings.settings,
+    ) { q, f, list, perm, s ->
         val rows = list.orEmpty()
             .sortedWith(compareBy<ContactSummary>({ sortKey(it.name, s.contactSort) }, { it.name.lowercase() }))
             .map { it.toRow(formatName(it.name, s.nameFormat)) }

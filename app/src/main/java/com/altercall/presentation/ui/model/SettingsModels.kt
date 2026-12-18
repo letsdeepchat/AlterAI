@@ -34,6 +34,9 @@ data class CallSettingsUi(
     /** Messages settings */
     val smsRoleHeld: Boolean = false,
     val spamTexts: Int = 0,
+    /** Settings › Font size (1.4.0). */
+    val fontSize: com.altercall.domain.FontSizePreset = com.altercall.domain.FontSizePreset.DEFAULT,
+    val elderMode: Boolean = false,
 )
 
 /** One row of a settings page. Ids are stable strings the screen hands back to its ViewModel. */
@@ -46,10 +49,12 @@ sealed interface SettingsRow {
     }
     data class Action(val id: String, val title: String, val summary: String? = null, val destructive: Boolean = false) : SettingsRow
     data class Info(val text: String) : SettingsRow
+    /** Font size (1.4.0): its title and the preset's name come from string resources, so the screen draws it. */
+    data class FontSize(val preset: com.altercall.domain.FontSizePreset) : SettingsRow { val id: String get() = SettingId.FONT_SIZE }
 }
 
-/** Pages of the Phone settings hub and of Messages › Settings. */
-enum class SettingsPage(val title: String) {
+/** Pages of the Phone settings hub and of Messages › Settings. A page with [titleRes] takes its title from resources. */
+enum class SettingsPage(val title: String, val titleRes: Int = 0) {
     MAIN("Settings"),
     CALLER_ID("Caller ID & spam"),
     ACCESSIBILITY("Accessibility"),
@@ -61,6 +66,7 @@ enum class SettingsPage(val title: String) {
     VOICEMAIL("Voicemail"),
     HELP("Help and feedback"),
     MESSAGES("Messages settings"),
+    FONT_SIZE("", com.altercall.R.string.font_size_title),
 }
 
 /** Row ids (shared by the pages below and SettingsViewModel / AppNavHost). */
@@ -77,6 +83,7 @@ object SettingId {
     const val ANNOUNCE = "announce"; const val FLIP = "flip"; const val CLEAR_HISTORY = "clear_history"; const val HELP = "help"
     const val FEEDBACK = "feedback"; const val PRIVACY = "privacy"; const val SHIELD = "shield"
     const val SMS_DEFAULT = "sms_default"; const val SMS_NOTIFICATIONS = "sms_notifications"; const val BLOCK_FILTER = "block_filter"
+    const val FONT_SIZE = "font_size"
     const val TRASH = "trash"; const val IMPORT = "import"; const val EXPORT = "export"; const val DELETE_SPAM = "delete_spam"
 }
 
@@ -101,6 +108,7 @@ fun settingsRows(page: SettingsPage, s: CallSettingsUi): List<SettingsRow> = whe
         SettingsRow.Nav(SettingId.BLOCKED, "Blocked numbers", if (s.blockedCount == 1) "1 number" else "${s.blockedCount} numbers"),
         SettingsRow.Nav(SettingId.CALLING_ACCOUNTS, "Calling accounts", "SIMs and calling account settings", external = true),
         SettingsRow.Nav(SettingId.RECORDING, "Call recording", if (s.keepTranscripts) "AI screening transcripts are kept ${s.retentionDays} days" else "Transcripts aren't kept"),
+        SettingsRow.FontSize(s.fontSize),
         SettingsRow.Nav(SettingId.DISPLAY, "Display options", "Sort by ${s.contactSort.label.lowercase()} · ${s.nameFormat.label.lowercase()}"),
         SettingsRow.Choice(SettingId.GESTURE, "Incoming call gesture", AnswerGesture.entries.map { it.label }, s.gesture.ordinal),
         SettingsRow.Nav(SettingId.QUICK, "Quick responses", "${s.quickResponses.size} replies for declining a call with a text"),
@@ -124,6 +132,7 @@ fun settingsRows(page: SettingsPage, s: CallSettingsUi): List<SettingsRow> = whe
         SettingsRow.Nav(SettingId.SHIELD, "Open Shield"),
     )
     SettingsPage.ACCESSIBILITY -> listOf(
+        SettingsRow.FontSize(s.fontSize),
         SettingsRow.Nav(SettingId.TTY, "TTY mode", "Set in Android's call accessibility settings", external = true),
         SettingsRow.Nav(SettingId.HEARING_AID, "Hearing aids", "Hearing aid compatibility and real-time text", external = true),
         SettingsRow.Info("These options belong to Android's phone service, so they open in system settings."),
@@ -145,6 +154,7 @@ fun settingsRows(page: SettingsPage, s: CallSettingsUi): List<SettingsRow> = whe
         SettingsRow.Choice(SettingId.NAME_FORMAT, "Name format", NameFormat.entries.map { it.label }, s.nameFormat.ordinal),
     )
     SettingsPage.QUICK_RESPONSES -> listOf(SettingsRow.Info("Edit the replies you can send when you decline a call with a text."))
+    SettingsPage.FONT_SIZE -> emptyList() // drawn by FontSizePage
     SettingsPage.SOUNDS -> listOf(
         SettingsRow.Nav(SettingId.RINGTONE, "Phone ringtone", "Change it in Android's sound settings", external = true),
         SettingsRow.Toggle(SettingId.VIBRATE_CALLS, "Vibrate for calls", null, s.vibrateForCalls),

@@ -285,6 +285,20 @@ interface SmsDao {
     @Query("SELECT * FROM guardians ORDER BY addedAt") fun observeGuardians(): Flow<List<GuardianEntity>>
     @Query("SELECT * FROM guardians ORDER BY addedAt") suspend fun guardians(): List<GuardianEntity>
     @Upsert suspend fun upsertGuardian(g: GuardianEntity)
+    @Upsert suspend fun upsertGuardians(list: List<GuardianEntity>)
+
+    /**
+     * Adds every guardian in [list] that isn't one already, all or nothing (1.4.0, the multi-select picker). Returns
+     * how many were added, or -1 when they wouldn't fit under [max] and nothing was saved.
+     */
+    @Transaction
+    suspend fun addGuardians(list: List<GuardianEntity>, max: Int): Int {
+        val existing = guardians().mapTo(HashSet()) { it.number }
+        val fresh = list.filter { it.number !in existing }.distinctBy { it.number }
+        if (existing.size + fresh.size > max) return -1
+        if (fresh.isNotEmpty()) upsertGuardians(fresh)
+        return fresh.size
+    }
     @Query("DELETE FROM guardians WHERE number = :number") suspend fun deleteGuardian(number: String)
     @Insert suspend fun insertGuardianAlert(a: GuardianAlertEntity): Long
     // ── Encrypted backup (1.3.0) ──

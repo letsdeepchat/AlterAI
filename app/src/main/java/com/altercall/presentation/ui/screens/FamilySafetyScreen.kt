@@ -1,7 +1,6 @@
 package com.altercall.presentation.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,17 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Elderly
@@ -46,12 +42,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.altercall.R
 import com.altercall.ai.guard.GuardianAlerts
 import com.altercall.presentation.ui.components.SectionCard
-import com.altercall.presentation.ui.model.ContactSuggestionUi
 import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
 import com.altercall.presentation.ui.theme.AlterColors
@@ -61,11 +57,11 @@ class FamilyActions(
     val onBack: () -> Unit = {},
     val onElderMode: (Boolean) -> Unit = {},
     val onGuardianAlerts: (Boolean) -> Unit = {},
-    val onAdd: (name: String, number: String) -> Unit = { _, _ -> },
+    /** Opens the multi-select contact picker (Choose guardians). */
+    val onPick: () -> Unit = {},
     val onRemove: (GuardianUi) -> Unit = {},
     val onTest: () -> Unit = {},
     val onOwnerName: (String) -> Unit = {},
-    val onSearch: (String) -> Unit = {},
     val onSetSmsApp: () -> Unit = {},
 )
 
@@ -73,11 +69,9 @@ class FamilyActions(
 @Composable
 fun FamilySafetyScreen(
     state: FamilyUiState,
-    suggestions: List<ContactSuggestionUi>,
     actions: FamilyActions,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
-    var adding by remember { mutableStateOf(false) }
     var confirmTest by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(contentPadding)) {
         SubScreenTopBar("Family safety", actions.onBack, subtitle = "Works over SMS. No account, no server")
@@ -120,13 +114,15 @@ fun FamilySafetyScreen(
                                 Text(g.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(g.number, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
                             }
-                            IconButton(onClick = { actions.onRemove(g) }) { Icon(Icons.Filled.Close, "Remove ${g.name}", tint = AlterColors.TextMuted) }
+                            IconButton(onClick = { actions.onRemove(g) }) {
+                                Icon(Icons.Filled.Close, stringResource(R.string.family_remove_guardian, g.name), tint = AlterColors.TextMuted)
+                            }
                         }
                     }
                     if (state.guardians.size < GuardianAlerts.MAX_GUARDIANS) {
-                        OutlinedButton(onClick = { adding = true }, modifier = Modifier.padding(top = 4.dp)) {
+                        OutlinedButton(onClick = actions.onPick, modifier = Modifier.padding(top = 4.dp)) {
                             Icon(Icons.Filled.PersonAdd, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                            Text(if (state.guardians.isEmpty()) "Add a guardian" else "Add another")
+                            Text(stringResource(if (state.guardians.isEmpty()) R.string.family_add_guardians else R.string.family_add_more))
                         }
                     }
                     if (state.guardians.isNotEmpty()) {
@@ -161,53 +157,12 @@ fun FamilySafetyScreen(
             }
         }
     }
-    if (adding) AddGuardianDialog(suggestions, actions.onSearch, onAdd = { n, num -> adding = false; actions.onAdd(n, num) }, onDismiss = { adding = false })
     if (confirmTest) AlertDialog(
         onDismissRequest = { confirmTest = false },
         title = { Text("Send a test text?") },
         text = { Text(GuardianAlerts.invite(state.ownerName)) },
         confirmButton = { TextButton(onClick = { confirmTest = false; actions.onTest() }) { Text("Send") } },
         dismissButton = { TextButton(onClick = { confirmTest = false }) { Text("Cancel") } },
-    )
-}
-
-@Composable
-internal fun AddGuardianDialog(
-    suggestions: List<ContactSuggestionUi>,
-    onSearch: (String) -> Unit,
-    onAdd: (String, String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var number by remember { mutableStateOf("") }
-    val valid = GuardianAlerts.validNumber(number)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add a guardian") },
-        text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it.take(30); onSearch(it) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    number, { number = it.take(20) }, label = { Text("Mobile number") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
-                    isError = number.isNotBlank() && !valid,
-                    supportingText = { if (number.isNotBlank() && !valid) Text("Enter a 10-digit mobile number") },
-                )
-                if (name.isNotBlank()) suggestions.take(4).forEach { c ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { name = c.name; number = c.number }.padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(c.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(c.number, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
-                    }
-                }
-                Text("Pick someone who answers their phone, like a son, daughter or neighbour. Tell them first.",
-                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
-            }
-        },
-        confirmButton = { TextButton(onClick = { onAdd(name.trim().ifEmpty { number.trim() }, number.trim()) }, enabled = valid) { Text("Add") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

@@ -67,10 +67,11 @@ fun SectionCard(
     ) {
         if (title != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = AlterColors.TextSecondary, modifier = Modifier.weight(1f))
+                Text(title.uppercase(), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp), color = AlterColors.TextSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 trailing?.invoke()
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         }
         content()
     }
@@ -269,18 +270,26 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
 }
 
 /** Elder mode (1.3.0): text this much larger than the phone's own setting, capped so layouts still fit. */
-const val ELDER_FONT_BOOST = 1.2f
+const val ELDER_FONT_BOOST = com.altercall.domain.TextScale.ELDER_BOOST
 
 /**
  * Elder mode's bigger text for everything inside [content]. It scales on top of the phone's font size and stops at
  * 2x, the largest size every Callion screen is checked at.
  */
 @Composable
-fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) {
-    // Always the same provider, so switching elder mode only rescales text. Branching here would make Compose
+fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) =
+    AppTextScale(com.altercall.domain.FontSizePreset.STANDARD, enabled, content)
+
+/**
+ * Settings › Font size (1.4.0) and elder mode, for everything inside [content]: the phone's font scale × the preset ×
+ * elder mode, clamped by [com.altercall.domain.TextScale.effective]. Changing the preset rescales text at once, with
+ * no restart, because only LocalDensity's fontScale changes.
+ */
+@Composable
+fun AppTextScale(preset: com.altercall.domain.FontSizePreset, elder: Boolean, content: @Composable () -> Unit) {
+    // Always the same provider, so switching the size only rescales text. Branching here would make Compose
     // rebuild everything inside, which resets navigation back to the start screen.
     val d = LocalDensity.current
-    val boost = if (enabled) ELDER_FONT_BOOST else 1f
-    val scaled = androidx.compose.ui.unit.Density(d.density, (d.fontScale * boost).coerceAtMost(maxOf(2f, d.fontScale)))
+    val scaled = androidx.compose.ui.unit.Density(d.density, com.altercall.domain.TextScale.effective(d.fontScale, preset, elder))
     androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaled, content = content)
 }

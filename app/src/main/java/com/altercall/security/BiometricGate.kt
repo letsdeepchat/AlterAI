@@ -17,7 +17,12 @@ object BiometricGate {
     fun isAvailable(activity: FragmentActivity) =
         BiometricManager.from(activity).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
 
-    suspend fun authenticate(activity: FragmentActivity): Boolean = suspendCancellableCoroutine { cont ->
+    /** [title] / [subtitle]: string resources, by default the transcript unlock's. */
+    suspend fun authenticate(
+        activity: FragmentActivity,
+        title: Int = R.string.biometric_title,
+        subtitle: Int = R.string.biometric_subtitle,
+    ): Boolean = suspendCancellableCoroutine { cont ->
         val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -29,8 +34,8 @@ object BiometricGate {
                 // onAuthenticationFailed = one bad attempt; prompt stays up, keep waiting.
             })
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(activity.getString(R.string.biometric_title))
-            .setSubtitle(activity.getString(R.string.biometric_subtitle))
+            .setTitle(activity.getString(title))
+            .setSubtitle(activity.getString(subtitle))
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
         prompt.authenticate(info)
