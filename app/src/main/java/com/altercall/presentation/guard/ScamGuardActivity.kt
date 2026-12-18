@@ -45,15 +45,16 @@ class ScamGuardActivity : ComponentActivity() {
         setTurnScreenOn(true)
         if (guard.alert.value == null) { finish(); return }
         setContent {
-            val elder by remember { settings.settings.map { it.elderMode } }.collectAsStateWithLifecycle(false)
-            AlterTheme { com.altercall.presentation.ui.components.ElderScale(elder) {
+            val text by remember { settings.settings.map { it.fontSize to it.elderMode } }
+                .collectAsStateWithLifecycle(com.altercall.domain.FontSizePreset.DEFAULT to false)
+            AlterTheme { com.altercall.presentation.ui.components.AppTextScale(text.first, text.second) {
                 SecureScreen() // the code must never land in a screenshot or the recents thumbnail
                 val alert by guard.alert.collectAsStateWithLifecycle()
                 val call by calls.call.collectAsStateWithLifecycle()
                 var revealed by remember { mutableStateOf(false) }
                 val guardians by remember { sms.observeGuardians() }.collectAsStateWithLifecycle(emptyList())
                 val texted by guardianNotifier.lastTexted.collectAsStateWithLifecycle()
-                val a = alert ?: run { finish(); return@ElderScale }
+                val a = alert ?: run { finish(); return@AppTextScale }
                 val d = a.decision
                 ScamGuardScreen(
                     ScamGuardUi(

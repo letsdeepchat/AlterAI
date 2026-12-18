@@ -55,6 +55,7 @@ class ActivityViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val voices: VoiceOutputFactory,
     private val sms: SmsRepository,
+    vault: com.altercall.data.repository.VaultRepository,
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(ActivityFilterUi.ALL)
@@ -66,7 +67,10 @@ class ActivityViewModel @Inject constructor(
     private val _events = Channel<String>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
-    private val all = calls.observeAll().map { list -> list.map { it.toUi() } }
+    /** Calls with the secret vault's private contacts are shown only inside the vault (1.4.0). */
+    private val all = combine(calls.observeAll(), vault.privateNumbers()) { list, private ->
+        list.filterNot { private.hides(it.e164) }.map { it.toUi() }
+    }
 
     private val items = combine(all, filter, query) { list, f, q ->
         val needle = q.trim().lowercase()

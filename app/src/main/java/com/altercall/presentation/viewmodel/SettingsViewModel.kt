@@ -76,7 +76,7 @@ class SettingsViewModel @Inject constructor(
             dialpadTones = s.dialpadTones, dialpadVibration = s.dialpadVibration, vibrateForCalls = s.vibrateForCalls,
             quickResponses = s.quickResponses, contactSort = s.contactSort, nameFormat = s.nameFormat,
             blockedCount = blocked.size, callCount = callCount, voicemailNumber = vm, appVersion = version,
-            smsRoleHeld = held, spamTexts = spam,
+            smsRoleHeld = held, spamTexts = spam, fontSize = s.fontSize, elderMode = s.elderMode,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CallSettingsUi(appVersion = version))
 
@@ -98,6 +98,9 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { voicemail.value = withContext(Dispatchers.IO) { outgoing.voicemailNumber() } }
         viewModelScope.launch { runCatching { sms.purgeTrash() } }
     }
+
+    /** Settings › Font size: saved at once; every screen rescales without a restart (AppTextScale). */
+    fun setFontSize(p: com.altercall.domain.FontSizePreset) = viewModelScope.launch { settings.setFontSize(p) }
 
     fun toggle(id: String, on: Boolean) = viewModelScope.launch {
         when (id) {

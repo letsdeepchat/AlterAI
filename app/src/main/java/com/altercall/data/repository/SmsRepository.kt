@@ -106,6 +106,18 @@ class SmsRepository(private val holder: DatabaseHolder, private val cc: CountryC
     fun observeGuardians(): Flow<List<Guardian>> = dbFlow { db -> db.sms().observeGuardians().map { l -> l.map { Guardian(it.number, it.name) } } }
     suspend fun guardians(): List<Guardian> = dao().guardians().map { Guardian(it.number, it.name) }
     suspend fun addGuardian(g: Guardian) = dao().upsertGuardian(GuardianEntity(threadKey(g.number), g.name.trim().ifEmpty { g.number.trim() }, System.currentTimeMillis()))
+
+    /**
+     * Saves [list] in one transaction (the multi-select picker): all of them or none. Numbers are stored by their
+     * E.164 key, so one already saved in another format isn't added twice. Returns how many were added, or -1 when
+     * they would take the list past [GuardianAlerts.MAX_GUARDIANS].
+     */
+    suspend fun addGuardians(list: List<Guardian>): Int {
+        val now = System.currentTimeMillis()
+        // addedAt orders the list: keep the order the user picked them in.
+        val rows = list.mapIndexed { i, g -> GuardianEntity(threadKey(g.number), g.name.trim().ifEmpty { g.number.trim() }, now + i) }
+        return dao().addGuardians(rows, com.altercall.ai.guard.GuardianAlerts.MAX_GUARDIANS)
+    }
     suspend fun removeGuardian(number: String) = dao().deleteGuardian(number)
     suspend fun logGuardianAlert(kind: String, sentTo: List<String>, at: Long = System.currentTimeMillis()) =
         dao().insertGuardianAlert(GuardianAlertEntity(at = at, kind = kind, sentTo = sentTo.joinToString(", ")))

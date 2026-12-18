@@ -92,6 +92,16 @@ New in 1.3.0 (family safety, Indian scam scripts, Hindi screening, AI receptioni
 |---|---|---|---|---|
 | ![](docs/screenshots/65_check_echallan_apk.png) | ![](docs/screenshots/66_backup.png) | ![](docs/screenshots/67_backup_password.png) | ![](docs/screenshots/68_call_say_for_me.png) | ![](docs/screenshots/69_receptionist_rules.png) |
 
+New in 1.4.0 (guardian picker, secret vault, font size, voice preview fix):
+
+| Contacts permission off | Secret vault: calls | Secret vault: contacts | Secret vault: apps | Vault tab |
+|---|---|---|---|---|
+| ![](docs/screenshots/70_guardian_picker_blocked.png) | ![](docs/screenshots/72_secret_vault_calls.png) | ![](docs/screenshots/73_secret_vault_contacts.png) | ![](docs/screenshots/74_secret_vault_apps_empty.png) | ![](docs/screenshots/75_vault_tab.png) |
+
+| Font size (Standard) | Font size (Large) |
+|---|---|
+| ![](docs/screenshots/71_font_size.png) | ![](docs/screenshots/76_font_size_large.png) |
+
 ## Architecture
 
 ```
@@ -322,7 +332,7 @@ Still all on the phone: no `INTERNET`, no new permission, no server. Code: `core
 `core/.../ai/inbox/SmartReplies` and `core/.../backup/BackupCrypto` (pure Kotlin, unit-tested), plus
 `app/.../guard/GuardianNotifier` and `app/.../data/backup/BackupManager`.
 
-* **Family safety** (Shield › Scam Guard › Family safety). Up to two guardians. When Scam Guard warns about a code,
+* **Family safety** (Shield › Scam Guard › Family safety). Up to two guardians (30 since 1.4.0). When Scam Guard warns about a code,
   a UPI request or a debit during a call with an unknown number, Callion texts them from the user's own SIM:
   "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam.
   Please call Asha now." Never the code, the message or the full number; at most one text per 10 minutes and five a
@@ -353,6 +363,42 @@ Still all on the phone: no `INTERNET`, no new permission, no server. Code: `core
   gzipped JSON. Wrong passwords and other files are refused; restore adds only what is missing.
 * **Schema 5** of `messages.db` adds `guardians` and `guardian_alerts` by AutoMigration 4 → 5. `altercall.db` is
   unchanged since 1.2.0.
+
+## Guardian picker, secret vault, font size and voice preview (1.4.0)
+
+Still no `INTERNET` and no new permission. Pure Kotlin, unit-tested in `:core`: `domain/PhoneKey`,
+`ai/guard/GuardianPicker`, `security/vault/SecretDialCode`, `security/vault/PrivateNumbers` and `domain/TextSize`.
+
+* **Add guardians from contacts** (Family safety › Add guardians). Opens a searchable, multi-select list of the
+  phone's contacts; `READ_CONTACTS` is asked for only here, with a rationale card and an *Open app settings* card
+  after a permanent denial. Each number of a contact is its own checkbox with its type (Mobile, Work…). Numbers are
+  compared in E.164 form, so a number already saved shows *Already added*, and the same number twice is one row.
+  Selected people show as chips; *Add N guardians* saves them in one Room transaction. *Add number manually* stays
+  for numbers that aren't contacts. Up to 30 guardians.
+* **Voice preview fixed.** 1.2.0 made the neural engine load on demand, but Rules › Preview still waited only
+  2.5 s for it and then played the Android system voice, so every voice sounded the same. Preview now waits for the
+  chosen voice (loading, stop and cancel states, up to 45 s), plays the exact speaker or shows why it can't (for
+  example a Piper voice on a phone with only Kokoro), and caches clips by voice, speed and text. A call that started
+  on the system voice switches to the neural voice as soon as it is ready. Debug builds log
+  `speak voiceId=… source=… sid=… exact=… cache=hit|miss|bypass` for every utterance.
+* **Secret vault.** Vault › Secret vault sets a code of 4 to 12 digits; you open the vault by dialling
+  `#<code>#` on Callion's keypad (on the last `#` or on Call). Only an HMAC-SHA256 of a random salt and the code is
+  stored, under a key sealed by the Android Keystore. Emergency numbers and carrier codes (`*#06#`, `*#*#…#*#*`,
+  `**21*…#`) are refused as codes and never checked. The vault holds private contacts (their calls and texts leave
+  Recents, Messages, Contacts and keypad suggestions), private notes and shortcuts to other apps. It uses
+  `FLAG_SECURE` and locks when Callion goes to the background, the screen turns off, or *Lock* is tapped. A
+  forgotten code is replaced after the phone's screen lock or fingerprint. After five wrong codes in ten minutes,
+  codes are not checked for a while.
+* **Apps can't be hidden by another app.** Android lets only the launcher, a Work profile or Private space
+  (Android 15+) hide an app. The vault's app list is shortcuts only, and says so.
+* **Clearer Vault tab and receptionist rules.** The privacy check is a plain list (data sent, internet, SMS,
+  call log, key storage, retention) instead of raw values. Rules show one card per caller type with an icon, the
+  current choice and a one-line explanation of each option.
+* **Font size** (Settings › Font size, also under Accessibility): Compact, Standard or Large with a live preview,
+  applied at once to every Callion screen on top of the system font size, and multiplied by elder mode. The type
+  scale was rebalanced (body 14 to 15 sp, list titles 15 sp, secondary 12.5 sp, labels 11 to 12 sp, titles 18 to
+  20 sp).
+* **Schema 5** of `altercall.db` adds `vault_numbers`, `vault_notes` and `vault_apps` by AutoMigration 4 → 5.
 
 ## Neural voice (Kokoro / Piper via sherpa-onnx)
 

@@ -14,17 +14,24 @@ import kotlinx.coroutines.sync.withLock
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
-    entities = [CallRecordEntity::class, ScreeningRuleEntity::class, TranscriptTurnEntity::class],
-    version = 4,
+    entities = [
+        CallRecordEntity::class, ScreeningRuleEntity::class, TranscriptTurnEntity::class,
+        VaultNumberEntity::class, VaultNoteEntity::class, VaultAppEntity::class,
+    ],
+    version = 5,
     exportSchema = true,
     // 1 → 2 (1.0.6): call_records.direction. 2 → 3 (1.0.8): networkName. 3 → 4 (1.2.0): note.
-    // Generated from schemas/…/N.json; each only adds a nullable column, so existing rows are kept as they are.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    // 4 → 5 (1.4.0): the secret vault's three new tables.
+    // Generated from schemas/…/N.json; each only adds a nullable column or a table, so existing rows are kept as they are.
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
+    ],
 )
 abstract class AlterCallDatabase : RoomDatabase() {
     abstract fun calls(): CallRecordDao
     abstract fun rules(): ScreeningRuleDao
     abstract fun transcripts(): TranscriptDao
+    abstract fun vault(): VaultDao
 
     companion object { const val NAME = "altercall.db" }
 }

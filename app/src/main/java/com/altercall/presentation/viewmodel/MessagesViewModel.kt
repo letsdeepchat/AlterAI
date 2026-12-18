@@ -54,6 +54,7 @@ class MessagesViewModel @Inject constructor(
     private val sender: com.altercall.sms.SmsSender,
     private val smart: SmartInbox,
     private val settings: SettingsRepository,
+    vault: com.altercall.data.repository.VaultRepository,
 ) : ViewModel() {
 
     private data class Ui(
@@ -70,7 +71,9 @@ class MessagesViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     private val favourites = repo.observeFavourites().map { list -> list.filter { it.favourite }.map { it.threadKey }.toSet() }
-    private val threadRows = repo.observeThreads()
+    /** Conversations with the secret vault's private contacts are shown only inside the vault (1.4.0). */
+    private val privateNumbers = vault.privateNumbers()
+    private val threadRows = combine(repo.observeThreads(), privateNumbers) { list, private -> list.filterNot { private.hides(it.threadKey) } }
     private val rows = combine(threadRows, favourites) { list, fav -> withContext(Dispatchers.IO) { list.map { it.toUi(it.threadKey in fav) } } }
 
     /** Ticks once a minute so "auto-reply is on" appears and disappears on time. */
@@ -78,7 +81,11 @@ class MessagesViewModel @Inject constructor(
 
     /** 1.1.0 "Needs you": bills due soon and personal texts waiting for a reply (off with Reminders). */
     private val nudges = combine(
-        threadRows, repo.observeInboundSince(System.currentTimeMillis() - SmartInbox.DUE_LOOKBACK_MS), settings.settings, minute.map { it / 3_600_000L }.distinctUntilChanged(),
+        threadRows,
+        combine(repo.observeInboundSince(System.currentTimeMillis() - SmartInbox.DUE_LOOKBACK_MS), privateNumbers) { list, private ->
+            list.filterNot { private.hides(it.threadKey) }
+        },
+        settings.settings, minute.map { it / 3_600_000L }.distinctUntilChanged(),
     ) { threads, inbound, st, _ ->
         if (!st.reminders) emptyList()
         else withContext(Dispatchers.Default) {

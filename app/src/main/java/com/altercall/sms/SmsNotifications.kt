@@ -119,6 +119,29 @@ class SmsNotifications(private val context: Context) {
         runCatching { nm.notify(TAG_THREAD, threadKey.hashCode(), n) }
     }
 
+    /**
+     * A text from one of the secret vault's private contacts (1.4.0): no sender, no text, no reply action, and it
+     * opens Callion's start screen, not the conversation. The message itself is readable only inside the vault.
+     */
+    fun privateMessage() {
+        if (!nm.areNotificationsEnabled()) return
+        val open = PendingIntent.getActivity(
+            context, 1, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = Notification.Builder(context, CH_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setContentTitle(context.getString(R.string.sms_private_title))
+            .setContentText(context.getString(R.string.sms_private_body))
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setColor(0xFF10B981.toInt())
+            .build()
+        runCatching { nm.notify(TAG_PRIVATE, 1, n) }
+    }
+
     /** One silent summary for everything the shield filed as spam. */
     fun spamFiled(countToday: Int, lastSender: String) {
         if (!nm.areNotificationsEnabled()) return
@@ -172,6 +195,7 @@ class SmsNotifications(private val context: Context) {
         const val CH_REMINDERS = "reminders"
         private const val TAG_THREAD = "sms_thread"
         private const val TAG_SPAM = "sms_spam"
+        private const val TAG_PRIVATE = "sms_private"
         private const val TAG_FAILED = "sms_failed"
         private const val TAG_REMINDERS = "sms_reminders"
     }

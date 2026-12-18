@@ -39,12 +39,17 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- Android 11+ package visibility: local TTS engines and speech recognisers only. -->
+    <!-- Android 11+ package visibility: local TTS engines, speech recognisers and launcher apps only. -->
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- 1.0.9: "Report on Chakshu" opens the government's Sanchar Saathi app when it is installed. -->
         <package android:name="com.dot.app.sancharsaathi" />
+        <!-- 1.4.0: the secret vault's app shortcuts list apps with a launcher icon (and only those). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

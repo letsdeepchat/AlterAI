@@ -71,7 +71,31 @@ data class ResolvedVoice(
     val lang: String?,
     /** For the UI: what the chip plays as on this phone. */
     val description: String,
+    /**
+     * True when the loaded model has this chip's own speaker (Kokoro) or its own mapped speaker (Piper's voice_map).
+     * False means it would fall back to another speaker, which Preview reports as an error instead of playing it.
+     */
+    val exact: Boolean = true,
 )
+
+/**
+ * Key for synthesised audio (1.4.0). Every field that changes the sound is in it, so two chips, two speeds or two
+ * texts can never share a cached clip: before this, nothing tied a clip to the voice it was made with.
+ */
+data class VoiceCacheKey(
+    val voiceId: String,
+    val tier: TtsTier,
+    val sid: Int,
+    val lang: String?,
+    /** Speed in hundredths (1.00× = 100), so 1.0f and 0.99999f are one key but 1.00× and 1.05× are two. */
+    val speedPct: Int,
+    val text: String,
+) {
+    companion object {
+        fun of(voiceId: String, r: ResolvedVoice, text: String) =
+            VoiceCacheKey(voiceId, r.tier, r.sid, r.lang, kotlin.math.round(r.speed * 100f).toInt(), text.trim())
+    }
+}
 
 /**
  * Maps a selected voice style onto the engine that is actually loaded.
@@ -100,19 +124,41 @@ object VoiceRouting {
             TtsTier.KOKORO -> {
                 // The Piper chip on a phone that can only run Kokoro: play the default Kokoro voice.
                 val style = if (voice.family == TtsTier.KOKORO) voice else VoiceCatalog.byId(VoiceCatalog.DEFAULT_ID)
-                val sid = kokoroSpeakers[style.speaker] ?: kokoroSpeakers[VoiceCatalog.byId(VoiceCatalog.DEFAULT_ID).speaker] ?: 0
-                ResolvedVoice(TtsTier.KOKORO, valid(sid), speed, style.accent.espeakVoice, "Kokoro · ${style.label} (${style.accent.label})")
+                val own = kokoroSpeakers[style.speaker]?.takeIf { it in 0 until numSpeakers }
+                val sid = own ?: kokoroSpeakers[VoiceCatalog.byId(VoiceCatalog.DEFAULT_ID).speaker] ?: 0
+                ResolvedVoice(TtsTier.KOKORO, valid(sid), speed, style.accent.espeakVoice, "Kokoro · ${style.label} (${style.accent.label})",
+                    exact = own != null && voice.family == TtsTier.KOKORO)
             }
             TtsTier.PIPER -> {
-                val p = piperVoices[voice.speaker] ?: piperVoices["default"]
+                val own = piperVoices[voice.speaker]
+                val p = own ?: piperVoices["default"]
                 val desc = when {
                     p == null -> "Piper · one-speaker model, every style sounds the same"
                     p.label.isNotBlank() -> "Piper · ${p.label}"
                     else -> "Piper · speaker ${p.sid}"
                 }
-                ResolvedVoice(TtsTier.PIPER, valid(p?.sid ?: 0), (speed * (p?.speedScale ?: 1f)).coerceIn(MIN_SPEED, MAX_SPEED), null, desc)
+                ResolvedVoice(TtsTier.PIPER, valid(p?.sid ?: 0), (speed * (p?.speedScale ?: 1f)).coerceIn(MIN_SPEED, MAX_SPEED), null, desc,
+                    exact = own != null && own.sid in 0 until numSpeakers)
             }
             TtsTier.SYSTEM -> ResolvedVoice(TtsTier.SYSTEM, 0, speed, null, "Android system voice")
         }
+    }
+
+    /**
+     * Chips that would sound the same on the loaded model: groups of selectable voice ids that resolve to one speaker
+     * and accent. Empty for the shipped Kokoro v1.0 and Piper VCTK manifests (unit-tested); Rules › Voice style warns
+     * when a different model build makes it non-empty.
+     */
+    fun collisions(
+        loaded: TtsTier,
+        kokoroSpeakers: Map<String, Int>,
+        piperVoices: Map<String, PiperVoice>,
+        numSpeakers: Int = Int.MAX_VALUE,
+    ): List<List<String>> {
+        val chips = if (loaded == TtsTier.KOKORO) VoiceCatalog.KOKORO else VoiceCatalog.SELECTABLE
+        return chips.groupBy { v ->
+            val r = resolve(v, loaded, kokoroSpeakers, piperVoices, 1f, numSpeakers)
+            r.sid to r.lang
+        }.values.filter { it.size > 1 }.map { g -> g.map { it.id } }
     }
 }

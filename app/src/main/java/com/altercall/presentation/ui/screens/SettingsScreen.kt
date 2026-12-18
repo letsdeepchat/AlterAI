@@ -50,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.altercall.R
 import com.altercall.domain.QuickResponses
 import com.altercall.presentation.ui.model.CallSettingsUi
 import com.altercall.presentation.ui.model.SettingsPage
@@ -78,6 +80,7 @@ class SettingsActions(
     val onChoice: (String, Int) -> Unit = { _, _ -> },
     val onAction: (String) -> Unit = {},
     val onQuickResponses: (List<String>) -> Unit = {},
+    val onFontSize: (com.altercall.domain.FontSizePreset) -> Unit = {},
 )
 
 /**
@@ -90,9 +93,13 @@ fun SettingsScreen(page: SettingsPage, state: CallSettingsUi, actions: SettingsA
     var choice by remember { mutableStateOf<SettingsRow.Choice?>(null) }
     var confirm by remember { mutableStateOf<SettingsRow.Action?>(null) }
     Column(Modifier.fillMaxSize().padding(contentPadding).imePadding()) {
-        SubScreenTopBar(page.title, actions.onBack)
+        SubScreenTopBar(if (page.titleRes != 0) stringResource(page.titleRes) else page.title, actions.onBack)
         if (page == SettingsPage.QUICK_RESPONSES) {
             QuickResponsesEditor(state.quickResponses, actions.onQuickResponses)
+            return@Column
+        }
+        if (page == SettingsPage.FONT_SIZE) {
+            FontSizePage(state.fontSize, state.elderMode, actions.onFontSize)
             return@Column
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -103,6 +110,7 @@ fun SettingsScreen(page: SettingsPage, state: CallSettingsUi, actions: SettingsA
                         is SettingsRow.Toggle -> actions.onToggle(row.id, !row.checked)
                         is SettingsRow.Choice -> choice = row
                         is SettingsRow.Action -> if (row.destructive) confirm = row else actions.onAction(row.id)
+                        is SettingsRow.FontSize -> actions.onNav(row.id)
                         else -> Unit
                     }
                 }, onToggle = { v -> (row as? SettingsRow.Toggle)?.let { actions.onToggle(it.id, v) } })
@@ -147,7 +155,7 @@ fun SettingsScreen(page: SettingsPage, state: CallSettingsUi, actions: SettingsA
 private fun SettingsRowView(row: SettingsRow, onClick: () -> Unit, onToggle: (Boolean) -> Unit) {
     when (row) {
         is SettingsRow.Header -> Text(
-            row.title, style = MaterialTheme.typography.labelLarge, color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold,
+            row.title, style = MaterialTheme.typography.labelMedium, color = AlterColors.Emerald,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 6.dp),
         )
         is SettingsRow.Info -> Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
@@ -165,6 +173,9 @@ private fun SettingsRowView(row: SettingsRow, onClick: () -> Unit, onToggle: (Bo
         }
         is SettingsRow.Choice -> Line(row.title, row.summary, onClick)
         is SettingsRow.Action -> Line(row.title, row.summary, onClick, titleColor = if (row.destructive) AlterColors.Crimson else AlterColors.TextPrimary)
+        is SettingsRow.FontSize -> Line(stringResource(R.string.font_size_title), fontSizeLabel(row.preset), onClick) {
+            Icon(Icons.Filled.ChevronRight, null, tint = AlterColors.TextMuted, modifier = Modifier.size(24.dp))
+        }
     }
 }
 
@@ -179,8 +190,8 @@ private fun Line(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
-            if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary)
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor)
+            if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
         }
         if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
     }

@@ -19,11 +19,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import com.altercall.security.vault.SecretDialCode
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,6 +42,9 @@ class DialerViewModel @Inject constructor(
     private val directory: ContactsDirectory,
     private val outgoing: OutgoingCalls,
     settings: SettingsRepository,
+    private val vault: com.altercall.data.repository.VaultRepository,
+    private val vaultCode: com.altercall.security.vault.VaultSecretStore,
+    private val vaultSession: com.altercall.security.vault.VaultSession,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(DialerUiState())
@@ -45,6 +52,10 @@ class DialerViewModel @Inject constructor(
 
     /** One-shot request to the Activity to ask for CALL_PHONE. */
     val needsCallPermission = MutableStateFlow(false)
+
+    /** The secret vault's code was dialled: open the vault (1.4.0). */
+    private val _openVault = Channel<Unit>(Channel.CONFLATED)
+    val openVault = _openVault.receiveAsFlow()
 
     @Volatile private var tones = true
     @Volatile private var haptics = true
@@ -59,7 +70,8 @@ class DialerViewModel @Inject constructor(
                 // Results exist only in this ViewModel's memory; never persisted.
                 val found = withContext(Dispatchers.IO) {
                     if (photos.isEmpty() && contacts.hasPermission()) photos = directory.all().associate { it.id to it.photoThumbUri }
-                    contacts.search(q)
+                    val private = vault.privateNumbers().first()
+                    contacts.search(q).filterNot { private.hides(it.number) }
                 }.map { ContactUi(it.id, it.name, it.number, photos[it.id]) }
                 val input = _state.value.input
                 val owner = if (input.count(Char::isDigit) >= 5) withContext(Dispatchers.IO) { contacts.match(input)?.displayName } else null
@@ -69,7 +81,12 @@ class DialerViewModel @Inject constructor(
     }
 
     fun prefill(number: String) = setInput(number.filter { it.isDigit() || it in "+*#" })
-    fun digit(d: String) { feedback(d); setInput(_state.value.input + d) }
+    fun digit(d: String) {
+        feedback(d)
+        setInput(_state.value.input + d)
+        // The closing '#' of the secret code opens the vault at once, without pressing Call.
+        if (d == "#") checkVaultCode(_state.value.input, onMiss = {})
+    }
     fun longZero() = setInput(_state.value.input.removeSuffix("0") + "+")
     fun backspace() = setInput(_state.value.input.dropLast(1))
     fun clear() = setInput("")
@@ -79,8 +96,37 @@ class DialerViewModel @Inject constructor(
     fun call() {
         val n = _state.value.input
         if (n.isBlank()) return
+        // The exact vault code never becomes a call; anything else (every emergency number, every carrier code) is
+        // placed exactly as before.
+        if (checkVaultCode(n, onMiss = { place(n) })) return
+        place(n)
+    }
+
+    private fun place(n: String) {
         if (!outgoing.canPlace()) { needsCallPermission.value = true; return }
         outgoing.place(n)
+    }
+
+    /**
+     * Starts the vault-code check when [typed] has the code's shape and a code is set, and returns true if it started.
+     * Emergency numbers and USSD/MMI codes are refused before anything is hashed. On a match the keypad is cleared
+     * and the vault opens; otherwise [onMiss] runs (Call: dial it as usual).
+     */
+    private fun checkVaultCode(typed: String, onMiss: () -> Unit): Boolean {
+        if (!vaultCode.isSet || !SecretDialCode.isCandidate(typed) || outgoing.isEmergency(typed)) return false
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.Default) { vaultCode.matches(typed) }
+            when {
+                // Typed on since the check started: only the exact string that was checked counts.
+                ok && _state.value.input == typed -> {
+                    setInput("")
+                    vaultSession.unlock()
+                    _openVault.trySend(Unit)
+                }
+                else -> onMiss()
+            }
+        }
+        return true
     }
 
     /** Call history › call back, without touching what's typed on the keypad. */

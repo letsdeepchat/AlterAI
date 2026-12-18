@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -59,6 +60,17 @@ import com.altercall.presentation.ui.screens.CheckScreen
 import com.altercall.presentation.ui.screens.HelplinesScreen
 import com.altercall.presentation.ui.screens.FamilyActions
 import com.altercall.presentation.ui.screens.FamilySafetyScreen
+import com.altercall.presentation.ui.screens.GuardianPickerActions
+import com.altercall.presentation.ui.screens.SecretVaultActions
+import com.altercall.presentation.ui.screens.SecretVaultScreen
+import com.altercall.presentation.ui.screens.SecretVaultSetupCard
+import com.altercall.presentation.ui.screens.VaultSetupActions
+import com.altercall.presentation.ui.model.VaultSetupStep
+import com.altercall.presentation.viewmodel.SecretVaultViewModel
+import com.altercall.presentation.viewmodel.VaultCodeViewModel
+import com.altercall.presentation.ui.screens.GuardianPickerScreen
+import com.altercall.presentation.ui.model.ContactsAccess
+import com.altercall.presentation.viewmodel.GuardianPickerViewModel
 import com.altercall.presentation.ui.screens.ReportSheet
 import com.altercall.presentation.ui.screens.BlockFilterScreen
 import com.altercall.presentation.ui.screens.ContactDetailActions
@@ -108,6 +120,7 @@ import com.altercall.presentation.viewmodel.SettingsViewModel
 import com.altercall.presentation.viewmodel.ShieldViewModel
 import com.altercall.presentation.viewmodel.ThreadViewModel
 import com.altercall.presentation.viewmodel.VaultViewModel
+import com.altercall.R
 import com.altercall.security.BiometricGate
 import com.altercall.security.SecureScreen
 import com.altercall.telecom.AppRole
@@ -132,6 +145,8 @@ private const val CHECK = "check"
 private const val CHECK_ROUTE = "$CHECK?text={text}"
 private const val HELPLINES = "helplines"
 private const val FAMILY = "family_safety"
+private const val FAMILY_PICK = "family_pick"
+private const val SECRET_VAULT = "secret_vault"
 private const val MONEY = "msg_money"
 private const val AUTO_REPLIES = "msg_auto_replies"
 private const val BACKUP = "msg_backup"
@@ -153,6 +168,7 @@ private val PAGE_FOR = mapOf(
     SettingId.ASSISTED to SettingsPage.ASSISTED_DIALING, SettingId.RECORDING to SettingsPage.CALL_RECORDING,
     SettingId.DISPLAY to SettingsPage.DISPLAY, SettingId.QUICK to SettingsPage.QUICK_RESPONSES,
     SettingId.SOUNDS to SettingsPage.SOUNDS, SettingId.VOICEMAIL to SettingsPage.VOICEMAIL, SettingId.HELP to SettingsPage.HELP,
+    SettingId.FONT_SIZE to SettingsPage.FONT_SIZE,
 )
 
 /**
@@ -170,7 +186,7 @@ fun AppNavHost(activity: MainActivity) {
         route == null -> Tab.DIALER
         route.startsWith(THREAD) || route == BLOCK_FILTER || route == TRASH -> Tab.MESSAGES
         route.startsWith(SETTINGS) && entry?.arguments?.getString("page") == SettingsPage.MESSAGES.name -> Tab.MESSAGES
-        route.startsWith(CHECK) || route == HELPLINES || route == FAMILY -> Tab.SHIELD
+        route.startsWith(CHECK) || route == HELPLINES || route == FAMILY || route == FAMILY_PICK -> Tab.SHIELD
         else -> Tab.entries.firstOrNull { it.name == route } ?: Tab.DIALER
     }
     fun go(t: Tab) = nav.navigate(t.name) {
@@ -187,6 +203,8 @@ fun AppNavHost(activity: MainActivity) {
     val unread by main.unread.collectAsStateWithLifecycle()
     val requestRole = rememberRoleFlow(activity, main.roles, snackbar) { main.refresh() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { main.refresh() }
+    // Callion went to the background (home, recents, another app, screen off): the secret vault locks.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { main.lockVault() }
 
     // One CALL_PHONE request for every "call this number" outside the keypad.
     var pendingCall by remember { mutableStateOf<String?>(null) }
@@ -276,6 +294,8 @@ fun AppNavHost(activity: MainActivity) {
                 LaunchedEffect(activity.pendingCall) { activity.pendingCall?.let { avm.open(it); keypadOpen = false; activity.pendingCall = null } }
                 LaunchedEffect(Unit) { avm.events.collect { toast(it) } }
                 LaunchedEffect(Unit) { svm.events.collect { toast(it) } }
+                // The secret code was dialled: the keypad is already cleared and nothing was called.
+                LaunchedEffect(Unit) { dvm.openVault.collect { nav.navigate(SECRET_VAULT) { launchSingleTop = true } } }
                 // A transcript is on screen only while a call is expanded: no screenshots / recents thumbnail then.
                 if (recents.expandedId != null) SecureScreen()
                 DialerHomeScreen(
@@ -555,6 +575,7 @@ fun AppNavHost(activity: MainActivity) {
                         },
                         onToggle = { id, on -> vm.toggle(id, on) },
                         onChoice = { id, i -> vm.choose(id, i) },
+                        onFontSize = { vm.setFontSize(it) },
                         onAction = { id ->
                             if (!vm.action(id)) when (id) {
                                 SettingId.CALL_VOICEMAIL -> if (vm.canCall()) vm.callVoicemail() else callPerm.launch(Manifest.permission.CALL_PHONE)
@@ -680,15 +701,57 @@ fun AppNavHost(activity: MainActivity) {
             composable(FAMILY) {
                 val vm: FamilyViewModel = hiltViewModel()
                 val st by vm.state.collectAsStateWithLifecycle()
-                val sugg by vm.suggestions.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
                 androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { vm.onResume(); onPauseOrDispose { } }
                 FamilySafetyScreen(
-                    st, sugg,
+                    st,
                     FamilyActions(
                         onBack = { nav.popBackStack() }, onElderMode = { vm.setElderMode(it) }, onGuardianAlerts = { vm.setGuardianAlerts(it) },
-                        onAdd = { n, num -> vm.add(n, num) }, onRemove = { vm.remove(it) }, onTest = { vm.sendTest() },
-                        onOwnerName = { vm.setOwnerName(it) }, onSearch = { vm.search(it) }, onSetSmsApp = { requestRole(AppRole.SMS) },
+                        onPick = { nav.navigate(FAMILY_PICK) }, onRemove = { vm.remove(it) }, onTest = { vm.sendTest() },
+                        onOwnerName = { vm.setOwnerName(it) }, onSetSmsApp = { requestRole(AppRole.SMS) },
+                    ),
+                    padding,
+                )
+            }
+            composable(FAMILY_PICK) {
+                val vm: GuardianPickerViewModel = hiltViewModel()
+                val st by vm.state.collectAsStateWithLifecycle()
+                // READ_CONTACTS just in time: asked when the picker opens, never at onboarding for this.
+                var asked by rememberSaveable { mutableStateOf(false) }
+                fun access(afterDenial: Boolean = false): ContactsAccess = when {
+                    activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED -> ContactsAccess.GRANTED
+                    activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS) -> ContactsAccess.RATIONALE
+                    // No rationale after the user has answered means "Don't ask again" (or a policy): only settings can help.
+                    afterDenial || asked -> ContactsAccess.BLOCKED
+                    else -> ContactsAccess.ASK
+                }
+                val contactsPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+                    asked = true
+                    vm.onAccess(access(afterDenial = true))
+                }
+                androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                    val a = access()
+                    vm.onAccess(a)
+                    if (a == ContactsAccess.ASK) { asked = true; contactsPerm.launch(Manifest.permission.READ_CONTACTS) }
+                    onPauseOrDispose { }
+                }
+                LaunchedEffect(Unit) {
+                    vm.events.collect { e ->
+                        when (e) {
+                            is GuardianPickerViewModel.Event.Message -> toast(e.text)
+                            is GuardianPickerViewModel.Event.Done -> { toast(e.text); nav.popBackStack() }
+                        }
+                    }
+                }
+                GuardianPickerScreen(
+                    st,
+                    GuardianPickerActions(
+                        onBack = { nav.popBackStack() }, onQuery = vm::setQuery, onToggle = vm::toggle, onAdd = { vm.add() },
+                        onAllow = { asked = true; contactsPerm.launch(Manifest.permission.READ_CONTACTS) },
+                        onOpenSettings = {
+                            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)))
+                        },
+                        onManual = { n, num -> vm.addManual(n, num) },
                     ),
                     padding,
                 )
@@ -746,12 +809,70 @@ fun AppNavHost(activity: MainActivity) {
                 SecureScreen()
                 val vm: VaultViewModel = hiltViewModel()
                 val state by vm.state.collectAsStateWithLifecycle()
+                val codeVm: VaultCodeViewModel = hiltViewModel()
+                val code by codeVm.state.collectAsStateWithLifecycle()
+                val scope = rememberCoroutineScope()
                 val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.setMicGranted(it) }
-                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.setMicGranted(activity.hasPermission(Manifest.permission.RECORD_AUDIO)) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    vm.setMicGranted(activity.hasPermission(Manifest.permission.RECORD_AUDIO))
+                    codeVm.setCanVerify(BiometricGate.isAvailable(activity))
+                    codeVm.refresh()
+                }
+                LaunchedEffect(Unit) { codeVm.events.collect { toast(it) } }
+                /** Biometrics / screen lock first; on a phone with neither, the current code (never for Forgot code). */
+                fun verifyOwner(next: VaultSetupStep, allowCode: Boolean) {
+                    if (!BiometricGate.isAvailable(activity)) {
+                        if (allowCode) codeVm.askCurrentCode(forOff = next == VaultSetupStep.CONFIRM_OFF)
+                        else toast(activity.getString(R.string.vault_verify_none))
+                        return
+                    }
+                    scope.launch {
+                        if (BiometricGate.authenticate(activity, R.string.vault_verify_title, R.string.vault_verify_subtitle)) codeVm.ownerVerified(next)
+                        else toast(activity.getString(R.string.vault_verify_failed))
+                    }
+                }
                 VaultScreen(
                     state, onStartSimulator = { vm.startSimulator() }, onStopSimulator = vm::stopSimulator,
                     onGrantMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, onWipe = { vm.wipe() }, contentPadding = padding,
                     onReply = { t, end -> vm.reply(t, end) },
+                    secretVault = {
+                        SecretVaultSetupCard(
+                            code,
+                            VaultSetupActions(
+                                onSetup = codeVm::startSetup,
+                                onChange = { verifyOwner(VaultSetupStep.NEW_CODE, allowCode = true) },
+                                onForgot = { verifyOwner(VaultSetupStep.NEW_CODE, allowCode = false) },
+                                onTurnOff = { verifyOwner(VaultSetupStep.CONFIRM_OFF, allowCode = true) },
+                                onSave = { d, c -> codeVm.save(d, c) },
+                                onCheckCurrent = { codeVm.checkCurrent(it) },
+                                onConfirmOff = { codeVm.turnOff() },
+                                onDismiss = codeVm::dismiss,
+                            ),
+                        )
+                    },
+                )
+            }
+            composable(SECRET_VAULT) {
+                SecureScreen() // FLAG_SECURE: no screenshots, screen recording or recents thumbnail
+                val vm: SecretVaultViewModel = hiltViewModel()
+                val unlocked by vm.unlocked.collectAsStateWithLifecycle()
+                val st by vm.state.collectAsStateWithLifecycle()
+                // Locked (left Callion, screen off, Lock tapped): leave at once; only the code opens it again.
+                LaunchedEffect(unlocked) { if (!unlocked) nav.popBackStack(SECRET_VAULT, inclusive = true) }
+                LaunchedEffect(Unit) { vm.events.collect { toast(it) } }
+                BackHandler(enabled = st.conversation != null) { vm.closeThread() }
+                if (unlocked) SecretVaultScreen(
+                    st,
+                    SecretVaultActions(
+                        onBack = { vm.lock() }, onLock = { vm.lock() }, onSection = vm::setSection,
+                        onAddContact = { n, num -> vm.addContact(n, num) }, onRemoveContact = { vm.removeContact(it) },
+                        onSearchContacts = { vm.searchContacts(it) },
+                        onOpenThread = vm::openThread, onCloseThread = vm::closeThread,
+                        onSaveNote = { id, t, b -> vm.saveNote(id, t, b) }, onDeleteNote = { vm.deleteNote(it) },
+                        onLoadApps = { vm.loadLaunchable() }, onAddApp = { vm.addApp(it) }, onRemoveApp = { vm.removeApp(it) },
+                        onLaunchApp = vm::launch,
+                    ),
+                    padding,
                 )
             }
         }

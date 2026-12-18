@@ -61,6 +61,8 @@ data class AppSettings(
     val guardianAlerts: Boolean = true,
     /** Bigger text in Callion, strict call screening and guardian alerts, for a parent's phone. */
     val elderMode: Boolean = false,
+    /** Settings › Font size (1.4.0): Compact, Standard or Large, on top of the phone's own font size. */
+    val fontSize: com.altercall.domain.FontSizePreset = com.altercall.domain.FontSizePreset.DEFAULT,
     /** What the AI receptionist does with confident delivery, appointment, sales and scam callers. */
     val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
     // ── Sequential screening (1.2.0) ──
@@ -109,6 +111,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             dismissedNudges = p[DISMISSED] ?: emptySet(),
             guardianAlerts = p[GUARDIAN_ALERTS] ?: true,
             elderMode = p[ELDER] ?: false,
+            fontSize = com.altercall.domain.FontSizePreset.fromName(p[FONT_SIZE]),
             receptionist = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT.let { d ->
                 com.altercall.ai.receptionist.ReceptionistRules(
                     delivery = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_DELIVERY], d.delivery),
@@ -168,6 +171,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
      * (Contacts only is already tighter, so it stays), turns call screening and guardian alerts on. Off: puts the
      * sensitivity and the screening switches back, unless the user changed them while elder mode was on.
      */
+    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit { it[FONT_SIZE] = v.name }
     suspend fun setElderMode(v: Boolean) = store.edit {
         if (v == (it[ELDER] ?: false)) return@edit
         it[ELDER] = v
@@ -238,6 +242,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
         val ELDER = booleanPreferencesKey("elder_mode")
+        val FONT_SIZE = stringPreferencesKey("font_size")
         val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
         val ELDER_PREV_AI = booleanPreferencesKey("elder_prev_ai")
         val ELDER_PREV_SCREENING = booleanPreferencesKey("elder_prev_screening")

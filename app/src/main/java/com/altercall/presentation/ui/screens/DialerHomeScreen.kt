@@ -198,7 +198,7 @@ private fun KeypadPanel(state: DialerUiState, actions: KeypadActions, onCollapse
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(48.dp))
             Text(
-                state.input.ifEmpty { " " }, fontSize = if (state.input.length > 13) 26.sp else 32.sp, fontWeight = FontWeight.Light,
+                state.input.ifEmpty { " " }, fontSize = if (state.input.length > 13) 24.sp else 30.sp, fontWeight = FontWeight.Light,
                 letterSpacing = 1.sp, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f),
             )
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {

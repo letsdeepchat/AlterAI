@@ -265,7 +265,7 @@ private fun Stat(label: String, value: Int, color: Color, icon: ImageVector, mod
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(AlterColors.CardHigh).padding(12.dp)) {
         Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
         Spacer(Modifier.height(8.dp))
-        Text(value.toString(), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(value.toString(), fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
     }
 }
