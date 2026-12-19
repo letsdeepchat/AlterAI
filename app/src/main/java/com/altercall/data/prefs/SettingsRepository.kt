@@ -16,7 +16,10 @@ import com.altercall.domain.ContactSort
 import com.altercall.domain.NameFormat
 import com.altercall.domain.QuickResponses
 import com.altercall.domain.Sensitivity
+import androidx.datastore.preferences.core.emptyPreferences
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -61,7 +64,7 @@ data class AppSettings(
     val guardianAlerts: Boolean = true,
     /** Bigger text in Callion, strict call screening and guardian alerts, for a parent's phone. */
     val elderMode: Boolean = false,
-    /** Settings › Font size (1.4.0): Compact, Standard or Large, on top of the phone's own font size. */
+    /** Settings › Font size (1.4.0): Compact (the default), Standard or Large, on top of the phone's own font size. */
     val fontSize: com.altercall.domain.FontSizePreset = com.altercall.domain.FontSizePreset.DEFAULT,
     /** What the AI receptionist does with confident delivery, appointment, sales and scam callers. */
     val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
@@ -81,7 +84,12 @@ data class AppSettings(
 /** Non-secret preferences. Secrets never go here (the DB key envelope lives in a separate store). */
 class SettingsRepository(private val store: DataStore<Preferences>) {
 
-    val settings: Flow<AppSettings> = store.data.map { p ->
+    /**
+     * A read that fails with an IOException (a disk error, or a file DataStore can't parse) gives the defaults
+     * (Compact text, screening on, …) instead of crashing every screen that shows settings. A corrupt file is also
+     * replaced by an empty one where the store is built (AppModule), so the next write starts clean.
+     */
+    val settings: Flow<AppSettings> = store.data.catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }.map { p ->
         AppSettings(
             aiEnabled = p[AI_ENABLED] ?: true,
             sensitivity = p[SENSITIVITY]?.let { runCatching { Sensitivity.valueOf(it) }.getOrNull() } ?: Sensitivity.BALANCED,

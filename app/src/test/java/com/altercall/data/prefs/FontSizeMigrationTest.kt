@@ -22,7 +22,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** Upgrading from 1.4.0: its saved font size, on the old tiers, keeps working and never shows an invalid choice. */
+/**
+ * Font size storage: a fresh install is Compact, a choice survives a restart, and upgrading from 1.4.0 keeps the
+ * size picked there (on the old tiers) without ever showing an invalid choice.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
 class FontSizeMigrationTest {
@@ -41,8 +44,37 @@ class FontSizeMigrationTest {
 
     private suspend fun savedBy140(name: String) = store.edit { it[legacy] = name }
 
-    @Test fun freshInstallIsStandard() = runBlocking {
-        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
+    @Test fun freshInstallIsCompact() = runBlocking {
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
+    }
+
+    @Test fun aChosenSizeIsKeptAcrossARestart() = runBlocking {
+        repo.setFontSize(FontSizePreset.STANDARD)
+        // A new repository on the same store, as after the app restarts.
+        assertThat(SettingsRepository(store).current().fontSize).isEqualTo(FontSizePreset.STANDARD)
+    }
+
+    @Test fun aCorruptValueFallsBackToCompact() = runBlocking {
+        store.edit { it[stringPreferencesKey("font_size_v2")] = "\u0000garbage" }
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
+    }
+
+    @Test fun anUnreadableSettingsFileGivesTheDefaultsInsteadOfCrashing() = runBlocking {
+        File(tmp.root, "settings.preferences_pb").writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03))
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
+    }
+
+    @Test fun theAppsStoreReplacesACorruptFileAndKeepsWorking() = runBlocking {
+        // Built like AppModule's settings store.
+        val f = File(tmp.root, "app.preferences_pb").apply { writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03)) }
+        val appStore = PreferenceDataStoreFactory.create(
+            corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() },
+            scope = ioScope,
+        ) { f }
+        val r = SettingsRepository(appStore)
+        assertThat(r.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
+        r.setFontSize(FontSizePreset.LARGE)
+        assertThat(r.current().fontSize).isEqualTo(FontSizePreset.LARGE)
     }
 
     @Test fun oldCompactKeepsItsExactSizeAsTheNewStandard() = runBlocking {
@@ -50,7 +82,7 @@ class FontSizeMigrationTest {
         assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
     }
 
-    @Test fun oldStandardBecomesTheNewDefault() = runBlocking {
+    @Test fun oldStandardStaysStandard() = runBlocking {
         savedBy140("STANDARD")
         assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
     }
@@ -60,9 +92,9 @@ class FontSizeMigrationTest {
         assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.LARGE)
     }
 
-    @Test fun anUnknownOldValueFallsBackToStandard() = runBlocking {
+    @Test fun anUnknownOldValueFallsBackToCompact() = runBlocking {
         savedBy140("EXTRA_LARGE")
-        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
     }
 
     @Test fun aNewChoiceIsSavedOnTheNewTiersAndTheOldValueIsDropped() = runBlocking {
