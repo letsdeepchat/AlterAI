@@ -197,10 +197,10 @@ private const val KEYPAD_ANIM_MS = 250
 
 /**
  * A nested-scroll hook for the call history: a vertical drag of the list while [open] calls [onHide] (calling it
- * twice before the keypad state updates is harmless). Only the user's finger counts (not a fling that is still running, and not a scroll made by code), so a fling can't
- * fold the keypad again right after the dial-pad button brought it back, and sideways drags never fold it. The hook
- * holds no listener or job: it lives and dies with the composable that attaches it with Modifier.nestedScroll, and it
- * always reads the latest [open] and [onHide].
+ * twice before the keypad state updates is harmless). Only the user's finger counts, not a fling that is still
+ * running or a scroll made by code, so a fling can't fold the keypad again right after the dial-pad button brought
+ * it back; sideways drags never fold it. The hook holds no listener or job: it lives and dies with the composable
+ * that attaches it with Modifier.nestedScroll, and it always reads the latest [open] and [onHide].
  */
 @Composable
 internal fun rememberHideOnScroll(open: Boolean, onHide: () -> Unit): NestedScrollConnection {
