@@ -602,8 +602,12 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         }
     },
     "71_font_size" to {
-        MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
-            SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.STANDARD), SettingsActions(), p)
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.STANDARD, false)),
+        ) {
+            MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+                SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.STANDARD), SettingsActions(), p)
+            }
         }
     },
     "72_secret_vault_calls" to {

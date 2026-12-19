@@ -3,6 +3,8 @@ package com.altercall.di
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.altercall.ai.BurstDetector
 import com.altercall.ai.IntentClassifier
@@ -51,7 +53,12 @@ import javax.inject.Singleton
 @Qualifier @Retention(AnnotationRetention.BINARY) annotation class KeyEnvelopeStore
 
 // Two separate DataStore files: non-secret prefs vs the wrapped DB key envelope.
-private val Context.settingsStore by preferencesDataStore(name = "settings")
+// A settings file that can't be parsed is replaced by empty settings (every default, Compact text) instead of
+// crashing every screen. Only the non-secret store: the key envelope must never be silently reset.
+private val Context.settingsStore by preferencesDataStore(
+    name = "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 private val Context.keyStore by preferencesDataStore(name = "key_envelopes")
 
 @Module

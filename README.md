@@ -98,9 +98,10 @@ New in 1.4.0 (guardian picker, secret vault, font size, voice preview fix):
 |---|---|---|---|---|
 | ![](docs/screenshots/70_guardian_picker_blocked.png) | ![](docs/screenshots/72_secret_vault_calls.png) | ![](docs/screenshots/73_secret_vault_contacts.png) | ![](docs/screenshots/74_secret_vault_apps_empty.png) | ![](docs/screenshots/75_vault_tab.png) |
 
-New in 1.4.1 (font size one step smaller, full-width dialer search, keypad folds away on scroll):
+New in 1.4.1 and 1.4.2 (font size one step smaller and Compact by default, full-width dialer search, keypad folds
+away on scroll):
 
-| Font size (Compact) | Font size (Standard, default) | Font size (Large) | Dialer search |
+| Font size (Compact, default) | Font size (Standard) | Font size (Large) | Dialer search |
 |---|---|---|---|
 | ![](docs/screenshots/78_font_size_compact.png) | ![](docs/screenshots/71_font_size.png) | ![](docs/screenshots/76_font_size_large.png) | ![](docs/screenshots/77_dialer_search.png) |
 
@@ -402,20 +403,24 @@ Still no `INTERNET` and no new permission. Pure Kotlin, unit-tested in `:core`: 
   20 sp).
 * **Schema 5** of `altercall.db` adds `vault_numbers`, `vault_notes` and `vault_apps` by AutoMigration 4 → 5.
 
-## Font size tiers, dialer search and keypad (1.4.1)
+## Font size tiers, dialer search and keypad (1.4.1, 1.4.2)
 
-* **Font size tiers moved down one step.** 1.4.0's Standard read larger than Android's own Settings text. Each
-  preset multiplies the type scale in `Theme.kt` (`domain/TextSize.kt`):
+* **Font size tiers moved down one step (1.4.1), and Compact is the default (1.4.2).** 1.4.0's Standard read larger
+  than Android's own Settings text and the three-dot menus. Each preset multiplies the type scale in `Theme.kt`
+  (`domain/TextSize.kt`):
 
   | Preset | 1.4.0 | Now |
   |---|---|---|
-  | Compact | 0.92× | 0.85× (new, Android's own "Small" step) |
-  | Standard (default) | 1.0× | 0.92× (1.4.0's Compact) |
+  | Compact | 0.92× | 0.85× (Android's own "Small" step), **default** |
+  | Standard | 1.0× (default) | 0.92× (1.4.0's Compact) |
   | Large | 1.14× | 1.0× (1.4.0's Standard) |
 
-  Today's choice is saved under `font_size_v2`. A 1.4.0 choice (`font_size`) is read until the user picks again:
-  old Compact → Standard (the same size), old Standard → Standard (the new default), old Large → Large; anything
-  else → Standard. Elder mode now adds 30 % instead of 20 %, so Standard + elder mode stays at 1.4.0's size (≈1.2×).
+  A choice is saved under `font_size_v2` and kept across restarts and updates. Nothing saved (a fresh install), or a
+  value that can't be read, is Compact. A 1.4.0 choice (`font_size`) is read until the user picks again: old
+  Compact → Standard (the same size), old Standard → Standard, old Large → Large. A settings file DataStore can't
+  parse is replaced by empty settings (`ReplaceFileCorruptionHandler`) and a failed read gives the defaults, instead
+  of a crash. Elder mode adds 30 % on top of at least Standard, so a parent's phone keeps 1.4.0's elder size (≈1.2×)
+  even with Compact as the default. Segmented choices (font size, retention…) now tell TalkBack which one is selected.
 * **Dialer search** is a full-width pill while open: the three-dot menu steps aside (it's back when search closes),
   and the hint "Search calls & contacts" and the input stay on one line, ending in "…" rather than wrapping on a
   narrow phone with a large font. Messages search is unchanged.

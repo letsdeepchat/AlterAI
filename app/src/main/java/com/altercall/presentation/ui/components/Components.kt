@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -259,7 +260,9 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
                     .background(if (on) AlterColors.Emerald.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable { onSelect(value) }.padding(vertical = 9.dp),
+                    // selectable, not just clickable: TalkBack (and tests) can tell which option is the active one.
+                    .selectable(selected = on, role = androidx.compose.ui.semantics.Role.RadioButton) { onSelect(value) }
+                    .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, fontSize = 13.sp, maxLines = 1, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
