@@ -98,9 +98,9 @@ New in 1.4.0 (guardian picker, secret vault, font size, voice preview fix):
 |---|---|---|---|---|
 | ![](docs/screenshots/70_guardian_picker_blocked.png) | ![](docs/screenshots/72_secret_vault_calls.png) | ![](docs/screenshots/73_secret_vault_contacts.png) | ![](docs/screenshots/74_secret_vault_apps_empty.png) | ![](docs/screenshots/75_vault_tab.png) |
 
-| Font size (Standard) | Font size (Large) |
-|---|---|
-| ![](docs/screenshots/71_font_size.png) | ![](docs/screenshots/76_font_size_large.png) |
+| Font size (Compact) | Font size (Standard, default) | Font size (Large) | Dialer search |
+|---|---|---|---|
+| ![](docs/screenshots/78_font_size_compact.png) | ![](docs/screenshots/71_font_size.png) | ![](docs/screenshots/76_font_size_large.png) | ![](docs/screenshots/77_dialer_search.png) |
 
 ## Architecture
 
@@ -337,7 +337,7 @@ Still all on the phone: no `INTERNET`, no new permission, no server. Code: `core
   "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam.
   Please call Asha now." Never the code, the message or the full number; at most one text per 10 minutes and five a
   day. The warning screen gets a *Call Rahul (family)* button. *Send a test text* tells the guardian what to expect.
-* **Elder mode.** About 20 % larger text everywhere in Callion, Balanced screening moved to Strict (Contacts only
+* **Elder mode.** About 30 % larger text than the chosen font size everywhere in Callion, Balanced screening moved to Strict (Contacts only
   stays), call screening and guardian alerts switched on. Turning it off puts each setting back unless the user
   changed it meanwhile.
 * **Indian scam scripts.** `SmsSpamClassifier` (rules version 4) names twelve scripts with a plain reason each:
@@ -399,6 +399,27 @@ Still no `INTERNET` and no new permission. Pure Kotlin, unit-tested in `:core`: 
   scale was rebalanced (body 14 to 15 sp, list titles 15 sp, secondary 12.5 sp, labels 11 to 12 sp, titles 18 to
   20 sp).
 * **Schema 5** of `altercall.db` adds `vault_numbers`, `vault_notes` and `vault_apps` by AutoMigration 4 → 5.
+
+## Font size tiers, dialer search and keypad (after 1.4.0)
+
+* **Font size tiers moved down one step.** 1.4.0's Standard read larger than Android's own Settings text. Each
+  preset multiplies the type scale in `Theme.kt` (`domain/TextSize.kt`):
+
+  | Preset | 1.4.0 | Now |
+  |---|---|---|
+  | Compact | 0.92× | 0.85× (new, Android's own "Small" step) |
+  | Standard (default) | 1.0× | 0.92× (1.4.0's Compact) |
+  | Large | 1.14× | 1.0× (1.4.0's Standard) |
+
+  Today's choice is saved under `font_size_v2`. A 1.4.0 choice (`font_size`) is read until the user picks again:
+  old Compact → Standard (the same size), old Standard → Standard (the new default), old Large → Large; anything
+  else → Standard. Elder mode now adds 30 % instead of 20 %, so Standard + elder mode stays at 1.4.0's size (≈1.2×).
+* **Dialer search** is a full-width pill while open: the three-dot menu steps aside (it's back when search closes),
+  and the hint "Search calls & contacts" and the input stay on one line, ending in "…" rather than wrapping on a
+  narrow phone with a large font. Messages search is unchanged.
+* **Keypad folds away on scroll.** The first vertical drag of the call history hides the keypad (250 ms slide and
+  fade); the call history's bottom padding moves with it so the list doesn't jump. The dial-pad button brings it
+  back. Only the finger counts, not a fling still running or a sideways swipe.
 
 ## Neural voice (Kokoro / Piper via sherpa-onnx)
 

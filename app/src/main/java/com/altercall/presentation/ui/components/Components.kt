@@ -278,7 +278,7 @@ const val ELDER_FONT_BOOST = com.altercall.domain.TextScale.ELDER_BOOST
  */
 @Composable
 fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) =
-    AppTextScale(com.altercall.domain.FontSizePreset.STANDARD, enabled, content)
+    AppTextScale(com.altercall.domain.FontSizePreset.DEFAULT, enabled, content)
 
 /**
  * Settings › Font size (1.4.0) and elder mode, for everything inside [content]: the phone's font scale × the preset ×

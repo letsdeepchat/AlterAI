@@ -1,6 +1,12 @@
 package com.altercall.presentation.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -38,9 +44,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +72,7 @@ import com.altercall.presentation.ui.model.DialerUiState
 import com.altercall.presentation.ui.model.HeaderAction
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.cappedSp
+import kotlin.math.abs
 
 class KeypadActions(
     val onDigit: (String) -> Unit = {},
@@ -108,7 +122,8 @@ private val KEYS = listOf(
  * Dialer tab (start destination), one unified screen: the call history (incoming, outgoing, missed,
  * screened) fills the background with its filter pills, and the keypad sits over it, open by default.
  * Typing a number shows matching contacts and the actions Create new contact · Add to a contact ·
- * Send a message. The keypad folds away (arrow) and comes back from the dial-pad button.
+ * Send a message. The keypad folds away (arrow, or as soon as the call history is scrolled) and comes
+ * back from the dial-pad button.
  */
 @Composable
 fun DialerHomeScreen(
@@ -136,33 +151,66 @@ fun DialerHomeScreen(
                 onQuery = { recentsActions.onQuery(it); keypadActions.onQuery(it) },
                 onSearchToggle = onSearchToggle,
                 actions = menu,
-                searchHint = "Search calls and contacts",
+                searchHint = "Search calls & contacts",
                 extra = { IconButton(onClick = keypadActions.onOpenContacts) { Icon(Icons.Filled.Contacts, "Contacts", tint = AlterColors.TextPrimary) } },
+                fullWidthSearch = true,
             )
             FilterPills(ActivityFilterUi.entries, recents.filter, { it.label }, recentsActions.onFilter,
                 count = { f -> if (f == ActivityFilterUi.MISSED) recents.missedCount.takeIf { it > 0 } else null })
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            // Background: the call history. Bottom padding keeps the last rows reachable above the keypad.
-            Box(Modifier.padding(horizontal = 12.dp)) {
+            // Background: the call history. Bottom padding keeps the last rows reachable above the keypad; it moves
+            // with the keypad so the list doesn't jump when the keypad folds away or comes back.
+            val listBottom by animateDpAsState(if (keypadOpen) 380.dp else 96.dp, tween(KEYPAD_ANIM_MS), label = "recentsBottom")
+            val hideKeypadOnScroll = rememberHideOnScroll(keypadOpen) { onKeypadOpen(false) }
+            Box(Modifier.padding(horizontal = 12.dp).nestedScroll(hideKeypadOnScroll)) {
                 RecentsList(
                     recents, recentsActions,
-                    PaddingValues(top = 4.dp, bottom = if (keypadOpen) 380.dp else 96.dp),
+                    PaddingValues(top = 4.dp, bottom = listBottom),
                     searchMatches = if (searching) keypad.contacts.take(5) else emptyList(),
                     onPickContact = { keypadActions.onPickContact(it); onKeypadOpen(true) },
                 )
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = keypadOpen, modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically { it }, exit = slideOutVertically { it },
+                enter = slideInVertically(tween(KEYPAD_ANIM_MS)) { it } + fadeIn(tween(KEYPAD_ANIM_MS)),
+                exit = slideOutVertically(tween(KEYPAD_ANIM_MS)) { it } + fadeOut(tween(KEYPAD_ANIM_MS)),
             ) {
                 KeypadPanel(keypad, keypadActions, onCollapse = { onKeypadOpen(false) })
             }
-            if (!keypadOpen) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !keypadOpen, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                enter = scaleIn(tween(KEYPAD_ANIM_MS)) + fadeIn(tween(KEYPAD_ANIM_MS)),
+                exit = scaleOut(tween(KEYPAD_ANIM_MS)) + fadeOut(tween(KEYPAD_ANIM_MS)),
+            ) {
                 FloatingActionButton(
                     onClick = { onKeypadOpen(true) }, containerColor = AlterColors.Emerald, contentColor = AlterColors.Background,
-                    shape = RoundedCornerShape(20.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                 ) { Icon(Icons.Filled.Dialpad, "Open keypad") }
+            }
+        }
+    }
+}
+
+/** How long the keypad takes to fold away or come back; the call history's bottom padding moves with it. */
+private const val KEYPAD_ANIM_MS = 250
+
+/**
+ * A nested-scroll hook for the call history: a vertical drag of the list while [open] calls [onHide] (calling it
+ * twice before the keypad state updates is harmless). Only the user's finger counts, not a fling that is still
+ * running or a scroll made by code, so a fling can't fold the keypad again right after the dial-pad button brought
+ * it back; sideways drags never fold it. The hook holds no listener or job: it lives and dies with the composable
+ * that attaches it with Modifier.nestedScroll, and it always reads the latest [open] and [onHide].
+ */
+@Composable
+internal fun rememberHideOnScroll(open: Boolean, onHide: () -> Unit): NestedScrollConnection {
+    val isOpen by rememberUpdatedState(open)
+    val hide by rememberUpdatedState(onHide)
+    return remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isOpen && source == NestedScrollSource.UserInput && available.y != 0f && abs(available.y) >= abs(available.x)) hide()
+                return Offset.Zero
             }
         }
     }
