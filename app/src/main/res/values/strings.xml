@@ -54,7 +54,7 @@
     <string name="font_size_standard">Standard</string>
     <string name="font_size_large">Large</string>
     <string name="font_size_intro">Text size in every Callion screen, on top of your phone\'s own font size. Changes apply right away.</string>
-    <string name="font_size_elder_note">Elder mode is on, so text is another 20% larger.</string>
+    <string name="font_size_elder_note">Elder mode is on, so text is another 30% larger.</string>
     <string name="font_size_preview">Preview</string>
     <string name="font_size_preview_incoming">Running 10 minutes late. I\'ll call when I park.</string>
     <string name="font_size_preview_outgoing">No problem, see you soon.</string>

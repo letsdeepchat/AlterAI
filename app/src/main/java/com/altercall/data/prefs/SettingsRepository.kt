@@ -111,7 +111,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             dismissedNudges = p[DISMISSED] ?: emptySet(),
             guardianAlerts = p[GUARDIAN_ALERTS] ?: true,
             elderMode = p[ELDER] ?: false,
-            fontSize = com.altercall.domain.FontSizePreset.fromName(p[FONT_SIZE]),
+            fontSize = com.altercall.domain.FontSizePreset.fromStored(p[FONT_SIZE], p[FONT_SIZE_LEGACY]),
             receptionist = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT.let { d ->
                 com.altercall.ai.receptionist.ReceptionistRules(
                     delivery = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_DELIVERY], d.delivery),
@@ -166,12 +166,17 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         it[RX_SCAMS] = com.altercall.ai.receptionist.ReceptionistRules.encode(r.scams)
     }
 
+    /** Saves on today's tiers and drops any 1.4.0 choice, so the old value can never come back. */
+    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit {
+        it[FONT_SIZE] = v.name
+        it.remove(FONT_SIZE_LEGACY)
+    }
+
     /**
      * Elder mode in ONE edit. On: remembers the current screening sensitivity and switches, moves Balanced up to Strict
      * (Contacts only is already tighter, so it stays), turns call screening and guardian alerts on. Off: puts the
      * sensitivity and the screening switches back, unless the user changed them while elder mode was on.
      */
-    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit { it[FONT_SIZE] = v.name }
     suspend fun setElderMode(v: Boolean) = store.edit {
         if (v == (it[ELDER] ?: false)) return@edit
         it[ELDER] = v
@@ -242,7 +247,13 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
         val ELDER = booleanPreferencesKey("elder_mode")
-        val FONT_SIZE = stringPreferencesKey("font_size")
+        /**
+         * Settings › Font size. The tiers moved down one step after 1.4.0, so a new key holds today's choice and
+         * "font_size" (1.4.0's choice, on the old tiers) is only read, through FontSizePreset.fromStored, until the
+         * user picks a size again.
+         */
+        val FONT_SIZE = stringPreferencesKey("font_size_v2")
+        val FONT_SIZE_LEGACY = stringPreferencesKey("font_size")
         val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
         val ELDER_PREV_AI = booleanPreferencesKey("elder_prev_ai")
         val ELDER_PREV_SCREENING = booleanPreferencesKey("elder_prev_screening")

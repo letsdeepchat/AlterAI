@@ -61,13 +61,16 @@ private val FONT_SCALE = System.getenv("PREVIEW_FONT_SCALE")?.toFloatOrNull() ?:
 fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
     val tall = mapOf("07_shield" to 2100, "58_shield_screening_off" to 2100, "59_call_summary" to 1500, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
-    // Optional second argument: only render shots whose name starts with it (e.g. "2" or "18_").
-    val only = args.getOrNull(1)
+    // Optional second argument: only render shots whose name starts with it, or with any of a comma-separated list
+    // (e.g. "2", "18_" or "01_,02_,77_").
+    val only = args.getOrNull(1)?.split(',')?.filter { it.isNotBlank() }
     val jobs = shots().map { Triple(it.first, it.second, H_DP) } +
         shots().filter { it.first in tall }.map { Triple(it.first + "_full", it.second, tall.getValue(it.first)) }
-    jobs.filter { only == null || it.first.startsWith(only) }.forEach { (name, content, hDp) ->
+    jobs.filter { job -> only == null || only.any { job.first.startsWith(it) } }.forEach { (name, content, hDp) ->
         ImageComposeScene(
-            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(), density = Density(DENSITY, FONT_SCALE),
+            width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(),
+            // Shots show Callion's default font size (Settings › Font size › Standard) on a phone at FONT_SCALE.
+            density = Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.DEFAULT, false)),
         ) {
             AlterTheme { Box(Modifier.fillMaxSize().androidStatusBarPadding()) { content() } }
         }.use { scene ->
@@ -621,6 +624,23 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
                     SecretVaultSetupCard(SecretVaultSetupUi(codeSet = true, itemCount = 6, setLabel = "Code set 2 Dec 2026", verifiedLabel = "Code verified 18 Dec, 9:41 AM"), VaultSetupActions())
                 },
             )
+        }
+    },
+    "77_dialer_search" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            DialerHomeScreen(
+                true, {}, true, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, missedCount = 1), RecentsActions(), menu, p,
+            )
+        }
+    },
+    "78_font_size_compact" to {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.COMPACT, false)),
+        ) {
+            MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
+                SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.COMPACT), SettingsActions(), p)
+            }
         }
     },
     "76_font_size_large" to {

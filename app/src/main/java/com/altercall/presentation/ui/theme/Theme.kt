@@ -50,8 +50,10 @@ private val base = Typography()
 
 /**
  * Callion's type scale (rebalanced in 1.4.0). Material's defaults are sized for tablets and sparse screens; on a phone
- * full of messages, call rows and cards they crowded everything (28 sp screen titles, 16 sp list text). The scale
- * below is the "Standard" size of Settings › Font size, which multiplies it (see TextScale in :core).
+ * full of messages, call rows and cards they crowded everything (28 sp screen titles, 16 sp list text). Settings ›
+ * Font size multiplies the scale below (see FontSizePreset and TextScale in :core): Large draws it as written,
+ * Standard (the default) at 0.92× so it sits in proportion with Android's own Settings text, Compact at 0.85×.
+ * The sizes listed are as written (Large); at Standard, list titles are ≈13.8 sp and screen titles ≈18.4 sp.
  *
  *  - Screen titles (headlineMedium) 20 sp SemiBold; sub-screen and dialog titles (titleLarge) 18 sp.
  *  - List primary labels: contact name, rule and card titles (titleMedium) 15 sp SemiBold.
