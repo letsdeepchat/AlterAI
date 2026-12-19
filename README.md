@@ -98,6 +98,8 @@ New in 1.4.0 (guardian picker, secret vault, font size, voice preview fix):
 |---|---|---|---|---|
 | ![](docs/screenshots/70_guardian_picker_blocked.png) | ![](docs/screenshots/72_secret_vault_calls.png) | ![](docs/screenshots/73_secret_vault_contacts.png) | ![](docs/screenshots/74_secret_vault_apps_empty.png) | ![](docs/screenshots/75_vault_tab.png) |
 
+New in 1.4.1 (font size one step smaller, full-width dialer search, keypad folds away on scroll):
+
 | Font size (Compact) | Font size (Standard, default) | Font size (Large) | Dialer search |
 |---|---|---|---|
 | ![](docs/screenshots/78_font_size_compact.png) | ![](docs/screenshots/71_font_size.png) | ![](docs/screenshots/76_font_size_large.png) | ![](docs/screenshots/77_dialer_search.png) |
@@ -400,7 +402,7 @@ Still no `INTERNET` and no new permission. Pure Kotlin, unit-tested in `:core`: 
   20 sp).
 * **Schema 5** of `altercall.db` adds `vault_numbers`, `vault_notes` and `vault_apps` by AutoMigration 4 → 5.
 
-## Font size tiers, dialer search and keypad (after 1.4.0)
+## Font size tiers, dialer search and keypad (1.4.1)
 
 * **Font size tiers moved down one step.** 1.4.0's Standard read larger than Android's own Settings text. Each
   preset multiplies the type scale in `Theme.kt` (`domain/TextSize.kt`):
