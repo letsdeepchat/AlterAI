@@ -98,10 +98,10 @@ New in 1.4.0 (guardian picker, secret vault, font size, voice preview fix):
 |---|---|---|---|---|
 | ![](docs/screenshots/70_guardian_picker_blocked.png) | ![](docs/screenshots/72_secret_vault_calls.png) | ![](docs/screenshots/73_secret_vault_contacts.png) | ![](docs/screenshots/74_secret_vault_apps_empty.png) | ![](docs/screenshots/75_vault_tab.png) |
 
-New in 1.4.1 and 1.4.2 (font size one step smaller and Compact by default, full-width dialer search, keypad folds
-away on scroll):
+New in 1.4.1 – 1.4.3 (font size Compact / Standard / Large on Material 3 sizes, full-width one-tap dialer search,
+keypad folds away on scroll):
 
-| Font size (Compact, default) | Font size (Standard) | Font size (Large) | Dialer search |
+| Font size (Compact) | Font size (Standard, default) | Font size (Large) | Dialer search |
 |---|---|---|---|
 | ![](docs/screenshots/78_font_size_compact.png) | ![](docs/screenshots/71_font_size.png) | ![](docs/screenshots/76_font_size_large.png) | ![](docs/screenshots/77_dialer_search.png) |
 
@@ -340,7 +340,7 @@ Still all on the phone: no `INTERNET`, no new permission, no server. Code: `core
   "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam.
   Please call Asha now." Never the code, the message or the full number; at most one text per 10 minutes and five a
   day. The warning screen gets a *Call Rahul (family)* button. *Send a test text* tells the guardian what to expect.
-* **Elder mode.** About 30 % larger text than the chosen font size everywhere in Callion, Balanced screening moved to Strict (Contacts only
+* **Elder mode.** About 20 % larger text than the chosen font size (at least Standard) everywhere in Callion, Balanced screening moved to Strict (Contacts only
   stays), call screening and guardian alerts switched on. Turning it off puts each setting back unless the user
   changed it meanwhile.
 * **Indian scam scripts.** `SmsSpamClassifier` (rules version 4) names twelve scripts with a plain reason each:
@@ -403,27 +403,30 @@ Still no `INTERNET` and no new permission. Pure Kotlin, unit-tested in `:core`: 
   20 sp).
 * **Schema 5** of `altercall.db` adds `vault_numbers`, `vault_notes` and `vault_apps` by AutoMigration 4 → 5.
 
-## Font size tiers, dialer search and keypad (1.4.1, 1.4.2)
+## Font size, dialer search and keypad (1.4.1 – 1.4.3)
 
-* **Font size tiers moved down one step (1.4.1), and Compact is the default (1.4.2).** 1.4.0's Standard read larger
-  than Android's own Settings text and the three-dot menus. Each preset multiplies the type scale in `Theme.kt`
-  (`domain/TextSize.kt`):
+* **Font size (1.4.3).** Each preset multiplies the type scale in `Theme.kt` (`domain/TextSize.kt`), which is written
+  at the Standard size in Material 3 mobile proportions, in sp, so the phone's font size and density still apply:
 
-  | Preset | 1.4.0 | Now |
-  |---|---|---|
-  | Compact | 0.92× | 0.85× (Android's own "Small" step), **default** |
-  | Standard | 1.0× (default) | 0.92× (1.4.0's Compact) |
-  | Large | 1.14× | 1.0× (1.4.0's Standard) |
+  | Preset | Scale | Body / list titles | Screen titles | Captions |
+  |---|---|---|---|---|
+  | Compact | 0.9× | 13.5 sp | 18 sp | ≈11 sp |
+  | Standard (default) | 1.0× | 15 sp | 20 sp (18 sp sub-screens) | 12–12.5 sp |
+  | Large | 1.2× | 18 sp | 24 sp | ≈15 sp |
 
-  A choice is saved under `font_size_v2` and kept across restarts and updates. Nothing saved (a fresh install), or a
-  value that can't be read, is Compact. A 1.4.0 choice (`font_size`) is read until the user picks again: old
-  Compact → Standard (the same size), old Standard → Standard, old Large → Large. A settings file DataStore can't
-  parse is replaced by empty settings (`ReplaceFileCorruptionHandler`) and a failed read gives the defaults, instead
-  of a crash. Elder mode adds 30 % on top of at least Standard, so a parent's phone keeps 1.4.0's elder size (≈1.2×)
-  even with Compact as the default. Segmented choices (font size, retention…) now tell TalkBack which one is selected.
+  1.4.1 and 1.4.2 had shrunk every tier twice (Compact 0.85×, Standard 0.92×, Large 1.0×, Compact as default), so 1.4.3
+  starts every install again at Standard: the choice is saved under `font_size_v3`, and a one-time DataStore
+  migration (`data/prefs/FontSizeReset`) deletes the older `font_size` and `font_size_v2` values before the first
+  read. A choice made after that is kept across restarts and updates. A value that can't be read is Standard; a
+  settings file DataStore can't parse is replaced by empty settings (`ReplaceFileCorruptionHandler`) and a failed read
+  gives the defaults, instead of a crash. Changing the size rescales every screen at once (only `LocalDensity`'s
+  font scale changes). Elder mode adds 20 % on top of at least Standard. Segmented choices (font size, retention…)
+  tell TalkBack which one is selected.
 * **Dialer search** is a full-width pill while open: the three-dot menu steps aside (it's back when search closes),
   and the hint "Search calls & contacts" and the input stay on one line, ending in "…" rather than wrapping on a
-  narrow phone with a large font. Messages search is unchanged.
+  narrow phone with a large font. Since 1.4.3 one tap on Search is enough: the field takes focus and the keyboard
+  opens after the first frame; the arrow or Back closes it, clearing focus and hiding the keyboard. Messages search
+  is unchanged.
 * **Keypad folds away on scroll.** The first vertical drag of the call history hides the keypad (250 ms slide and
   fade); the call history's bottom padding moves with it so the list doesn't jump. The dial-pad button brings it
   back. Only the finger counts, not a fling still running or a sideways swipe.

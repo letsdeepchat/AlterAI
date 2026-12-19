@@ -31,13 +31,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
@@ -117,11 +123,28 @@ fun AppHeader(
  * Dialer's search field: a full-width pill with a back arrow, the query and a clear button. Hint and input are one
  * line at any width; the hint ends in "…" instead of wrapping when a large font or a narrow phone can't fit it, and
  * the input scrolls sideways like any single-line field. Text uses bodyLarge, so it follows Settings › Font size.
+ *
+ * One tap on Search is enough: the field takes focus and the keyboard opens as soon as it is on screen. The request
+ * waits for the first frame, so the field is laid out and attached before it is focused (asking earlier can leave the
+ * keyboard closed). Closing, by the arrow or by Back (AppNavHost), clears focus and hides the keyboard; leaving the
+ * screen any other way hides it too, when the field is disposed.
  */
 @Composable
 private fun PillSearchField(query: String, onQuery: (String) -> Unit, onClose: () -> Unit, hint: String, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { } // after the first frame: laid out and attached
+        runCatching { focus.requestFocus() }.onSuccess { keyboard?.show() }
+    }
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
+    val close = {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        onClose()
+    }
     val shape = RoundedCornerShape(50)
     val colors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = AlterColors.Card, unfocusedContainerColor = AlterColors.Card,
@@ -140,13 +163,13 @@ private fun PillSearchField(query: String, onQuery: (String) -> Unit, onClose: (
         interactionSource = interaction,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp).focusRequester(focus),
         decorationBox = { inner ->
             OutlinedTextFieldDefaults.DecorationBox(
                 value = query, innerTextField = inner, enabled = true, singleLine = true,
                 visualTransformation = VisualTransformation.None, interactionSource = interaction,
                 placeholder = { Text(hint, style = textStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, "Close search") } },
+                leadingIcon = { IconButton(onClick = close) { Icon(Icons.Filled.ArrowBack, "Close search") } },
                 trailingIcon = if (query.isEmpty()) null else {
                     { IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Close, "Clear") } }
                 },

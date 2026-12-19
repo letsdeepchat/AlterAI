@@ -283,6 +283,8 @@ fun AppNavHost(activity: MainActivity) {
                 val needPerm by dvm.needsCallPermission.collectAsStateWithLifecycle()
                 var keypadOpen by rememberSaveable { mutableStateOf(true) }
                 var searching by rememberSaveable { mutableStateOf(false) }
+                // Back closes the dialer's search (the keyboard, if open, takes the first Back itself).
+                BackHandler(enabled = searching) { searching = false; dvm.query(""); avm.setQuery("") }
                 var confirmClear by remember { mutableStateOf(false) }
                 var reportCall by remember { mutableStateOf<com.altercall.presentation.ui.model.CallItemUi?>(null) }
                 val svm: SettingsViewModel = hiltViewModel()
