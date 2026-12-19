@@ -29,7 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** Settings › Font size on a fresh install: Compact is the selected option before anything is saved. */
+/** Settings › Font size: Standard is selected on a fresh install, and a new choice rescales text at once. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
 class FontSizePageTest {
@@ -51,21 +51,41 @@ class FontSizePageTest {
         AlterTheme { FontSizePage(s.fontSize, s.elderMode, onSelect = { p -> scope.launch { repo.setFontSize(p) } }) }
     }
 
-    @Test fun freshInstallShowsCompactSelected() {
+    @Test fun freshInstallShowsStandardSelected() {
         show()
-        compose.waitForIdle()
-        compose.onNodeWithText("Compact").assertIsSelected()
-        compose.onNodeWithText("Standard").assertIsNotSelected()
-        compose.onNodeWithText("Large").assertIsNotSelected()
-    }
-
-    @Test fun choosingStandardIsSavedAndShownAtOnce() {
-        show()
-        compose.onNodeWithText("Standard").performClick()
-        compose.waitUntil(5_000) { runBlocking { repo.current().fontSize } == FontSizePreset.STANDARD }
         compose.waitForIdle()
         compose.onNodeWithText("Standard").assertIsSelected()
         compose.onNodeWithText("Compact").assertIsNotSelected()
-        assertThat(runBlocking { repo.current().fontSize }).isEqualTo(FontSizePreset.STANDARD)
+        compose.onNodeWithText("Large").assertIsNotSelected()
+    }
+
+    @Test fun choosingLargeIsSavedAndShownAtOnce() {
+        show()
+        compose.onNodeWithText("Large").performClick()
+        compose.waitUntil(5_000) { runBlocking { repo.current().fontSize } == FontSizePreset.LARGE }
+        compose.waitForIdle()
+        compose.onNodeWithText("Large").assertIsSelected()
+        compose.onNodeWithText("Standard").assertIsNotSelected()
+        assertThat(runBlocking { repo.current().fontSize }).isEqualTo(FontSizePreset.LARGE)
+    }
+
+    @Test fun aNewChoiceRescalesTextWithoutARestart() {
+        var fontScale = 0f
+        compose.setContent {
+            val s by repo.settings.collectAsState(initial = AppSettings())
+            AlterTheme {
+                com.altercall.presentation.ui.components.AppTextScale(s.fontSize, s.elderMode) {
+                    fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                }
+            }
+        }
+        compose.waitForIdle()
+        val standard = fontScale
+        runBlocking { repo.setFontSize(FontSizePreset.LARGE) }
+        compose.waitUntil(5_000) { fontScale != standard }
+        assertThat(fontScale / standard).isWithin(1e-3f).of(1.2f)
+        runBlocking { repo.setFontSize(FontSizePreset.COMPACT) }
+        compose.waitUntil(5_000) { fontScale / standard < 1f }
+        assertThat(fontScale / standard).isWithin(1e-3f).of(0.9f)
     }
 }

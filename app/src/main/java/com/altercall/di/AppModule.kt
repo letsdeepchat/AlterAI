@@ -53,11 +53,13 @@ import javax.inject.Singleton
 @Qualifier @Retention(AnnotationRetention.BINARY) annotation class KeyEnvelopeStore
 
 // Two separate DataStore files: non-secret prefs vs the wrapped DB key envelope.
-// A settings file that can't be parsed is replaced by empty settings (every default, Compact text) instead of
+// A settings file that can't be parsed is replaced by empty settings (every default, Standard text) instead of
 // crashing every screen. Only the non-secret store: the key envelope must never be silently reset.
+// FontSizeReset (1.4.3) removes font sizes saved on the older, shrunken tiers before the first read.
 private val Context.settingsStore by preferencesDataStore(
     name = "settings",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    produceMigrations = { listOf(com.altercall.data.prefs.FontSizeReset) },
 )
 private val Context.keyStore by preferencesDataStore(name = "key_envelopes")
 

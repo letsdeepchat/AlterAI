@@ -12,7 +12,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -61,20 +68,30 @@ class DialerHomeScreenTest {
     private var preset by mutableStateOf(FontSizePreset.DEFAULT)
     private var systemScale by mutableStateOf(1f)
 
+    /** Counts what the screen asks of the soft keyboard (Robolectric has no real one). */
+    private class FakeKeyboard : SoftwareKeyboardController {
+        var shows = 0
+        var hides = 0
+        override fun show() { shows++ }
+        override fun hide() { hides++ }
+    }
+    private val keyboard = FakeKeyboard()
+
     /** The Dialer as AppNavHost wires it: keypad and search state hoisted, keypad open by default. */
     private fun dialer(startSearching: Boolean = false) {
         compose.setContent {
             val d = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(d.density, systemScale)) {
+            CompositionLocalProvider(LocalDensity provides Density(d.density, systemScale), LocalSoftwareKeyboardController provides keyboard) {
                 AlterTheme {
                     AppTextScale(preset, elder = false) {
                         var keypadOpen by remember { mutableStateOf(true) }
                         var searching by remember { mutableStateOf(startSearching) }
+                        var query by remember { mutableStateOf("") }
                         DialerHomeScreen(
                             keypadOpen = keypadOpen, onKeypadOpen = { keypadOpen = it },
-                            searching = searching, onSearchToggle = { searching = !searching },
+                            searching = searching, onSearchToggle = { searching = !searching; if (!searching) query = "" },
                             keypad = DialerUiState(), keypadActions = KeypadActions(),
-                            recents = ActivityUiState(ActivityFilterUi.ALL, calls), recentsActions = RecentsActions(),
+                            recents = ActivityUiState(ActivityFilterUi.ALL, calls, query = query), recentsActions = RecentsActions(onQuery = { query = it }),
                             menu = menu,
                         )
                     }
@@ -197,6 +214,35 @@ class DialerHomeScreenTest {
         compose.onNodeWithText("Dialer").assertIsDisplayed()
         compose.onNodeWithContentDescription("More").assertIsDisplayed()
         compose.onNodeWithContentDescription("Search").assertIsDisplayed()
+    }
+
+    @Test fun oneTapOnSearchFocusesTheFieldAndOpensTheKeyboard() {
+        dialer()
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        assertThat(keyboard.shows).isAtLeast(1)
+        // Typing goes straight into the field, no second tap.
+        compose.onNode(hasSetTextAction()).performTextInput("Ravi")
+        compose.onNode(hasSetTextAction()).assert(hasText("Ravi"))
+    }
+
+    @Test fun closingSearchClearsFocusAndHidesTheKeyboard() {
+        dialer()
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitForIdle()
+        val hidesBefore = keyboard.hides
+        compose.onNodeWithContentDescription("Close search").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        // No text field keeps focus. (Robolectric's window isn't in touch mode, so Android may hand focus to the first
+        // chip, as it would with a D-pad; on a touch screen nothing is focused.)
+        compose.onNode(isFocused() and hasSetTextAction()).assertDoesNotExist()
+        assertThat(keyboard.hides).isGreaterThan(hidesBefore)
+        // And it opens focused again the next time.
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
     }
 
     @Test fun searchHintFitsOnOneLineAtTheDefaultSize() {

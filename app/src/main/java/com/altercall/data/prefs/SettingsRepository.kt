@@ -86,7 +86,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     /**
      * A read that fails with an IOException (a disk error, or a file DataStore can't parse) gives the defaults
-     * (Compact text, screening on, …) instead of crashing every screen that shows settings. A corrupt file is also
+     * (Standard text, screening on, …) instead of crashing every screen that shows settings. A corrupt file is also
      * replaced by an empty one where the store is built (AppModule), so the next write starts clean.
      */
     val settings: Flow<AppSettings> = store.data.catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }.map { p ->
@@ -119,7 +119,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             dismissedNudges = p[DISMISSED] ?: emptySet(),
             guardianAlerts = p[GUARDIAN_ALERTS] ?: true,
             elderMode = p[ELDER] ?: false,
-            fontSize = com.altercall.domain.FontSizePreset.fromStored(p[FONT_SIZE], p[FONT_SIZE_LEGACY]),
+            fontSize = com.altercall.domain.FontSizePreset.fromName(p[FONT_SIZE]),
             receptionist = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT.let { d ->
                 com.altercall.ai.receptionist.ReceptionistRules(
                     delivery = com.altercall.ai.receptionist.ReceptionistRules.decode(p[RX_DELIVERY], d.delivery),
@@ -174,11 +174,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         it[RX_SCAMS] = com.altercall.ai.receptionist.ReceptionistRules.encode(r.scams)
     }
 
-    /** Saves on today's tiers and drops any 1.4.0 choice, so the old value can never come back. */
-    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit {
-        it[FONT_SIZE] = v.name
-        it.remove(FONT_SIZE_LEGACY)
-    }
+    /** Saved at once; every screen rescales without a restart (AppTextScale reads [settings]). */
+    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit { it[FONT_SIZE] = v.name }
 
     /**
      * Elder mode in ONE edit. On: remembers the current screening sensitivity and switches, moves Balanced up to Strict
@@ -255,13 +252,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
         val ELDER = booleanPreferencesKey("elder_mode")
-        /**
-         * Settings › Font size. The tiers moved down one step after 1.4.0, so a new key holds today's choice and
-         * "font_size" (1.4.0's choice, on the old tiers) is only read, through FontSizePreset.fromStored, until the
-         * user picks a size again.
-         */
-        val FONT_SIZE = stringPreferencesKey("font_size_v2")
-        val FONT_SIZE_LEGACY = stringPreferencesKey("font_size")
+        /** Settings › Font size, on the 1.4.3 tiers. Older keys are removed once by [FontSizeReset]. */
+        val FONT_SIZE = stringPreferencesKey(FontSizeReset.CURRENT_KEY)
         val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
         val ELDER_PREV_AI = booleanPreferencesKey("elder_prev_ai")
         val ELDER_PREV_SCREENING = booleanPreferencesKey("elder_prev_screening")

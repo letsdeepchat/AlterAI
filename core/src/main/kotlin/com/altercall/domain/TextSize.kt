@@ -2,50 +2,33 @@ package com.altercall.domain
 
 /**
  * Settings › Font size: Callion's own text size, on top of the phone's font size. Each preset multiplies the type
- * scale in Theme.kt, which is drawn at 1.0× by [LARGE].
+ * scale in Theme.kt, which is written at the Standard size: body 15 sp, list titles 15 sp, screen titles 20 sp,
+ * sub-screen titles 18 sp, captions 12–12.5 sp (Material 3 mobile proportions, in sp so the phone's font size and
+ * screen density still apply).
  *
- * The tiers moved down one step after 1.4.0, where Standard read larger than Android's own Settings text:
- *  - [COMPACT] 0.85×: dense but readable (the same step as Android's own "Small" font size). The default since
- *    1.4.2, so lists sit in proportion with menus and the phone's own screens on a fresh install.
- *  - [STANDARD] 0.92× (1.4.0's Compact).
- *  - [LARGE] 1.0× (1.4.0's Standard): moderately larger, not oversized. 1.4.0's Large (1.14×) is gone.
+ *  - [COMPACT] 0.9×: noticeably tighter, still comfortable to read (body 13.5 sp).
+ *  - [STANDARD] 1.0×: the default.
+ *  - [LARGE] 1.2×: clearly larger (body 18 sp, screen titles 24 sp).
+ *
+ * 1.4.3 replaced the 1.4.1/1.4.2 tiers (Compact 0.85×, Standard 0.92×, Large 1.0×), which had shrunk every size twice.
  */
 enum class FontSizePreset(val scale: Float) {
-    COMPACT(0.85f),
-    STANDARD(0.92f),
-    LARGE(1.0f),
+    COMPACT(0.9f),
+    STANDARD(1.0f),
+    LARGE(1.2f),
     ;
 
     companion object {
-        /** Used when nothing is saved yet (a fresh install), and for any value that can't be read. */
-        val DEFAULT = COMPACT
+        /** Used when nothing is saved yet (a fresh install or the 1.4.3 reset), and for any value that can't be read. */
+        val DEFAULT = STANDARD
+        /** Never throws, so a stale or hand-edited value can't crash: anything unknown is [DEFAULT]. */
         fun fromName(name: String?): FontSizePreset = entries.firstOrNull { it.name == name } ?: DEFAULT
-
-        /**
-         * The preset to use, from what settings storage holds. [current] is a choice saved on today's tiers and always
-         * wins. [legacy] is a choice the user made in 1.4.0, on the old tiers, read only when there is no current one:
-         *  - old Compact (0.92×) → [STANDARD], which is exactly the same size;
-         *  - old Standard → [STANDARD], the same name;
-         *  - old Large (1.14×, removed) → [LARGE], the largest size left.
-         * Nothing saved (a fresh install, or 1.4.0 never set), or anything unreadable, is [DEFAULT]. Never throws,
-         * so a stale or hand-edited value can't crash.
-         */
-        fun fromStored(current: String?, legacy: String?): FontSizePreset = when {
-            current != null -> fromName(current)
-            legacy == "COMPACT" || legacy == "STANDARD" -> STANDARD
-            legacy == "LARGE" -> LARGE
-            else -> DEFAULT
-        }
     }
 }
 
 object TextScale {
-    /**
-     * Elder mode (1.3.0): about 30 % larger text than the chosen preset, everywhere in Callion, starting from at least
-     * [ELDER_FLOOR]. It was 1.2× before the presets moved down a step; 1.3× on at least Standard keeps elder mode at the
-     * size it had (≈1.2× the type scale), so a parent's phone doesn't get smaller text when Compact is the default.
-     */
-    const val ELDER_BOOST = 1.3f
+    /** Elder mode (1.3.0): about 20 % larger text everywhere in Callion, starting from at least [ELDER_FLOOR]. */
+    const val ELDER_BOOST = 1.2f
     /** Elder mode never starts below Standard: Compact's density is the opposite of what elder mode is for. */
     val ELDER_FLOOR = FontSizePreset.STANDARD
     const val MIN = 0.8f
