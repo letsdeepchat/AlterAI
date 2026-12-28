@@ -7,8 +7,9 @@ No `INTERNET` permission: the app cannot open a socket.
 
 * **Dialer** (start tab): one screen with the T9 keypad over the call history (incoming, outgoing,
   missed). A typed number offers *Create new contact · Add to a contact · Send a message*. Filter
-  pills *All · Missed · Contacts · Non-spam · Spam · Recordings*; a recording replays the screened
-  conversation aloud from its transcript. Contacts (create, choose the account, Phone / Email /
+  pills *All · Missed · Voice notes · Contacts · Non-spam · Spam · Recordings*; a voice note plays what
+  the caller recorded, and a recording replays the screened conversation aloud from its transcript.
+  One tap on Search opens the keyboard, with contacts and call history listed apart. Contacts (create, choose the account, Phone / Email /
   Company toggles, share, favourite) and a Settings hub (Call Assist, General, Advanced, Management).
 * **Messages:** full default-SMS app. Threads, unread counts, conversation view, scheduled send,
   delivery reports, notification reply, offline smishing filter, encrypted storage. New message has
@@ -98,6 +99,12 @@ New in 1.4.0 (guardian picker, secret vault, font size, voice preview fix):
 |---|---|---|---|---|
 | ![](docs/screenshots/70_guardian_picker_blocked.png) | ![](docs/screenshots/72_secret_vault_calls.png) | ![](docs/screenshots/73_secret_vault_contacts.png) | ![](docs/screenshots/74_secret_vault_apps_empty.png) | ![](docs/screenshots/75_vault_tab.png) |
 
+New in 1.5.0 (screening by mode, family, in-call notes, voice notes):
+
+| Voice note in the call history | Note during a call | Strict and family | Family safety | Choose family |
+|---|---|---|---|---|
+| ![](docs/screenshots/79_voice_note.png) | ![](docs/screenshots/56_call_note.png) | ![](docs/screenshots/80_strict_family_full.png) | ![](docs/screenshots/60_family_safety.png) | ![](docs/screenshots/81_family_picker.png) |
+
 New in 1.4.1 – 1.4.3 (font size Compact / Standard / Large on Material 3 sizes, full-width one-tap dialer search,
 keypad folds away on scroll):
 
@@ -155,8 +162,8 @@ keypad folds away on scroll):
 * The call history lives under the Dialer's keypad (1.0.6 dropped the Keypad / Recents tabs).
   It is Callion's own encrypted log of the calls it handled, incoming and outgoing; the system call
   log is never read. "Recordings" means AI-screened calls with an on-device transcript, which the Play button
-  replays in two voices; no call audio is recorded (Android doesn't allow third-party apps to
-  capture the call downlink).
+  replays in two voices. The one thing ever recorded is a voice note, after the caller has been told
+  (see 1.5.0); your own conversations are not recorded, and Android doesn't let a third-party app do it.
 * **Call teardown** (`AlterInCallService.endSession` / `teardownAll`): on `STATE_DISCONNECTED` or
   `onCallRemoved`, whichever comes first, the callback is unregistered, the session is dropped,
   the screener and its voice output are released, `CallManager` publishes `null` (idle) so
@@ -283,6 +290,60 @@ All on the phone, from the encrypted `messages.db`; the app still has no `INTERN
 * **Schema 4** adds two tables (`auto_reply_rules`, `auto_reply_log`) by AutoMigration 3 → 4; existing messages
   are untouched.
 
+## Screening modes, voice notes, in-call notes, search and text size (1.5.0)
+
+**Who the AI answers** (`core/.../ai/CallPipeline`, `CallPipelineTest`, and whole calls in `InCallServiceTest`):
+
+| Caller | Strict | Balanced (default) | Contacts only |
+|---|---|---|---|
+| Emergency number, or its call back | rings | rings | rings |
+| Family | rings | rings | AI, unless also a saved contact |
+| Saved contact | AI | rings | rings |
+| Allow list, TRAI 1600/1601 | AI | rings | AI |
+| Everyone else, near-certain spam included | AI | AI | AI |
+| A number you blocked | declined | declined | declined |
+
+* **Family** is the list in Shield › Family safety › Family (up to 20 people, picked from contacts or typed, landlines
+  too) plus the family guardians. A family number whose caller ID the carrier reports as faked goes to the AI.
+  Strict with an empty list says so on Shield, with a button to fill it.
+* **Intent and spam risk** (`ConnectPolicy`). The number's risk score is weighed with what the caller says. A
+  believable reason (delivery, appointment, family) connects below 0.70 risk; from there on the caller is asked for a
+  voice note, whatever they claim. Someone who twice doesn't say what they want is connected only in Balanced and only
+  below 0.35, or when they are a saved contact. Sales and scams follow the receptionist rules (hang up by default).
+* **When the AI can't take a call** (no microphone permission, battery saver, another call in progress), near-certain
+  spam is declined and everyone else rings. With only the call-screening role, contacts and family always ring.
+* **Upgrades.** Strict used to let contacts ring. A phone where the user picked Strict keeps it with the new meaning;
+  where elder mode had picked it, it becomes Contacts only (`ScreeningSchema`), and elder mode now uses that.
+
+**Voice notes** (`ai/voicenote`, `telecom/VoiceNoteKeeper`). Every screened call that isn't connected or ended by a rule
+finishes with a request for a voice note: name, reason, how urgent, "it will be recorded". A beep, then up to 60
+seconds, ending 4 seconds after the caller stops; hanging up while talking keeps it too. If the AI connects a caller
+and nobody picks up for 30 seconds, it goes back to the caller and asks as well.
+
+* Stored as 16 kHz mono µ-law in a `voice_notes` row of the encrypted database, tied to its call and deleted with it;
+  levelled first, because it is heard through the loudspeaker. Never a file, never in memory longer than needed.
+* A notification says who and how long at once, and gains the text when the phone can recognise it offline (Android 13+
+  with an offline language pack). The history row, the Voice notes pill, the opened call and the secret vault have a
+  player; *New* stays until it has been played. The vault lock and private numbers apply.
+* **It depends on the phone.** The recording goes through the microphone (see Platform constraints 1 and 2). Android
+  can hand an ordinary app pure silence during a mobile call. Callion detects that (`SpeechEndpointer.BLOCKED`), never
+  files an empty note, rings the user instead and says so on Shield.
+
+**Notes during a call** (`CallNotePanel`). More › Take a note covers the call screen, takes the cursor and opens the
+keyboard at once. Saved 300 ms after you stop typing, with the state shown under the field, and once more when the call
+ends. Below it: notes from earlier calls, this caller's first (hidden while the phone is locked). Calls with a note of
+your own survive the retention clean-up; what the caller said in them does not.
+
+**Dialer search.** Contacts and call history are indexed in memory (`SearchIndex`) and searched off the main thread:
+with 10,000 entries the slowest keystroke in `SearchIndexTest` took 13 ms on the build machine. Results are two
+sections, or one with the *All · Contacts · Call history* pills.
+
+**Text size.** Every screen, menu, dialog and sheet now goes through one scale (`TextScale`: phone size × preset,
+clamped to 0.8–2.0). Elder mode picks Large instead of multiplying on top. The setting carries a schema version
+(`FontSizeSchema`), so sizes saved by any earlier version are reset to Standard once.
+
+**Schema 6** of `altercall.db` adds `voice_notes` and `family_members` by AutoMigration 5 → 6 (`CallDatabaseMigrationTest`).
+
 ## Call screen, sequential screening and copilot (1.2.0)
 
 Everything here runs on the phone; the app still has no `INTERNET` permission. Code: `core/.../ai/CallPipeline`,
@@ -296,6 +357,7 @@ Everything here runs on the phone; the app still has no `INTERNET` permission. C
   audio, so Callion never pretends to. Merge moved onto the held-call bar next to Swap.
 * **Sequential screening.** Every incoming call goes through the same steps, in order, and a step that settles
   the call means the later ones never run (`CallPipeline`):
+  (Which caller goes where changed in 1.5.0; the table above is the current one.)
   1. *Identify:* a saved contact rings at once; nothing is scored and nothing of the AI is loaded.
   2. *Switch:* with call screening off, every call rings. Numbers you blocked are still declined.
   3. *Rules:* your block list and near-certain spam are declined; your allow list, trusted series and TRAI
@@ -303,7 +365,7 @@ Everything here runs on the phone; the app still has no `INTERNET` permission. C
   4. *Readiness:* no microphone permission, battery saver or another call in progress means the call rings
      (fail open).
   5. *Verify:* the neural voice loads while the caller still hears ringing (3.5 s budget, else the system voice),
-     the AI asks who is calling and why, then rings you, takes a message or hangs up. The voice is freed as soon as
+     the AI asks who is calling and why, then rings you, takes a voice note or hangs up. The voice is freed as soon as
      the AI is done.
 
   The switch is in Shield (*Screen unknown callers*), Settings › AI call screening and a Quick Settings tile
@@ -340,8 +402,8 @@ Still all on the phone: no `INTERNET`, no new permission, no server. Code: `core
   "Callion: Asha got a one-time code during a call from an unknown number ending 2110 at 6:14 PM. It may be a scam.
   Please call Asha now." Never the code, the message or the full number; at most one text per 10 minutes and five a
   day. The warning screen gets a *Call Rahul (family)* button. *Send a test text* tells the guardian what to expect.
-* **Elder mode.** About 20 % larger text than the chosen font size (at least Standard) everywhere in Callion, Balanced screening moved to Strict (Contacts only
-  stays), call screening and guardian alerts switched on. Turning it off puts each setting back unless the user
+* **Elder mode.** Large text everywhere in Callion, Balanced screening moved to Contacts only (since 1.5.0; Strict before),
+  call screening and guardian alerts switched on. Turning it off puts each setting back unless the user
   changed it meanwhile.
 * **Indian scam scripts.** `SmsSpamClassifier` (rules version 4) names twelve scripts with a plain reason each:
   e-challan with an `.apk`, TRAI/DoT disconnection, digital arrest, AnyDesk or screen sharing, electricity cut-off,
@@ -415,12 +477,11 @@ Still no `INTERNET` and no new permission. Pure Kotlin, unit-tested in `:core`: 
   | Large | 1.2× | 18 sp | 24 sp | ≈15 sp |
 
   1.4.1 and 1.4.2 had shrunk every tier twice (Compact 0.85×, Standard 0.92×, Large 1.0×, Compact as default), so 1.4.3
-  starts every install again at Standard: the choice is saved under `font_size_v3`, and a one-time DataStore
-  migration (`data/prefs/FontSizeReset`) deletes the older `font_size` and `font_size_v2` values before the first
-  read. A choice made after that is kept across restarts and updates. A value that can't be read is Standard; a
+  starts every install again at Standard: a one-time DataStore migration deletes the older values before the first read (since 1.5.0 by schema version,
+  `data/prefs/FontSizeSchema`). A choice made after that is kept across restarts and updates. A value that can't be read is Standard; a
   settings file DataStore can't parse is replaced by empty settings (`ReplaceFileCorruptionHandler`) and a failed read
   gives the defaults, instead of a crash. Changing the size rescales every screen at once (only `LocalDensity`'s
-  font scale changes). Elder mode adds 20 % on top of at least Standard. Segmented choices (font size, retention…)
+  font scale changes). Since 1.5.0 elder mode picks Large instead of adding 20 % on top. Segmented choices (font size, retention…)
   tell TalkBack which one is selected.
 * **Dialer search** is a full-width pill while open: the three-dot menu steps aside (it's back when search closes),
   and the hint "Search calls & contacts" and the input stay on one line, ending in "…" rather than wrapping on a
@@ -506,8 +567,8 @@ privileged system app. The code works within them and does not fake around them.
    * On API 31+ the app uses `createOnDeviceSpeechRecognizer` when available, otherwise
      `EXTRA_PREFER_OFFLINE`.
    * With no offline language pack, it falls back to an energy-based VAD. Dead-air and
-     "a human spoke" are still detected, but there is no transcript, and the call escalates
-     instead of being judged on its content.
+     "a human spoke" are still detected, but there is no transcript, so the caller counts as
+     vague: connected or asked for a voice note by risk and mode (1.5.0).
 4. **Mode A cannot hold a conversation.** `CallScreeningService` can only allow, silence,
    reject or skip notification. AI conversation requires Mode B (`ROLE_DIALER`).
 5. **Background mic access** is covered by the `phoneCall|microphone` foreground service,
@@ -528,10 +589,14 @@ privileged system app. The code works within them and does not fake around them.
    `RECEIVE_MMS`/`RECEIVE_WAP_PUSH` must be *declared* (the role can only grant declared
    permissions). They are granted when the user picks Callion as SMS app and revoked when they
    pick another. The app never calls `requestPermissions` for them.
-10. **No call recording and no call-audio noise filter.** Both need the call's audio stream
+10. **No recording of your conversations and no call-audio noise filter.** Both need the call's audio stream
     (`AudioSource.VOICE_CALL`/`VOICE_DOWNLINK`, `CAPTURE_AUDIO_OUTPUT`), which only the phone maker's own dialer
     gets. Play bans the accessibility-service workaround. Noise suppression on calls is done by the phone's
     voice hardware already. ("Recordings" in Recents are the on-device transcripts of AI-screened calls.)
+    A **voice note** (1.5.0) is what a caller records for the AI, through the loudspeaker and microphone. Android's
+    [Sharing audio input](https://developer.android.com/media/platform/sharing-audio-input) page lists only
+    accessibility services and privileged apps as able to capture audio during a call, so some phones will give
+    Callion silence. It is then treated as "can't hear", never as "said nothing". **Test it on your own phone.**
 11. **No online caller-name lookup.** A Truecaller-style directory needs a server, the `INTERNET` permission
     (which the manifest strips) and a new Data safety declaration. Callion's caller ID stays offline.
 
