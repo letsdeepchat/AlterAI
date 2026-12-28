@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -79,6 +78,9 @@ import com.altercall.presentation.ui.components.TranscriptBubble
 import com.altercall.presentation.ui.model.VaultUiState
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.MonoStyle
+import com.altercall.presentation.ui.components.AppDropdownMenuItem
+import com.altercall.presentation.ui.components.AppDropdownMenu
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 @Composable
 fun VaultScreen(
@@ -117,7 +119,7 @@ fun VaultScreen(
         item { Spacer(Modifier.height(8.dp)) }
     }
     if (confirmWipe) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmWipe = false },
             title = { Text("Wipe all data?") },
             text = { Text("This cannot be undone. Call history, transcripts, rules and settings will be destroyed.") },
@@ -244,7 +246,7 @@ private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Un
                 Text("${(i.confidence * 100).toInt()}% conf.", fontSize = 12.sp, color = AlterColors.TextMuted)
                 i.extractedName?.let { Spacer(Modifier.width(8.dp)); Text("· $it", fontSize = 12.sp, color = AlterColors.TextSecondary) }
             }
-            if (i.matchedTerms.isNotEmpty()) Text("cues: " + i.matchedTerms.take(6).joinToString(), style = MonoStyle.copy(fontSize = 11.sp), color = AlterColors.TextMuted)
+            if (i.matchedTerms.isNotEmpty()) Text("cues: " + i.matchedTerms.take(6).joinToString(), style = MonoStyle, color = AlterColors.TextMuted)
             Spacer(Modifier.height(8.dp))
         }
         live.resolution?.let { r ->
@@ -297,9 +299,9 @@ fun CallReplyChips(intent: com.altercall.domain.CallerIntent?, compact: Boolean 
             androidx.compose.material3.OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Say for me…", color = AlterColors.TextPrimary)
             }
-            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
+            AppDropdownMenu(open, onDismissRequest = { open = false }) {
                 replies.forEach { r ->
-                    androidx.compose.material3.DropdownMenuItem(
+                    AppDropdownMenuItem(
                         text = { Text(r.text) },
                         onClick = { open = false; onReply(r.text, r.endsCall) },
                         trailingIcon = if (r.endsCall) { { Icon(Icons.Filled.CallEnd, contentDescription = "Hangs up after", tint = AlterColors.Sky) } } else null,

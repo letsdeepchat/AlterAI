@@ -47,7 +47,7 @@ fun CopilotCard(summary: CallSummary, note: String?, onCalendar: (ActionItem) ->
             Icon(Icons.Filled.AutoAwesome, null, tint = AlterColors.Sky, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Call summary", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Text("Made on this phone", fontSize = 11.sp, color = AlterColors.TextMuted)
+            Text("Made on this phone", fontSize = 12.sp, color = AlterColors.TextMuted)
         }
         summary.warning?.let {
             Spacer(Modifier.height(8.dp))
@@ -73,7 +73,7 @@ fun CopilotCard(summary: CallSummary, note: String?, onCalendar: (ActionItem) ->
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(a.text, style = MaterialTheme.typography.bodySmall)
-                        a.dueAt?.let { Text(DUE.format(Date(it)), fontSize = 11.sp, color = AlterColors.Sky) }
+                        a.dueAt?.let { Text(DUE.format(Date(it)), fontSize = 12.sp, color = AlterColors.Sky) }
                     }
                     IconButton(onClick = { onCalendar(a) }) { Icon(Icons.Filled.EditCalendar, "Add to calendar", tint = AlterColors.Emerald) }
                 }

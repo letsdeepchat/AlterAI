@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -71,6 +70,7 @@ import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.model.ContactsAccess
 import com.altercall.presentation.ui.model.GuardianPickerUi
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 class GuardianPickerActions(
     val onBack: () -> Unit = {},
@@ -314,7 +314,7 @@ fun ManualGuardianDialog(onAdd: (String, String) -> Unit, onDismiss: () -> Unit)
     var name by remember { mutableStateOf("") }
     var number by remember { mutableStateOf("") }
     val valid = GuardianAlerts.validNumber(number)
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.guardian_manual_title)) },
         text = {

@@ -18,7 +18,6 @@ import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -128,6 +127,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 private const val THREAD = "thread"
 private const val THREAD_ROUTE = "$THREAD?key={key}&to={to}&body={body}"
@@ -280,11 +280,13 @@ fun AppNavHost(activity: MainActivity) {
                 val avm: ActivityViewModel = hiltViewModel()
                 val keypad by dvm.state.collectAsStateWithLifecycle()
                 val recents by avm.state.collectAsStateWithLifecycle()
+                val search by avm.results.collectAsStateWithLifecycle()
                 val needPerm by dvm.needsCallPermission.collectAsStateWithLifecycle()
                 var keypadOpen by rememberSaveable { mutableStateOf(true) }
                 var searching by rememberSaveable { mutableStateOf(false) }
                 // Back closes the dialer's search (the keyboard, if open, takes the first Back itself).
-                BackHandler(enabled = searching) { searching = false; dvm.query(""); avm.setQuery("") }
+                BackHandler(enabled = searching) { searching = false; avm.endSearch() }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { dvm.onShown() }
                 var confirmClear by remember { mutableStateOf(false) }
                 var reportCall by remember { mutableStateOf<com.altercall.presentation.ui.model.CallItemUi?>(null) }
                 val svm: SettingsViewModel = hiltViewModel()
@@ -303,11 +305,12 @@ fun AppNavHost(activity: MainActivity) {
                 DialerHomeScreen(
                     keypadOpen = keypadOpen, onKeypadOpen = { keypadOpen = it },
                     searching = searching,
-                    onSearchToggle = { searching = !searching; if (!searching) { dvm.query(""); avm.setQuery("") } },
+                    onSearchToggle = { searching = !searching; if (!searching) avm.endSearch() },
+                    query = avm.query, search = search,
                     keypad = keypad,
                     keypadActions = KeypadActions(
                         onDigit = { dvm.digit(it) }, onLongZero = dvm::longZero, onBackspace = dvm::backspace, onClear = dvm::clear,
-                        onCall = dvm::call, onQuery = dvm::query, onPickContact = { dvm.pick(it); searching = false; dvm.query("") },
+                        onCall = dvm::call, onPickContact = { dvm.pick(it); searching = false; avm.endSearch() },
                         onCreateContact = { nav.navigate(newContactRoute(it)) },
                         onAddToContact = { nav.navigate(contactsRoute(add = it)) },
                         onSendMessage = { nav.navigate(threadRoute(to = it)) },
@@ -316,7 +319,8 @@ fun AppNavHost(activity: MainActivity) {
                     ),
                     recents = recents,
                     recentsActions = RecentsActions(
-                        onFilter = avm::setFilter, onQuery = avm::setQuery, onToggle = avm::toggle,
+                        onFilter = avm::setFilter, onQuery = avm::search, onSearchScope = avm::setSearchScope,
+                        onCallContact = { dvm.callNumber(it.number) }, onToggle = avm::toggle,
                         onUnlock = { scope.launch { if (!BiometricGate.isAvailable(activity) || BiometricGate.authenticate(activity)) avm.markUnlocked() } },
                         onAllow = { avm.allow(it) }, onBlock = { avm.block(it) },
                         onCallBack = { it.number?.let(dvm::callNumber) },
@@ -347,7 +351,7 @@ fun AppNavHost(activity: MainActivity) {
                         avm.logReport(t, c)
                     }, onDismiss = { reportCall = null })
                 }
-                if (confirmClear) AlertDialog(
+                if (confirmClear) AppAlertDialog(
                     onDismissRequest = { confirmClear = false },
                     title = { Text("Clear call history?") },
                     text = { Text("Every call in Callion's history and its screening transcript is deleted from this phone.") },
@@ -392,7 +396,7 @@ fun AppNavHost(activity: MainActivity) {
                     ),
                     contentPadding = padding,
                 )
-                if (confirmDelete) AlertDialog(
+                if (confirmDelete) AppAlertDialog(
                     onDismissRequest = { confirmDelete = false },
                     title = { Text(if (state.selected.size == 1) "Delete conversation?" else "Delete ${state.selected.size} conversations?") },
                     text = { Text("They move to Recently deleted, where you can restore them for 30 days. Scheduled messages in them are cancelled.") },
@@ -444,7 +448,7 @@ fun AppNavHost(activity: MainActivity) {
                     padding,
                     picker = picker,
                 )
-                if (confirmDelete) AlertDialog(
+                if (confirmDelete) AppAlertDialog(
                     onDismissRequest = { confirmDelete = false },
                     title = { Text("Delete conversation?") },
                     text = { Text("It moves to Recently deleted, where you can restore it for 30 days. Scheduled messages in it are cancelled.") },
@@ -470,7 +474,7 @@ fun AppNavHost(activity: MainActivity) {
                     ),
                     padding,
                 )
-                if (confirmSpam) AlertDialog(
+                if (confirmSpam) AppAlertDialog(
                     onDismissRequest = { confirmSpam = false },
                     title = { Text("Delete all spam?") },
                     text = { Text("Conversations filed as spam are permanently removed from the encrypted store. Threads you've replied to are kept.") },

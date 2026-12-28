@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /** Why we're showing the manual path instead of the system role sheet. */
 enum class RoleFallbackReason { IGNORED, UNAVAILABLE }
@@ -41,7 +41,7 @@ fun RoleFallbackDialog(
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AlterColors.Card,
         icon = { Icon(Icons.Filled.Settings, null, tint = AlterColors.Emerald) },

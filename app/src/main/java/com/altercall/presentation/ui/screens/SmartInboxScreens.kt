@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.CallMade
 import androidx.compose.material.icons.filled.CallReceived
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Quickreply
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -61,6 +60,7 @@ import com.altercall.presentation.ui.model.MoneyUiState
 import com.altercall.presentation.ui.model.PayeeUi
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.alterSwitchColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /** The one bar colour of "Where it went" (a single series: one hue, checked for contrast on the dark card). */
 private val PayeeBar = Color(0xFF0EA5E9)
@@ -271,7 +271,7 @@ fun AutoReplyDialog(
     onDismiss: () -> Unit,
 ) {
     val valid = draft.name.isNotBlank() && draft.message.isNotBlank() && draft.days != 0 && (draft.missedCalls || draft.texts)
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (draft.id == 0L) "New auto-reply" else "Edit auto-reply") },
         text = {

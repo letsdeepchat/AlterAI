@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Elderly
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +51,7 @@ import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.alterSwitchColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 class FamilyActions(
     val onBack: () -> Unit = {},
@@ -157,7 +157,7 @@ fun FamilySafetyScreen(
             }
         }
     }
-    if (confirmTest) AlertDialog(
+    if (confirmTest) AppAlertDialog(
         onDismissRequest = { confirmTest = false },
         title = { Text("Send a test text?") },
         text = { Text(GuardianAlerts.invite(state.ownerName)) },

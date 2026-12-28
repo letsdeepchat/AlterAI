@@ -63,9 +63,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -98,6 +95,9 @@ import com.altercall.presentation.ui.model.InCallUiState
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.cappedSp
 import androidx.compose.ui.text.style.TextOverflow
+import com.altercall.presentation.ui.components.AppDropdownMenuItem
+import com.altercall.presentation.ui.components.AppDropdownMenu
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /** Full-screen in-call + Live Screening Takeover UI. Shown over the lock screen by InCallActivity. */
 @Composable
@@ -145,7 +145,7 @@ fun InCallScreen(
     // After a "say this and hang up" line, the call is ending: no more lines to pick.
     var endingReply by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
-    if (confirmBlock) AlertDialog(
+    if (confirmBlock) AppAlertDialog(
         onDismissRequest = { confirmBlock = false },
         title = { Text("Block ${state.label.ifBlank { state.number ?: "this number" }}?") },
         text = { Text("This call ends now and future calls from this number are declined. You can unblock it in Settings › Blocked numbers.") },
@@ -179,7 +179,7 @@ fun InCallScreen(
         }
         Spacer(Modifier.height(14.dp))
         // Capped so a number still fits on one line at the largest font sizes (uncapped, 200 % showed only "+91").
-        Text(state.label, style = MaterialTheme.typography.headlineMedium, fontSize = cappedSp(MaterialTheme.typography.headlineMedium.fontSize, 1.1f),
+        Text(state.label, style = MaterialTheme.typography.headlineMedium, fontSize = cappedSp(20.sp, 1.1f),
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         if (state.number != null && state.number != state.label) Text(state.number, color = AlterColors.TextSecondary)
         if (state.elapsedLabel.isNotEmpty()) Text(state.elapsedLabel, color = AlterColors.TextSecondary, fontSize = 14.sp)
@@ -371,7 +371,7 @@ private fun MoreAction(
     var open by remember { mutableStateOf(openInitially) }
     Box {
         ToggleAction(Icons.Filled.MoreVert, "More", open, onClick = { open = true })
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(AlterColors.CardHigh)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(AlterColors.CardHigh)) {
             if (state.canAddCall) MenuRow(Icons.Filled.AddIcCall, "Add call") { open = false; onAddCall() }
             if (state.canMerge && state.otherCalls.isEmpty()) MenuRow(Icons.Filled.CallMerge, "Merge calls") { open = false; onMerge() }
             if (state.number != null) {
@@ -387,7 +387,7 @@ private fun MoreAction(
 
 @Composable
 private fun MenuRow(icon: ImageVector, title: String, subtitle: String? = null, tint: Color = AlterColors.TextPrimary, enabled: Boolean = true, onClick: () -> Unit) {
-    DropdownMenuItem(
+    AppDropdownMenuItem(
         text = {
             Column {
                 Text(title, color = if (enabled) tint else AlterColors.TextMuted)
@@ -415,7 +415,7 @@ private fun NoteEditor(initial: String, onChange: (String) -> Unit, onDone: (Str
             placeholder = { Text("Names, numbers, \"call back tomorrow at 5\"…", color = AlterColors.TextMuted) },
         )
         Text("Saved on this phone with the call. To-dos become action items in the call summary.",
-            fontSize = 11.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(top = 6.dp))
+            fontSize = 12.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

@@ -41,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -68,6 +67,7 @@ import com.altercall.ai.guard.VerifiedDirectory
 import com.altercall.presentation.ui.components.Pill
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.AppBottomSheet
 
 fun levelColor(level: RiskLevel): Color = when (level) {
     RiskLevel.SAFE -> AlterColors.Emerald
@@ -167,7 +167,7 @@ fun RiskCard(
 @Composable
 fun ReportSheet(subject: String, reportsMade: Int, onPick: (ReportTarget) -> Unit, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = AlterColors.Card) {
+    AppBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = AlterColors.Card) {
         ReportOptions(subject, reportsMade, onPick)
     }
 }

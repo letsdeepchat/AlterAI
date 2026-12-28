@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -84,6 +83,7 @@ import com.altercall.presentation.ui.model.VaultNoteUi
 import com.altercall.presentation.ui.model.VaultSection
 import com.altercall.presentation.ui.model.VaultThreadUi
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 class SecretVaultActions(
     val onBack: () -> Unit = {},
@@ -433,7 +433,7 @@ private fun AddPrivateContactDialog(
     var name by remember { mutableStateOf("") }
     var number by remember { mutableStateOf("") }
     val valid = number.count(Char::isDigit) >= 3
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.vault_contact_dialog_title)) },
         text = {
@@ -469,7 +469,7 @@ private fun AddPrivateContactDialog(
 private fun NoteDialog(note: VaultNoteUi, onSave: (String, String) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
     var title by remember { mutableStateOf(note.title) }
     var body by remember { mutableStateOf(note.body) }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (note.id == 0L) R.string.vault_note_new else R.string.vault_note_edit)) },
         text = {
@@ -492,7 +492,7 @@ private fun NoteDialog(note: VaultNoteUi, onSave: (String, String) -> Unit, onDe
 
 @Composable
 private fun AppPickerDialog(apps: List<VaultAppUi>?, added: Set<String>, onPick: (VaultAppUi) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.vault_app_picker_title)) },
         text = {

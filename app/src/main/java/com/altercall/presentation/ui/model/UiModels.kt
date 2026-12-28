@@ -9,6 +9,8 @@ import com.altercall.domain.RuleType
 import com.altercall.domain.ScreeningDecision
 import com.altercall.domain.Sensitivity
 import com.altercall.domain.Speaker
+import com.altercall.search.SearchIndex
+import com.altercall.search.SearchQuery
 
 /** UI state models. Pure Kotlin so screens are previewable/renderable without Android. */
 
@@ -79,6 +81,8 @@ data class CallItemUi(
     val isContact: Boolean = false,
     /** Short time for the compact row ("2:41 PM", "Yesterday"). */
     val shortTime: String = timeLabel,
+    /** The duration to the minute, for the compact row. */
+    val shortDuration: String? = durationLabel,
     /** What the user typed in the call screen's Note during this call. */
     val note: String? = null,
     val startedAt: Long = 0L,
@@ -112,7 +116,6 @@ data class ActivityUiState(
     val expandedId: Long? = null,
     val transcript: List<TurnUi> = emptyList(),
     val vaultLocked: Boolean = false,
-    val query: String = "",
     /** Call whose screened conversation is being replayed aloud. */
     val playingId: Long? = null,
     /** Settings › Caller ID & spam › See caller and spam ID. */
@@ -125,6 +128,33 @@ data class ActivityUiState(
 )
 
 data class ContactUi(val id: Long, val name: String, val number: String, val photoUri: String? = null)
+
+/** What the Dialer's search looks through. Contacts and past calls are always listed apart, never mixed. */
+enum class SearchScope(val label: String) { ALL("All"), CONTACTS("Contacts"), CALLS("Call history") }
+
+/** The Dialer's search results. Every match is kept; the screen draws only the rows in view. */
+data class DialerSearchUi(
+    /** The query these results are for (the search field may already be a letter further). */
+    val query: String = "",
+    val scope: SearchScope = SearchScope.ALL,
+    /** Best match first. With nothing typed yet, the whole address book. */
+    val contacts: List<ContactUi> = emptyList(),
+    /** Newest first. */
+    val calls: List<CallItemUi> = emptyList(),
+    val contactsPermission: Boolean = true,
+) {
+    fun count(s: SearchScope): Int? = if (query.isBlank()) null else when (s) {
+        SearchScope.ALL -> null
+        SearchScope.CONTACTS -> contacts.size
+        SearchScope.CALLS -> calls.size
+    }
+}
+
+/** One search over both lists. Pure and fast enough to run on every keystroke (see SearchIndex). */
+fun searchDialer(typed: String, scope: SearchScope, contacts: SearchIndex<ContactUi>, calls: SearchIndex<CallItemUi>, contactsPermission: Boolean = true): DialerSearchUi {
+    val q = SearchQuery.of(typed)
+    return DialerSearchUi(typed.trim(), scope, contacts.ranked(q), calls.matches(q), contactsPermission)
+}
 
 enum class PickerTab(val label: String) { CONTACTS("Contacts"), GROUPS("Groups") }
 
@@ -167,7 +197,6 @@ fun filterContacts(all: List<ContactUi>, query: String): List<ContactUi> {
 
 data class DialerUiState(
     val input: String = "",
-    val query: String = "",
     val contacts: List<ContactUi> = emptyList(),
     val contactsPermission: Boolean = true,
     val isEmergency: Boolean = false,

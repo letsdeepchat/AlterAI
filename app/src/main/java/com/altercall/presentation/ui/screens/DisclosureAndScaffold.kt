@@ -149,7 +149,7 @@ fun MainScaffold(
                             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                             Text(
                                 t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 2.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp),
                                 autoSize = TextAutoSize.StepBased(minFontSize = (7f / scale).sp, maxFontSize = 12.sp, stepSize = 0.25.sp),
                             )
                         },

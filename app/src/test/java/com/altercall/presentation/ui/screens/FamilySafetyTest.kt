@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.altercall.data.prefs.SettingsRepository
+import com.altercall.domain.FontSizePreset
 import com.altercall.domain.Sensitivity
 import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
@@ -97,6 +98,24 @@ class FamilySafetyTest {
         repo.setElderMode(true)
         repo.setElderMode(false)
         assertThat(repo.current().screeningOn).isTrue()
+    }
+
+    @Test fun elderModeSwitchesToLargeTextAndBack() = runBlocking {
+        repo.setFontSize(FontSizePreset.COMPACT)
+        repo.setElderMode(true)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.LARGE)
+        repo.setElderMode(false)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
+    }
+
+    @Test fun aSizePickedInElderModeIsTheOneUsedAndKept() = runBlocking {
+        repo.setElderMode(true)
+        repo.setFontSize(FontSizePreset.STANDARD)
+        assertThat(repo.current().elderMode).isTrue()
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
+        repo.setFontSize(FontSizePreset.LARGE)
+        repo.setElderMode(false)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.LARGE)
     }
 
     @Test fun addGuardiansOpensThePicker() {

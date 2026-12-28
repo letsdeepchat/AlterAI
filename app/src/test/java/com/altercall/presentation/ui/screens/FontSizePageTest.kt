@@ -74,7 +74,7 @@ class FontSizePageTest {
         compose.setContent {
             val s by repo.settings.collectAsState(initial = AppSettings())
             AlterTheme {
-                com.altercall.presentation.ui.components.AppTextScale(s.fontSize, s.elderMode) {
+                com.altercall.presentation.ui.components.AppTextScale(s.fontSize) {
                     fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
                 }
             }

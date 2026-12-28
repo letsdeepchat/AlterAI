@@ -19,6 +19,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -38,9 +40,13 @@ import com.altercall.presentation.ui.components.AppTextScale
 import com.altercall.presentation.ui.model.ActivityFilterUi
 import com.altercall.presentation.ui.model.ActivityUiState
 import com.altercall.presentation.ui.model.CallItemUi
+import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.DialerUiState
 import com.altercall.presentation.ui.model.HeaderAction
 import com.altercall.presentation.ui.model.MessagesUiState
+import com.altercall.presentation.ui.model.SearchScope
+import com.altercall.presentation.ui.model.searchDialer
+import com.altercall.search.SearchIndex
 import com.altercall.presentation.ui.theme.AlterTheme
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -65,6 +71,13 @@ class DialerHomeScreenTest {
     }
     private val menu = listOf(HeaderAction("Settings") {}, HeaderAction("Blocked numbers") {})
 
+    private val contacts = listOf(ContactUi(1, "Vivek Bhai B", "+91 98765 43210"), ContactUi(2, "Aarav Shah", "+91 90000 00001"), ContactUi(3, "Dr. Vivek Rao", "+91 90000 00002")) +
+        (10L..19L).map { ContactUi(it, "Caller Friend $it", "+91 80000 000$it") }
+    private val contactIndex = SearchIndex(contacts, ContactUi::name, ContactUi::number)
+    private val callIndex = SearchIndex(calls, CallItemUi::title, CallItemUi::number)
+    private var picked: ContactUi? = null
+    private var called: ContactUi? = null
+
     private var preset by mutableStateOf(FontSizePreset.DEFAULT)
     private var systemScale by mutableStateOf(1f)
 
@@ -83,16 +96,18 @@ class DialerHomeScreenTest {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, systemScale), LocalSoftwareKeyboardController provides keyboard) {
                 AlterTheme {
-                    AppTextScale(preset, elder = false) {
+                    AppTextScale(preset) {
                         var keypadOpen by remember { mutableStateOf(true) }
                         var searching by remember { mutableStateOf(startSearching) }
                         var query by remember { mutableStateOf("") }
+                        var scope by remember { mutableStateOf(SearchScope.ALL) }
                         DialerHomeScreen(
                             keypadOpen = keypadOpen, onKeypadOpen = { keypadOpen = it },
                             searching = searching, onSearchToggle = { searching = !searching; if (!searching) query = "" },
-                            keypad = DialerUiState(), keypadActions = KeypadActions(),
-                            recents = ActivityUiState(ActivityFilterUi.ALL, calls, query = query), recentsActions = RecentsActions(onQuery = { query = it }),
-                            menu = menu,
+                            keypad = DialerUiState(), keypadActions = KeypadActions(onPickContact = { picked = it; searching = false }),
+                            recents = ActivityUiState(ActivityFilterUi.ALL, calls),
+                            recentsActions = RecentsActions(onQuery = { query = it }, onSearchScope = { scope = it }, onCallContact = { called = it }),
+                            menu = menu, query = query, search = searchDialer(query, scope, contactIndex, callIndex),
                         )
                     }
                 }
@@ -275,5 +290,61 @@ class DialerHomeScreenTest {
         compose.onNodeWithText("Search calls & contacts", useUnmergedTree = true).fetchSemanticsNode()
             .config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         return results.single()
+    }
+
+    @Test fun searchingMovesTheKeypadOutOfTheWayAndBringsItBack() {
+        dialer()
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.onNodeWithContentDescription("Hide keypad").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Open keypad").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close search").performClick()
+        keypadShown()
+    }
+
+    @Test fun contactsAndCallHistoryAreListedApartWithTheirCounts() {
+        dialer(startSearching = true)
+        compose.onNode(hasSetTextAction()).performTextInput("caller")
+        // The section header and the filter pill both carry the count.
+        for (t in listOf("Contacts · 10", "Call history · 40")) assertThat(compose.onAllNodesWithText(t).fetchSemanticsNodes().size).isEqualTo(2)
+        // The best five contacts, then the calls, newest first.
+        compose.onNodeWithText("Caller Friend 14").assertExists()
+        compose.onNodeWithText("Caller Friend 15").assertDoesNotExist()
+        compose.onNodeWithText("Caller 1").assertExists()
+    }
+
+    @Test fun theFiltersShowOnlyContactsOrOnlyCalls() {
+        dialer(startSearching = true)
+        compose.onNode(hasSetTextAction()).performTextInput("caller")
+        compose.onNodeWithText("See all").performClick()
+        compose.onNodeWithText("Caller Friend 15").assertExists()
+        compose.onNodeWithText("Caller 1").assertDoesNotExist()
+        compose.onNode(hasText("Call history", substring = true) and isSelectable()).performClick()
+        compose.onNodeWithText("Caller 1").assertExists()
+        compose.onNodeWithText("Caller Friend 10").assertDoesNotExist()
+    }
+
+    @Test fun aContactCanBePickedForTheKeypadOrCalledAtOnce() {
+        dialer(startSearching = true)
+        compose.onNode(hasSetTextAction()).performTextInput("vivek")
+        compose.onNodeWithContentDescription("Call Dr. Vivek Rao").performClick()
+        assertThat(called?.id).isEqualTo(3)
+        compose.onNodeWithText("Vivek Bhai B").performClick()
+        assertThat(picked?.id).isEqualTo(1)
+        keypadShown()
+    }
+
+    @Test fun nothingFoundSaysSo() {
+        dialer(startSearching = true)
+        compose.onNode(hasSetTextAction()).performTextInput("zzz")
+        compose.onNodeWithText("Nothing matches \"zzz\"").assertIsDisplayed()
+    }
+
+    @Test fun theTextOnTheDialerFitsAtTheDefaultSize() {
+        dialer()
+        for (t in listOf("Calls screened on-device", "Incoming · Today 9:01 AM · 1m 01s")) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(t, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            assertThat(results.single().isLineEllipsized(0)).isFalse()
+        }
     }
 }

@@ -284,7 +284,7 @@ private fun ThreadRow(t: ThreadItemUi, selecting: Boolean, selected: Boolean, on
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("$unread", color = AlterColors.Background, fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 12.sp))
+                            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp))
                     }
                 }
             }

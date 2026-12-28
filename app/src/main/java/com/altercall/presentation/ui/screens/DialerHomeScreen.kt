@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,8 +70,10 @@ import com.altercall.presentation.ui.model.ActivityFilterUi
 import com.altercall.presentation.ui.model.ActivityUiState
 import com.altercall.presentation.ui.model.CallItemUi
 import com.altercall.presentation.ui.model.ContactUi
+import com.altercall.presentation.ui.model.DialerSearchUi
 import com.altercall.presentation.ui.model.DialerUiState
 import com.altercall.presentation.ui.model.HeaderAction
+import com.altercall.presentation.ui.model.SearchScope
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.cappedSp
 import kotlin.math.abs
@@ -80,7 +84,6 @@ class KeypadActions(
     val onBackspace: () -> Unit = {},
     val onClear: () -> Unit = {},
     val onCall: () -> Unit = {},
-    val onQuery: (String) -> Unit = {},
     val onPickContact: (ContactUi) -> Unit = {},
     /** Number actions shown as soon as digits are typed. */
     val onCreateContact: (String) -> Unit = {},
@@ -94,6 +97,10 @@ class KeypadActions(
 class RecentsActions(
     val onFilter: (ActivityFilterUi) -> Unit = {},
     val onQuery: (String) -> Unit = {},
+    /** Search › All, Contacts or Call history. */
+    val onSearchScope: (SearchScope) -> Unit = {},
+    /** Search › the call button of a contact: call that number now. */
+    val onCallContact: (ContactUi) -> Unit = {},
     val onToggle: (Long) -> Unit = {},
     val onUnlock: () -> Unit = {},
     val onAllow: (CallItemUi) -> Unit = {},
@@ -124,6 +131,10 @@ private val KEYS = listOf(
  * Typing a number shows matching contacts and the actions Create new contact · Add to a contact ·
  * Send a message. The keypad folds away (arrow, or as soon as the call history is scrolled) and comes
  * back from the dial-pad button.
+ *
+ * Searching takes over the whole screen below the field: the keypad is out of the way (it returns as it was when search
+ * closes), and [search] is shown with All / Contacts / Call history instead of the call-log filters. [query] is the
+ * field's own text, kept apart from the results so typing never waits for them.
  */
 @Composable
 fun DialerHomeScreen(
@@ -137,8 +148,11 @@ fun DialerHomeScreen(
     recentsActions: RecentsActions,
     menu: List<HeaderAction>,
     contentPadding: PaddingValues = PaddingValues(),
+    query: String = "",
+    search: DialerSearchUi = DialerSearchUi(),
 ) {
-    Column(Modifier.fillMaxSize().padding(contentPadding)) {
+    // The keyboard is only ever up here for the search field: keep the last results above it.
+    Column(Modifier.fillMaxSize().padding(contentPadding).then(if (searching) Modifier.consumeWindowInsets(contentPadding).imePadding() else Modifier)) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             AppHeader(
                 title = "Dialer",
@@ -147,29 +161,27 @@ fun DialerHomeScreen(
                     else -> "Calls screened on-device"
                 },
                 searching = searching,
-                query = recents.query,
-                onQuery = { recentsActions.onQuery(it); keypadActions.onQuery(it) },
+                query = query,
+                onQuery = recentsActions.onQuery,
                 onSearchToggle = onSearchToggle,
                 actions = menu,
                 searchHint = "Search calls & contacts",
                 extra = { IconButton(onClick = keypadActions.onOpenContacts) { Icon(Icons.Filled.Contacts, "Contacts", tint = AlterColors.TextPrimary) } },
                 fullWidthSearch = true,
             )
-            FilterPills(ActivityFilterUi.entries, recents.filter, { it.label }, recentsActions.onFilter,
+            if (searching) FilterPills(SearchScope.entries, search.scope, { it.label }, recentsActions.onSearchScope, count = search::count)
+            else FilterPills(ActivityFilterUi.entries, recents.filter, { it.label }, recentsActions.onFilter,
                 count = { f -> if (f == ActivityFilterUi.MISSED) recents.missedCount.takeIf { it > 0 } else null })
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        if (searching) Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+            SearchResults(search, recents, recentsActions, onPickContact = { keypadActions.onPickContact(it); onKeypadOpen(true) })
+        } else Box(Modifier.weight(1f).fillMaxWidth()) {
             // Background: the call history. Bottom padding keeps the last rows reachable above the keypad; it moves
             // with the keypad so the list doesn't jump when the keypad folds away or comes back.
             val listBottom by animateDpAsState(if (keypadOpen) 380.dp else 96.dp, tween(KEYPAD_ANIM_MS), label = "recentsBottom")
             val hideKeypadOnScroll = rememberHideOnScroll(keypadOpen) { onKeypadOpen(false) }
             Box(Modifier.padding(horizontal = 12.dp).nestedScroll(hideKeypadOnScroll)) {
-                RecentsList(
-                    recents, recentsActions,
-                    PaddingValues(top = 4.dp, bottom = listBottom),
-                    searchMatches = if (searching) keypad.contacts.take(5) else emptyList(),
-                    onPickContact = { keypadActions.onPickContact(it); onKeypadOpen(true) },
-                )
+                RecentsList(recents, recentsActions, PaddingValues(top = 4.dp, bottom = listBottom))
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = keypadOpen, modifier = Modifier.align(Alignment.BottomCenter),
@@ -246,7 +258,7 @@ private fun KeypadPanel(state: DialerUiState, actions: KeypadActions, onCollapse
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(48.dp))
             Text(
-                state.input.ifEmpty { " " }, fontSize = if (state.input.length > 13) 24.sp else 30.sp, fontWeight = FontWeight.Light,
+                state.input.ifEmpty { " " }, fontSize = if (state.input.length > 13) 22.sp else 28.sp, fontWeight = FontWeight.Light,
                 letterSpacing = 1.sp, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f),
             )
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -279,7 +291,7 @@ private fun KeypadPanel(state: DialerUiState, actions: KeypadActions, onCollapse
                             ),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(d, fontSize = 24.sp, fontWeight = FontWeight.Normal, lineHeight = 26.sp)
+                        Text(d, fontSize = 22.sp, fontWeight = FontWeight.Normal, lineHeight = 24.sp)
                         when {
                             d == "1" -> Icon(Icons.Filled.Voicemail, "Hold for voicemail", tint = AlterColors.TextMuted, modifier = Modifier.size(12.dp))
                             letters.isNotEmpty() -> Text(letters, fontSize = 9.sp, color = AlterColors.TextMuted, letterSpacing = 1.5.sp, lineHeight = 10.sp)

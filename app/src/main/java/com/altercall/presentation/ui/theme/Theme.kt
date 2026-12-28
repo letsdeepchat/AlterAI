@@ -49,34 +49,32 @@ private val scheme = darkColorScheme(
 private val base = Typography()
 
 /**
- * Callion's type scale (rebalanced in 1.4.0). Material's defaults are sized for tablets and sparse screens; on a phone
- * full of messages, call rows and cards they crowded everything (28 sp screen titles, 16 sp list text). Settings ›
- * Font size multiplies the scale below (see FontSizePreset and TextScale in :core): Standard (the default) draws it
- * as written, in Material 3 mobile proportions; Compact at 0.9×, Large at 1.2×.
+ * Callion's type scale, drawn as written at Settings › Font size › Standard (the default). FontSizePreset multiplies
+ * it once: Compact 0.9×, Large 1.2×. See AppTextScale.
  *
- *  - Screen titles (headlineMedium) 20 sp SemiBold; sub-screen and dialog titles (titleLarge) 18 sp.
- *  - List primary labels: contact name, rule and card titles (titleMedium) 15 sp SemiBold.
- *  - Message bubbles and body text (bodyLarge / bodyMedium) 15 / 14 sp, line height ≈1.4×.
- *  - Secondary text: previews, helper subtitles (bodySmall) 12.5 sp.
- *  - Section headers (labelMedium, upper case in SectionCard) 12 sp Medium; timestamps, badges, chips 11–12 sp.
+ *  - Headers: screen, sub-screen and dialog titles (headlineMedium, titleLarge) 18 sp SemiBold.
+ *  - Body: list primary labels (titleMedium, SemiBold), message bubbles, menu entries and the search field (bodyLarge)
+ *    15 sp; helper paragraphs, buttons and pills (bodyMedium, labelLarge, titleSmall) 14 sp.
+ *  - Captions: previews, call details, timestamps and badges (bodySmall, labelMedium, labelSmall) 12 sp. Nothing the
+ *    user has to read goes below that; only the letters under the dial-pad digits do.
  */
 private val typography = Typography(
-    displaySmall = base.displaySmall.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
-    headlineLarge = base.headlineLarge.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold),
-    headlineMedium = base.headlineMedium.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
-    headlineSmall = base.headlineSmall.copy(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
+    displaySmall = base.displaySmall.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
+    headlineLarge = base.headlineLarge.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+    headlineMedium = base.headlineMedium.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    headlineSmall = base.headlineSmall.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
     titleLarge = base.titleLarge.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = base.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp),
     titleSmall = base.titleSmall.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
     bodyLarge = base.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, letterSpacing = 0.15.sp),
     bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.5.sp, letterSpacing = 0.15.sp),
-    bodySmall = base.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp, letterSpacing = 0.2.sp),
+    bodySmall = base.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.5.sp, letterSpacing = 0.2.sp),
     labelLarge = base.labelLarge.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
     labelMedium = base.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp),
-    labelSmall = base.labelSmall.copy(fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.6.sp, fontWeight = FontWeight.Medium),
+    labelSmall = base.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium),
 )
 
-val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 17.sp)
+val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.5.sp)
 
 @Composable
 fun alterSwitchColors() = SwitchDefaults.colors(

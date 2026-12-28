@@ -64,7 +64,7 @@ data class AppSettings(
     val guardianAlerts: Boolean = true,
     /** Bigger text in Callion, strict call screening and guardian alerts, for a parent's phone. */
     val elderMode: Boolean = false,
-    /** Settings › Font size (1.4.0): Compact (the default), Standard or Large, on top of the phone's own font size. */
+    /** Settings › Font size: Compact, Standard (the default) or Large, on top of the phone's own font size. */
     val fontSize: com.altercall.domain.FontSizePreset = com.altercall.domain.FontSizePreset.DEFAULT,
     /** What the AI receptionist does with confident delivery, appointment, sales and scam callers. */
     val receptionist: com.altercall.ai.receptionist.ReceptionistRules = com.altercall.ai.receptionist.ReceptionistRules.DEFAULT,
@@ -149,7 +149,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setDisclosureAccepted(v: Boolean) = store.edit { it[DISCLOSURE] = v }
     suspend fun setVoice(id: String) = store.edit { it[VOICE] = id }
     suspend fun setSpeechRate(v: Float) = store.edit { it[RATE] = com.altercall.ai.tts.VoiceCatalog.clampSpeed(v) }
-    suspend fun clear() = store.edit { it.clear() }
+    /** Wipes every setting. The font size version stays, so the next start doesn't take the empty store for an old one. */
+    suspend fun clear() = store.edit { it.clear(); it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION }
 
     suspend fun setShowSpamId(v: Boolean) = store.edit { it[SHOW_SPAM_ID] = v }
     suspend fun setAssistedDialing(v: Boolean) = store.edit { it[ASSISTED] = v }
@@ -175,18 +176,29 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     }
 
     /** Saved at once; every screen rescales without a restart (AppTextScale reads [settings]). */
-    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit { it[FONT_SIZE] = v.name }
+    suspend fun setFontSize(v: com.altercall.domain.FontSizePreset) = store.edit {
+        it[FONT_SIZE] = v.name
+        it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION
+        // The user has chosen for themselves, so switching elder mode off later leaves this size alone.
+        it.remove(FontSizeSchema.ELDER_PREV_SIZE)
+    }
 
     /**
      * Elder mode in ONE edit. On: remembers the current screening sensitivity and switches, moves Balanced up to Strict
      * (Contacts only is already tighter, so it stays), turns call screening and guardian alerts on. Off: puts the
      * sensitivity and the screening switches back, unless the user changed them while elder mode was on.
+     *
+     * It also switches the font size to Large, and back to the earlier size afterwards. It never scales text itself, so
+     * Settings › Font size always shows the size in use and picking another one there works in elder mode too.
      */
     suspend fun setElderMode(v: Boolean) = store.edit {
         if (v == (it[ELDER] ?: false)) return@edit
         it[ELDER] = v
         val current = it[SENSITIVITY] ?: Sensitivity.BALANCED.name
         if (v) {
+            it[FontSizeSchema.ELDER_PREV_SIZE] = com.altercall.domain.FontSizePreset.fromName(it[FONT_SIZE]).name
+            it[FONT_SIZE] = com.altercall.domain.FontSizePreset.LARGE.name
+            it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION
             it[ELDER_PREV_SENSITIVITY] = current
             if (current == Sensitivity.BALANCED.name) it[SENSITIVITY] = Sensitivity.STRICT.name
             it[GUARDIAN_ALERTS] = true
@@ -196,6 +208,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             it[AI_ENABLED] = true
             it[CALL_SCREENING] = true
         } else {
+            it[FontSizeSchema.ELDER_PREV_SIZE]?.let { size -> it[FONT_SIZE] = size }
+            it.remove(FontSizeSchema.ELDER_PREV_SIZE)
             val prev = it[ELDER_PREV_SENSITIVITY]
             val untouched = current == Sensitivity.STRICT.name || current == prev
             if (prev != null && untouched) it[SENSITIVITY] = prev
@@ -252,8 +266,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
         val ELDER = booleanPreferencesKey("elder_mode")
-        /** Settings › Font size, on the 1.4.3 tiers. Older keys are removed once by [FontSizeReset]. */
-        val FONT_SIZE = stringPreferencesKey(FontSizeReset.CURRENT_KEY)
+        /** Settings › Font size. Versioned by [FontSizeSchema], which resets sizes saved by older versions once. */
+        val FONT_SIZE = FontSizeSchema.SIZE_KEY
         val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
         val ELDER_PREV_AI = booleanPreferencesKey("elder_prev_ai")
         val ELDER_PREV_SCREENING = booleanPreferencesKey("elder_prev_screening")

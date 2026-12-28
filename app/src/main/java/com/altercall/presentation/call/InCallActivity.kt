@@ -65,10 +65,10 @@ class InCallActivity : ComponentActivity() {
             }
         }
         setContent {
-            // Settings › Font size and elder mode apply to the call screen too.
-            val text by androidx.compose.runtime.remember { settings.settings.map { it.fontSize to it.elderMode } }
-                .collectAsStateWithLifecycle(com.altercall.domain.FontSizePreset.DEFAULT to false)
-            AlterTheme { com.altercall.presentation.ui.components.AppTextScale(text.first, text.second) {
+            // Settings › Font size applies to the call screen too.
+            val fontSize by androidx.compose.runtime.remember { settings.settings.map { it.fontSize } }
+                .collectAsStateWithLifecycle(com.altercall.domain.FontSizePreset.DEFAULT)
+            AlterTheme { com.altercall.presentation.ui.components.AppTextScale(fontSize) {
                 SecureScreen() // live transcript must never appear in screenshots / recents
                 val state by vm.state.collectAsStateWithLifecycle()
                 InCallScreen(

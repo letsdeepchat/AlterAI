@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +58,7 @@ import com.altercall.presentation.ui.model.SettingsRow
 import com.altercall.presentation.ui.model.settingsRows
 import com.altercall.presentation.ui.theme.AlterColors
 import androidx.compose.foundation.layout.FlowRow
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /** Back arrow + title (+ optional trailing actions) used by every pushed screen. */
 @Composable
@@ -118,7 +118,7 @@ fun SettingsScreen(page: SettingsPage, state: CallSettingsUi, actions: SettingsA
         }
     }
     choice?.let { c ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { choice = null },
             title = { Text(c.title) },
             text = {
@@ -140,7 +140,7 @@ fun SettingsScreen(page: SettingsPage, state: CallSettingsUi, actions: SettingsA
         )
     }
     confirm?.let { a ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(a.title + "?") },
             text = { Text(a.summary.orEmpty() + ". This can't be undone.") },
