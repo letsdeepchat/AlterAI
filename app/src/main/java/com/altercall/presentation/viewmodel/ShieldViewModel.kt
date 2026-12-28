@@ -7,6 +7,8 @@ import com.altercall.ai.OfflineReadiness
 import com.altercall.ai.ReadinessReport
 import com.altercall.data.prefs.SettingsRepository
 import com.altercall.data.repository.CallLogRepository
+import com.altercall.data.repository.FamilyMember
+import com.altercall.data.repository.FamilyRepository
 import com.altercall.data.repository.SmsRepository
 import com.altercall.ai.tts.NeuralTtsEngine
 import com.altercall.domain.Sensitivity
@@ -21,6 +23,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -35,6 +39,7 @@ class ShieldViewModel @Inject constructor(
     neural: NeuralTtsEngine,
     private val voicePack: com.altercall.ai.tts.VoicePack,
     sms: SmsRepository,
+    family: FamilyRepository,
 ) : ViewModel() {
 
     private data class Roles(
@@ -55,6 +60,7 @@ class ShieldViewModel @Inject constructor(
         calls.blockedSince(startOfDay), calls.screenedSince(startOfDay), calls.totalSince(startOfDay), sms.observeSpamSince(startOfDay),
         sms.observeReportCount(),
     ) { b, s, t, x, r -> listOf(b, s, t, x, r) }
+    private val familyCount = family.observeAll().map<List<FamilyMember>, Int?> { it.size }.onStart { emit(null) }
 
     /** Static checks (TTS voice, STT, LiteRT, DB) + the live neural-engine status. */
     private val packNote = MutableStateFlow<String?>(null)
@@ -63,7 +69,7 @@ class ShieldViewModel @Inject constructor(
         rd.copy(neural = nu.check, neuralDetail = nu.title + " · " + nu.detail)
     }
 
-    val state: StateFlow<ShieldUiState> = combine(settings.settings, rolesState, permsState, readinessLive, counts) { st, r, p, rd, c ->
+    val state: StateFlow<ShieldUiState> = combine(settings.settings, combine(rolesState, permsState, ::Pair), familyCount, readinessLive, counts) { st, (r, p), fam, rd, c ->
         ShieldUiState(
             aiEnabled = st.aiEnabled, screeningOn = st.screeningOn, screeningRoleHeld = r.screening, dialerRoleHeld = r.dialer,
             screeningRoleAvailable = r.screeningAvail, dialerRoleAvailable = r.dialerAvail,
@@ -71,7 +77,7 @@ class ShieldViewModel @Inject constructor(
             blockedToday = c[0], screenedToday = c[1], totalToday = c[2],
             micGranted = p.mic, contactsGranted = p.contacts,
             smsRoleHeld = r.sms, smsRoleAvailable = r.smsAvail, spamTextsToday = c[3],
-            otpGuard = st.otpGuard, reportsMade = c[4],
+            otpGuard = st.otpGuard, reportsMade = c[4], familyCount = fam, callerAudioBlocked = st.callerAudioBlocked,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShieldUiState())
 

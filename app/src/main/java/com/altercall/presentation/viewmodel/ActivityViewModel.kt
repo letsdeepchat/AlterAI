@@ -1,6 +1,7 @@
 package com.altercall.presentation.viewmodel
 
 import com.altercall.telecom.CallLabels
+import android.content.Context
 import android.media.AudioAttributes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ import com.altercall.ai.guard.RiskExplainer
 import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.RuleType
+import com.altercall.domain.Sensitivity
 import com.altercall.domain.Speaker
 import com.altercall.presentation.ui.model.ActivityFilterUi
 import com.altercall.presentation.ui.model.ActivityUiState
@@ -30,10 +32,13 @@ import com.altercall.presentation.ui.model.CallItemUi
 import com.altercall.presentation.ui.model.DialerSearchUi
 import com.altercall.presentation.ui.model.SearchScope
 import com.altercall.presentation.ui.model.TurnUi
+import com.altercall.presentation.ui.model.VoiceNoteUi
 import com.altercall.presentation.ui.model.matchesCallFilter
 import com.altercall.presentation.ui.model.searchDialer
 import com.altercall.search.SearchIndex
+import com.altercall.ai.voicenote.VoiceNotePlayer
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import com.altercall.ai.copilot.CallCopilot
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +76,10 @@ class ActivityViewModel @Inject constructor(
     private val sms: SmsRepository,
     vault: com.altercall.data.repository.VaultRepository,
     contactSearch: ContactSearch,
+    @ApplicationContext context: Context,
 ) : ViewModel() {
+
+    private val player = VoiceNotePlayer(context, viewModelScope)
 
     private val filter = MutableStateFlow(ActivityFilterUi.ALL)
     private val expanded = MutableStateFlow<Long?>(null)
@@ -87,8 +95,9 @@ class ActivityViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     /** Calls with the secret vault's private contacts are shown only inside the vault (1.4.0). Built off the main thread. */
-    private val all: SharedFlow<List<CallItemUi>> = combine(calls.observeAll(), vault.privateNumbers()) { list, private ->
-        list.filterNot { private.hides(it.e164) }.map { it.toUi() }
+    private val all: SharedFlow<List<CallItemUi>> = combine(calls.observeAll(), vault.privateNumbers(), calls.observeVoiceNotes()) { list, private, notes ->
+        val byCall = notes.associateBy { it.callId }
+        list.filterNot { private.hides(it.e164) }.map { r -> r.toUi(byCall[r.id]?.let { VoiceNoteUi(it.durationMs, isNew = it.heardAt == null) }) }
     }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     private val items = combine(all, filter) { list, f -> list.filter { matchesCallFilter(it, f) } }.flowOn(Dispatchers.Default)
@@ -104,9 +113,9 @@ class ActivityViewModel @Inject constructor(
         .map { turns -> turns.map { TurnUi(it.speaker, it.text, at(it.atMs).format(TIME), it.intent) } }
 
     val state: StateFlow<ActivityUiState> = combine(
-        combine(filter, playing) { f, p -> f to p }, combine(items, all) { i, a -> i to a }, expanded, transcript,
+        combine(filter, playing, player.state) { f, p, v -> Triple(f, p, player.toUi(v)) }, combine(items, all) { i, a -> i to a }, expanded, transcript,
         combine(settings.settings, unlocked) { s, u -> (s.biometricLock && !u) to s.showSpamId },
-    ) { (f, p), (i, a), e, t, (locked, showSpam) ->
+    ) { (f, p, voice), (i, a), e, t, (locked, showSpam) ->
         val open = e?.let { id -> a.firstOrNull { it.id == id } }
         val risk = open?.takeIf { it.direction != CallDirection.OUTGOING }?.let { c ->
             // A locked vault hides the transcript, so the risk then explains only what's on the row.
@@ -127,6 +136,7 @@ class ActivityViewModel @Inject constructor(
         ActivityUiState(
             filter = f, items = i, expandedId = e, transcript = if (locked) emptyList() else t, vaultLocked = locked,
             playingId = p, showSpamId = showSpam, risk = risk, copilot = copilot,
+            voicePlayback = voice, newVoiceNotes = a.count { it.voiceNote?.isNew == true },
             missedCount = a.count { it.outcome == CallOutcome.MISSED && it.direction != CallDirection.OUTGOING && isToday(it.startedAt) },
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityUiState())
@@ -141,7 +151,8 @@ class ActivityViewModel @Inject constructor(
     fun open(id: Long) { filter.value = ActivityFilterUi.ALL; endSearch(); expanded.value = id }
     fun markUnlocked() { unlocked.value = true }
     fun allow(item: CallItemUi) = item.number?.let { n ->
-        viewModelScope.launch { rules.remove(RuleType.BLOCK, n); rules.add(RuleType.ALLOW, n, "Allowed from call history"); _events.send("$n will always ring") }
+        viewModelScope.launch { rules.remove(RuleType.BLOCK, n); rules.add(RuleType.ALLOW, n, "Allowed from call history"); _events.send(
+            if (settings.current().sensitivity == Sensitivity.BALANCED) "$n will always ring" else "$n will ring directly when screening is on Balanced") }
     }
     /** Logged only on this phone, so Shield can show how many scams were reported. */
     fun logReport(target: ReportTarget, item: CallItemUi) = item.number?.let { n ->
@@ -151,18 +162,29 @@ class ActivityViewModel @Inject constructor(
         viewModelScope.launch { rules.remove(RuleType.ALLOW, n); rules.add(RuleType.BLOCK, n, "Blocked from call history"); _events.send("$n is blocked for calls and texts") }
     }
 
+    // ── Voice notes: play what the caller recorded ──────────────────────
+    fun toggleVoiceNote(item: CallItemUi) {
+        // The lock that hides what callers said in transcripts covers their voice too.
+        if (state.value.vaultLocked) { viewModelScope.launch { _events.send("Unlock first: tap the call, then Unlock") }; return }
+        stopPlayback()
+        player.toggle(item.id, load = {
+            calls.voiceNoteAudio(item.id)?.also { calls.markVoiceNoteHeard(item.id) }
+        }, onMissing = { viewModelScope.launch { _events.send("This voice note isn't on this phone any more") } })
+    }
+    fun seekVoiceNote(item: CallItemUi, positionMs: Long) = player.seek(item.id, positionMs)
+
     // ── Recordings: replay a screened conversation from its transcript ──────────────────────
     private var playJob: Job? = null
     private var playOut: VoiceOutput? = null
 
     /**
-     * Android doesn't let Callion record call audio, so a "recording" is replayed from the saved
+     * Only a voice note is ever recorded, so the rest of a screened conversation is replayed from its saved
      * transcript: the AI's lines in the screening voice, the caller's in a contrasting voice. The same
      * HybridVoiceOutput path as Rules › Preview (USAGE_ASSISTANT, with its system-voice fallback).
      */
     fun togglePlay(item: CallItemUi) {
         if (playing.value == item.id) { stopPlayback(); return }
-        stopPlayback()
+        stopPlayback(); player.pause()
         if (state.value.vaultLocked) { viewModelScope.launch { _events.send("Unlock the transcript first: tap the call, then Unlock") }; return }
         playJob = viewModelScope.launch {
             val turns = runCatching { calls.transcript(item.id) }.getOrDefault(emptyList()).filter { it.speaker != Speaker.SYSTEM && it.text.isNotBlank() }
@@ -190,13 +212,13 @@ class ActivityViewModel @Inject constructor(
         playOut?.stop(); playJob?.cancel(); playJob = null; playing.value = null
     }
 
-    override fun onCleared() { playOut?.stop(); super.onCleared() }
+    override fun onCleared() { playOut?.stop(); player.stop(); super.onCleared() }
 
     private fun contrastingVoice(ai: VoiceStyle): VoiceStyle =
         VoiceCatalog.SELECTABLE.firstOrNull { it.family == ai.family && it.male != ai.male && it.accent == ai.accent }
             ?: VoiceCatalog.SELECTABLE.firstOrNull { it.male != ai.male } ?: ai
 
-    private fun CallRecordEntity.toUi() = CallItemUi(
+    private fun CallRecordEntity.toUi(voiceNote: VoiceNoteUi?) = CallItemUi(
         id = id,
         title = displayName ?: networkName ?: callerStatedName?.let { "$it (unverified)" } ?: e164 ?: "Hidden number",
         number = e164,
@@ -211,6 +233,7 @@ class ActivityViewModel @Inject constructor(
         shortTime = MessagesViewModel.timeLabel(startedAt),
         startedAt = startedAt,
         note = note,
+        voiceNote = voiceNote,
     )
 
     companion object {

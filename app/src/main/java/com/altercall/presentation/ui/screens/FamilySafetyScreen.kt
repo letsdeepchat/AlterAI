@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Elderly
 import androidx.compose.material.icons.filled.FamilyRestroom
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.altercall.R
 import com.altercall.ai.guard.GuardianAlerts
+import com.altercall.domain.Sensitivity
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
@@ -63,9 +65,12 @@ class FamilyActions(
     val onTest: () -> Unit = {},
     val onOwnerName: (String) -> Unit = {},
     val onSetSmsApp: () -> Unit = {},
+    /** Who rings straight through in Strict: opens the same picker, or removes one person. */
+    val onPickFamily: () -> Unit = {},
+    val onRemoveFamily: (GuardianUi) -> Unit = {},
 )
 
-/** Shield › Family safety: elder mode and family guardians over SMS. Everything works without an account or server. */
+/** Shield › Family safety: who rings through in Strict, elder mode and family guardians over SMS. Everything works without an account or server. */
 @Composable
 fun FamilySafetyScreen(
     state: FamilyUiState,
@@ -76,6 +81,7 @@ fun FamilySafetyScreen(
     Column(Modifier.fillMaxSize().padding(contentPadding)) {
         SubScreenTopBar("Family safety", actions.onBack, subtitle = "Works over SMS. No account, no server")
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "family") { FamilyCard(state, actions) }
             item(key = "elder") {
                 SectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -86,7 +92,7 @@ fun FamilySafetyScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Bullet("Bigger text all through Callion")
-                    Bullet("Strict screening: unknown callers talk to the AI assistant first")
+                    Bullet("Saved contacts ring. Everyone else talks to the AI assistant first")
                     Bullet("Scam Guard texts the family guardians below")
                     Text("For a parent's phone. Turning it off puts screening back the way it was.",
                         style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted, modifier = Modifier.padding(top = 4.dp))
@@ -104,21 +110,7 @@ fun FamilySafetyScreen(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    state.guardians.forEach { g ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(AlterColors.Emerald.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                Text(g.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#", color = AlterColors.Emerald, fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(g.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(g.number, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
-                            }
-                            IconButton(onClick = { actions.onRemove(g) }) {
-                                Icon(Icons.Filled.Close, stringResource(R.string.family_remove_guardian, g.name), tint = AlterColors.TextMuted)
-                            }
-                        }
-                    }
+                    state.guardians.forEach { g -> PersonRow(g, AlterColors.Emerald) { actions.onRemove(g) } }
                     if (state.guardians.size < GuardianAlerts.MAX_GUARDIANS) {
                         OutlinedButton(onClick = actions.onPick, modifier = Modifier.padding(top = 4.dp)) {
                             Icon(Icons.Filled.PersonAdd, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -164,6 +156,47 @@ fun FamilySafetyScreen(
         confirmButton = { TextButton(onClick = { confirmTest = false; actions.onTest() }) { Text("Send") } },
         dismissButton = { TextButton(onClick = { confirmTest = false }) { Text("Cancel") } },
     )
+}
+
+/** The people whose calls ring straight through in Strict (1.5.0). Everyone else, saved contacts too, talks to the AI there. */
+@Composable
+private fun FamilyCard(state: FamilyUiState, actions: FamilyActions) {
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Filled.Favorite, AlterColors.Crimson)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.family_card_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.family_card_body), style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        state.family.forEach { g -> PersonRow(g, AlterColors.Crimson) { actions.onRemoveFamily(g) } }
+        if (state.guardians.isNotEmpty()) Text(stringResource(R.string.family_card_guardians), style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
+        if (state.sensitivity == Sensitivity.STRICT && state.family.isEmpty() && state.guardians.isEmpty())
+            Text(stringResource(R.string.family_card_empty_strict), style = MaterialTheme.typography.bodySmall, color = AlterColors.Amber)
+        OutlinedButton(onClick = actions.onPickFamily, modifier = Modifier.padding(top = 4.dp)) {
+            Icon(Icons.Filled.PersonAdd, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (state.family.isEmpty()) R.string.family_add_family else R.string.family_add_more_family))
+        }
+    }
+}
+
+@Composable
+private fun PersonRow(g: GuardianUi, tint: androidx.compose.ui.graphics.Color, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(tint.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Text(g.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#", color = tint, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(g.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(g.number, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+        }
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Filled.Close, stringResource(R.string.family_remove_guardian, g.name), tint = AlterColors.TextMuted)
+        }
+    }
 }
 
 @Composable

@@ -25,6 +25,8 @@ data class VaultCallUi(
     val durationLabel: String?,
     /** What the AI or the user wrote about the call, if anything. */
     val summary: String?,
+    /** The recording this caller left with the AI (1.5.0). Private callers' voice notes play only here. */
+    val voiceNote: VoiceNoteUi? = null,
 )
 
 data class VaultThreadUi(val key: String, val title: String, val snippet: String, val timeLabel: String, val unread: Int)
@@ -54,6 +56,8 @@ data class SecretVaultUi(
     val launchable: List<VaultAppUi>? = null,
     /** Matches from Contacts while adding a private contact. */
     val suggestions: List<ContactSuggestionUi> = emptyList(),
+    /** The voice note being played or paused. */
+    val voicePlayback: VoicePlaybackUi? = null,
 )
 
 /** Vault tab › Secret vault card: whether a dialer code is set, and the vault's status in plain words. */

@@ -64,11 +64,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.altercall.R
 import com.altercall.ai.guard.GuardianAlerts
+import com.altercall.ai.guard.GuardianPicker
 import com.altercall.ai.guard.PickableContact
 import com.altercall.ai.guard.PickableNumber
 import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.model.ContactsAccess
 import com.altercall.presentation.ui.model.GuardianPickerUi
+import com.altercall.presentation.ui.model.PickKind
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.AppAlertDialog
 
@@ -83,36 +85,59 @@ class GuardianPickerActions(
     val onManual: (name: String, number: String) -> Unit = { _, _ -> },
 )
 
+/** The picker's wording for each list it can fill. */
+private class PickerTexts(
+    val title: Int, val add: Int, val addNone: Int, val full: Int, val notUsable: Int, val accessTitle: Int, val accessBody: Int,
+    val rationaleBody: Int, val manualTitle: Int, val manualInvalid: Int, val manualHint: Int, val usable: (String) -> Boolean,
+)
+
+private fun texts(kind: PickKind) = when (kind) {
+    PickKind.GUARDIAN -> PickerTexts(
+        R.string.guardian_picker_title, R.plurals.guardian_picker_add, R.string.guardian_picker_add_none, R.plurals.guardian_picker_full,
+        R.string.guardian_picker_not_mobile, R.string.guardian_picker_access_title, R.string.guardian_picker_access_body,
+        R.string.guardian_picker_rationale_body, R.string.guardian_manual_title, R.string.guardian_manual_invalid,
+        R.string.guardian_manual_hint, GuardianAlerts::validNumber,
+    )
+    PickKind.FAMILY -> PickerTexts(
+        R.string.family_picker_title, R.plurals.family_picker_add, R.string.guardian_picker_add_none, R.plurals.family_picker_full,
+        R.string.family_picker_not_number, R.string.family_picker_access_title, R.string.family_picker_access_body,
+        R.string.family_picker_rationale_body, R.string.family_manual_title, R.string.family_manual_invalid,
+        R.string.family_manual_hint, GuardianPicker::canCall,
+    )
+}
+
 /**
- * Shield › Family safety › Choose guardians (1.4.0). Tick any number of contacts (one row per number, with its type),
+ * Shield › Family safety › Choose guardians (1.4.0) or Choose family (1.5.0). Tick any number of contacts (one row per number, with its type),
  * see them as removable chips, and add them all at once from the bar at the bottom. Typing a number in stays available
  * as a small secondary option, and is the fallback when contacts access is off.
  */
 @Composable
 fun GuardianPickerScreen(state: GuardianPickerUi, actions: GuardianPickerActions, contentPadding: PaddingValues = PaddingValues()) {
     var manual by remember { mutableStateOf(false) }
+    val texts = remember(state.kind) { texts(state.kind) }
     Column(Modifier.fillMaxSize().padding(contentPadding).imePadding()) {
         val subtitle = when {
             state.selected.isNotEmpty() -> pluralStringResource(R.plurals.guardian_picker_selected, state.selected.size, state.selected.size)
             else -> pluralStringResource(R.plurals.guardian_picker_room, state.remaining, state.remaining)
         }
-        SubScreenTopBar(stringResource(R.string.guardian_picker_title), actions.onBack, subtitle = subtitle)
+        SubScreenTopBar(stringResource(texts.title), actions.onBack, subtitle = subtitle)
         when (state.access) {
             ContactsAccess.UNKNOWN -> Spacer(Modifier.weight(1f))
-            ContactsAccess.GRANTED -> PickerList(state, actions, onManual = { manual = true }, modifier = Modifier.weight(1f))
+            ContactsAccess.GRANTED -> PickerList(state, texts, actions, onManual = { manual = true }, modifier = Modifier.weight(1f))
             ContactsAccess.ASK, ContactsAccess.RATIONALE, ContactsAccess.BLOCKED ->
-                AccessCard(state.access, actions, onManual = { manual = true }, modifier = Modifier.weight(1f))
+                AccessCard(state.access, texts, actions, onManual = { manual = true }, modifier = Modifier.weight(1f))
         }
-        if (state.access == ContactsAccess.GRANTED) AddBar(state, actions.onAdd)
+        if (state.access == ContactsAccess.GRANTED) AddBar(state, texts, actions.onAdd)
     }
-    if (manual) ManualGuardianDialog(
+    if (manual) ManualDialog(
+        texts,
         onAdd = { name, number -> manual = false; actions.onManual(name, number) },
         onDismiss = { manual = false },
     )
 }
 
 @Composable
-private fun PickerList(state: GuardianPickerUi, actions: GuardianPickerActions, onManual: () -> Unit, modifier: Modifier) {
+private fun PickerList(state: GuardianPickerUi, texts: PickerTexts, actions: GuardianPickerActions, onManual: () -> Unit, modifier: Modifier) {
     Column(modifier) {
         OutlinedTextField(
             state.query, actions.onQuery,
@@ -174,7 +199,7 @@ private fun PickerList(state: GuardianPickerUi, actions: GuardianPickerActions, 
             else -> {
                 val keys = state.selectedKeys
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
-                    items(state.contacts, key = { it.contactId }) { c -> ContactRows(c, keys, state.full, actions.onToggle) }
+                    items(state.contacts, key = { it.contactId }) { c -> ContactRows(c, keys, state.full, texts.notUsable, actions.onToggle) }
                 }
             }
         }
@@ -186,9 +211,9 @@ private fun PickerList(state: GuardianPickerUi, actions: GuardianPickerActions, 
  * number (with its type: Mobile, Work…) is its own checkbox row.
  */
 @Composable
-private fun ContactRows(c: PickableContact, selected: Set<String>, full: Boolean, onToggle: (String) -> Unit) {
+private fun ContactRows(c: PickableContact, selected: Set<String>, full: Boolean, notUsable: Int, onToggle: (String) -> Unit) {
     if (c.numbers.size == 1) {
-        NumberRow(c, c.numbers.single(), selected, full, onToggle, showAvatar = true)
+        NumberRow(c, c.numbers.single(), selected, full, notUsable, onToggle, showAvatar = true)
         return
     }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -196,11 +221,13 @@ private fun ContactRows(c: PickableContact, selected: Set<String>, full: Boolean
         Spacer(Modifier.width(12.dp))
         Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    c.numbers.forEach { n -> NumberRow(c, n, selected, full, onToggle, showAvatar = false) }
+    c.numbers.forEach { n -> NumberRow(c, n, selected, full, notUsable, onToggle, showAvatar = false) }
 }
 
 @Composable
-private fun NumberRow(c: PickableContact, n: PickableNumber, selected: Set<String>, full: Boolean, onToggle: (String) -> Unit, showAvatar: Boolean) {
+private fun NumberRow(
+    c: PickableContact, n: PickableNumber, selected: Set<String>, full: Boolean, notUsable: Int, onToggle: (String) -> Unit, showAvatar: Boolean,
+) {
     val checked = n.key in selected
     val enabled = n.selectable && (checked || !full)
     Row(
@@ -223,7 +250,7 @@ private fun NumberRow(c: PickableContact, n: PickableNumber, selected: Set<Strin
             }
             when {
                 n.alreadyAdded -> Text(stringResource(R.string.guardian_picker_already), style = MaterialTheme.typography.labelMedium, color = AlterColors.Emerald)
-                !n.valid -> Text(stringResource(R.string.guardian_picker_not_mobile), style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted)
+                !n.valid -> Text(stringResource(notUsable), style = MaterialTheme.typography.labelMedium, color = AlterColors.TextMuted)
             }
         }
         // Decorative: the row is the toggle, so TalkBack reads one control.
@@ -238,11 +265,11 @@ private fun NumberRow(c: PickableContact, n: PickableNumber, selected: Set<Strin
 
 /** The sticky bar: "Add 4 guardians", or why nothing more can be ticked. */
 @Composable
-private fun AddBar(state: GuardianPickerUi, onAdd: () -> Unit) {
+private fun AddBar(state: GuardianPickerUi, texts: PickerTexts, onAdd: () -> Unit) {
     Surface(color = AlterColors.Card, tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (state.full && state.selected.isNotEmpty()) Text(
-                pluralStringResource(R.plurals.guardian_picker_full, GuardianAlerts.MAX_GUARDIANS, GuardianAlerts.MAX_GUARDIANS), style = MaterialTheme.typography.bodySmall,
+                pluralStringResource(texts.full, state.max, state.max), style = MaterialTheme.typography.bodySmall,
                 color = AlterColors.Amber, modifier = Modifier.padding(bottom = 8.dp),
             )
             val n = state.selected.size
@@ -252,7 +279,7 @@ private fun AddBar(state: GuardianPickerUi, onAdd: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = AlterColors.Emerald, contentColor = AlterColors.Background),
             ) {
                 if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), color = AlterColors.Background, strokeWidth = 2.dp)
-                else Text(if (n == 0) stringResource(R.string.guardian_picker_add_none) else pluralStringResource(R.plurals.guardian_picker_add, n, n),
+                else Text(if (n == 0) stringResource(texts.addNone) else pluralStringResource(texts.add, n, n),
                     style = MaterialTheme.typography.labelLarge)
             }
         }
@@ -261,11 +288,11 @@ private fun AddBar(state: GuardianPickerUi, onAdd: () -> Unit) {
 
 /** No contacts access yet, denied once, or blocked: say why, offer the next step, and keep typing a number available. */
 @Composable
-private fun AccessCard(access: ContactsAccess, actions: GuardianPickerActions, onManual: () -> Unit, modifier: Modifier) {
+private fun AccessCard(access: ContactsAccess, texts: PickerTexts, actions: GuardianPickerActions, onManual: () -> Unit, modifier: Modifier) {
     val (title, body) = when (access) {
-        ContactsAccess.RATIONALE -> R.string.guardian_picker_rationale_title to R.string.guardian_picker_rationale_body
+        ContactsAccess.RATIONALE -> R.string.guardian_picker_rationale_title to texts.rationaleBody
         ContactsAccess.BLOCKED -> R.string.guardian_picker_blocked_title to R.string.guardian_picker_blocked_body
-        else -> R.string.guardian_picker_access_title to R.string.guardian_picker_access_body
+        else -> texts.accessTitle to texts.accessBody
     }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
         val shape = RoundedCornerShape(20.dp)
@@ -282,7 +309,7 @@ private fun AccessCard(access: ContactsAccess, actions: GuardianPickerActions, o
             Text(stringResource(body), style = MaterialTheme.typography.bodyMedium, color = AlterColors.TextSecondary, textAlign = TextAlign.Center)
             if (access == ContactsAccess.RATIONALE) {
                 Spacer(Modifier.height(6.dp))
-                Text(stringResource(R.string.guardian_picker_access_body), style = MaterialTheme.typography.bodySmall,
+                Text(stringResource(texts.accessBody), style = MaterialTheme.typography.bodySmall,
                     color = AlterColors.TextMuted, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(18.dp))
@@ -310,13 +337,16 @@ private fun CenteredNote(modifier: Modifier, content: @Composable () -> Unit) {
 
 /** "Add number manually": a compact Name + Phone number form, the secondary way in. */
 @Composable
-fun ManualGuardianDialog(onAdd: (String, String) -> Unit, onDismiss: () -> Unit) {
+fun ManualGuardianDialog(onAdd: (String, String) -> Unit, onDismiss: () -> Unit) = ManualDialog(texts(PickKind.GUARDIAN), onAdd, onDismiss)
+
+@Composable
+private fun ManualDialog(texts: PickerTexts, onAdd: (String, String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var number by remember { mutableStateOf("") }
-    val valid = GuardianAlerts.validNumber(number)
+    val valid = texts.usable(number)
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.guardian_manual_title)) },
+        title = { Text(stringResource(texts.manualTitle)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it.take(30) }, label = { Text(stringResource(R.string.guardian_manual_name)) },
@@ -325,9 +355,9 @@ fun ManualGuardianDialog(onAdd: (String, String) -> Unit, onDismiss: () -> Unit)
                     number, { number = it.take(20) }, label = { Text(stringResource(R.string.guardian_manual_number)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
                     isError = number.isNotBlank() && !valid,
-                    supportingText = { if (number.isNotBlank() && !valid) Text(stringResource(R.string.guardian_manual_invalid)) },
+                    supportingText = { if (number.isNotBlank() && !valid) Text(stringResource(texts.manualInvalid)) },
                 )
-                Text(stringResource(R.string.guardian_manual_hint), style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
+                Text(stringResource(texts.manualHint), style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
             }
         },
         confirmButton = {

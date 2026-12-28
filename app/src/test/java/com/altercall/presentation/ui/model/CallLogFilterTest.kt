@@ -33,5 +33,5 @@ class CallLogFilterTest {
         assertThat(ids(ActivityFilterUi.NON_SPAM)).containsExactlyElementsIn(log.map { it.id } - ids(ActivityFilterUi.SPAM).toSet())
     }
     @Test fun `recordings are the AI-screened calls`() { assertThat(ids(ActivityFilterUi.RECORDINGS)).containsExactly(5L, 6L) }
-    @Test fun `filters appear in the requested order`() { assertThat(ActivityFilterUi.entries.map { it.label }) .containsExactly("All", "Missed", "Contacts", "Non-spam", "Spam", "Recordings").inOrder() }
+    @Test fun `filters appear in the requested order`() { assertThat(ActivityFilterUi.entries.map { it.label }) .containsExactly("All", "Missed", "Voice notes", "Contacts", "Non-spam", "Spam", "Recordings").inOrder() }
 }

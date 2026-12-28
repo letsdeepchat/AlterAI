@@ -6,6 +6,8 @@ import com.altercall.presentation.ui.model.InCallPhase
 import com.altercall.presentation.ui.model.InCallUiState
 import com.altercall.presentation.ui.model.OtherCallUi
 import com.altercall.presentation.ui.model.ConferenceMemberUi
+import com.altercall.presentation.ui.model.NoteSaveUi
+import com.altercall.presentation.ui.model.RecentNotesUi
 import com.altercall.presentation.ui.model.SimOptionUi
 import com.altercall.telecom.AudioRoute
 import com.altercall.telecom.CallManager
@@ -13,12 +15,17 @@ import com.altercall.telecom.CallUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -64,7 +71,7 @@ class InCallViewModel @Inject constructor(
             bluetoothAvailable = c.audio.bluetoothAvailable, bluetoothOn = c.audio.current == AudioRoute.BLUETOOTH,
             bluetoothName = c.audio.bluetoothName, known = c.known,
             predicted = c.predicted?.takeIf { !c.known }, predictedWhy = c.predictedWhy?.takeIf { !c.known },
-            note = c.note,
+            note = c.note, noteKey = c.noteKey, noteSave = NoteSaveUi.valueOf(c.noteSave.name),
         ).let { ui -> if (c.audio.reported) ui.copy(speaker = c.audio.current == AudioRoute.SPEAKER) else ui }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), InCallUiState())
 
@@ -95,7 +102,25 @@ class InCallViewModel @Inject constructor(
     fun endParticipant(key: Long) = calls.endParticipant(key)
     fun selectSim(id: String) = calls.selectSim(id)
     fun bluetooth() = calls.toggleBluetooth()
-    fun saveNote(text: String) = calls.setNote(text)
+    fun saveNote(text: String) { calls.call.value?.let { calls.setNote(it.noteKey, text) } }
+
+    // ── ⋮ › Note: notes from earlier calls ──
+    /** The screen shows over the lock screen, so other people's notes stay hidden until the phone is unlocked. */
+    private val notesFor = MutableStateFlow(false to true) // panel open, phone locked
+    fun notesPanel(open: Boolean, phoneLocked: Boolean) { notesFor.value = open to phoneLocked }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val recentNotes: StateFlow<RecentNotesUi> = combine(
+        notesFor, calls.call.map { it?.number to it?.recordId }.distinctUntilChanged(),
+    ) { panel, call -> panel to call }.flatMapLatest { (panel, call) ->
+        val (open, locked) = panel
+        when {
+            !open -> flowOf(RecentNotesUi(loading = true)) // nothing is read until the note is opened
+            locked -> flowOf(RecentNotesUi(locked = true))
+            else -> actions.get().recentNotes(call.first, call.second).map { RecentNotesUi(it) }
+                .catch { emit(RecentNotesUi()) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), RecentNotesUi(loading = true))
 
     /** ⋮ › View contact / Add to contacts: the contact's id when the number is saved, else null (start a new one). */
     fun contactFor(number: String?, done: (Long?) -> Unit) = viewModelScope.launch {

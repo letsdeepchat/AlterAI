@@ -6,9 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -18,6 +20,7 @@ import com.altercall.presentation.ui.screens.InCallScreen
 import com.altercall.telecom.CallActionReceiver
 import com.altercall.telecom.CallCleanup
 import com.altercall.telecom.CallManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -71,6 +74,12 @@ class InCallActivity : ComponentActivity() {
             AlterTheme { com.altercall.presentation.ui.components.AppTextScale(fontSize) {
                 SecureScreen() // live transcript must never appear in screenshots / recents
                 val state by vm.state.collectAsStateWithLifecycle()
+                val recentNotes by vm.recentNotes.collectAsStateWithLifecycle()
+                // More › Note: Back closes the note first, and earlier notes load only while it is open.
+                val noteOpen = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+                val locked by phoneLocked.collectAsStateWithLifecycle()
+                BackHandler(enabled = noteOpen.value) { noteOpen.value = false }
+                LaunchedEffect(noteOpen.value, locked) { vm.notesPanel(noteOpen.value, locked) }
                 InCallScreen(
                     state = state,
                     onAnswer = vm::answer, onDecline = vm::decline, onHangUp = vm::hangUp, onTakeOver = vm::takeOver,
@@ -87,6 +96,8 @@ class InCallActivity : ComponentActivity() {
                     onContact = { openContact(state.number) },
                     onBlock = { vm.block(state.number) },
                     onNote = vm::saveNote,
+                    noteOpen = noteOpen, recentNotes = recentNotes,
+                    onUnlockNotes = { afterUnlock { } }, onOpenCall = ::openCall,
                     onSayForMe = { text, end -> vm.sayForMe(text, end) },
                 )
             } }
@@ -109,11 +120,34 @@ class InCallActivity : ComponentActivity() {
                 }
             }
             // This screen shows over the lock screen; contacts don't, so unlock first rather than open them unseen.
-            val km = getSystemService(KeyguardManager::class.java)
-            if (km?.isKeyguardLocked == true) km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() { open() }
-            }) else open()
+            afterUnlock { open() }
         }
+    }
+
+    /** ⋮ › Note › an earlier note › Open call: that call in Callion's history. The call going on isn't touched. */
+    private fun openCall(id: Long) = afterUnlock {
+        runCatching {
+            startActivity(Intent(this, com.altercall.presentation.MainActivity::class.java)
+                .setAction(com.altercall.presentation.MainActivity.ACTION_OPEN_CALL)
+                .putExtra(com.altercall.presentation.MainActivity.EXTRA_CALL_ID, id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+    }
+
+    private val phoneLocked = MutableStateFlow(true)
+    private fun isLocked() = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    /** Asks for the PIN or fingerprint if the phone is locked, then runs [then]. */
+    private fun afterUnlock(then: () -> Unit) {
+        if (!isLocked()) { phoneLocked.value = false; then(); return }
+        getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() { phoneLocked.value = false; then() }
+        })
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        phoneLocked.value = isLocked()
     }
 
     /**
@@ -122,6 +156,7 @@ class InCallActivity : ComponentActivity() {
      */
     override fun onResume() {
         super.onResume()
+        phoneLocked.value = isLocked()
         if (vm.noLiveCall() && callManager.call.value.let { it == null || it.state == com.altercall.telecom.CallUiState.DISCONNECTED }) {
             CallCleanup.clearAll(this, callManager)
             finishAndRemoveTask()

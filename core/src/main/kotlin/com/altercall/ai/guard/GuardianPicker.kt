@@ -18,9 +18,9 @@ data class PickableNumber(
     val key: String,
     val number: String,
     val typeLabel: String,
-    /** Already a guardian: shown as "Already added" and not selectable. */
+    /** Already on the list being filled: shown as "Already added" and not selectable. */
     val alreadyAdded: Boolean,
-    /** A mobile-length number that can receive a text ([GuardianAlerts.validNumber]). */
+    /** Usable on that list: for a guardian, a mobile-length number that can receive a text ([GuardianAlerts.validNumber]). */
     val valid: Boolean,
 ) {
     val selectable: Boolean get() = valid && !alreadyAdded
@@ -37,9 +37,12 @@ object GuardianPicker {
     /**
      * Groups [rows] by contact (sorted by name), drops numbers repeated within a contact (the same number synced by two
      * accounts, or saved once with and once without +91), keeps the primary number first and marks numbers that are
-     * already guardians.
+     * already on the list. [usable] says which numbers may be picked.
      */
-    fun build(rows: List<PhoneRow>, existingGuardianNumbers: Collection<String>, countryCode: String): List<PickableContact> {
+    fun build(
+        rows: List<PhoneRow>, existingGuardianNumbers: Collection<String>, countryCode: String,
+        usable: (String) -> Boolean = GuardianAlerts::validNumber,
+    ): List<PickableContact> {
         val existingKeys = existingGuardianNumbers.mapNotNull { PhoneKey.of(it, countryCode) }.toSet()
         val existingTails = existingGuardianNumbers.map(PhoneKey::tail).filter { it.length == 10 }.toSet()
         return rows.groupBy { it.contactId }.values.mapNotNull { group ->
@@ -51,7 +54,7 @@ object GuardianPicker {
                     PickableNumber(
                         key = key, number = r.number.trim(), typeLabel = r.typeLabel,
                         alreadyAdded = key in existingKeys || PhoneKey.tail(r.number) in existingTails,
-                        valid = GuardianAlerts.validNumber(r.number),
+                        valid = usable(r.number),
                     )
                 }
             if (numbers.isEmpty()) null
@@ -86,5 +89,8 @@ object GuardianPicker {
             .map { it.first }
 
     /** Room left under [GuardianAlerts.MAX_GUARDIANS] for [existing] guardians. */
-    fun remaining(existing: Int): Int = (GuardianAlerts.MAX_GUARDIANS - existing).coerceAtLeast(0)
+    fun remaining(existing: Int, max: Int = GuardianAlerts.MAX_GUARDIANS): Int = (max - existing).coerceAtLeast(0)
+
+    /** Family only has to be able to call, so a landline is fine too; a short code or sender ID isn't anyone's family. */
+    fun canCall(raw: String): Boolean = raw.none { it.isLetter() } && raw.count { it.isDigit() } in 6..15
 }

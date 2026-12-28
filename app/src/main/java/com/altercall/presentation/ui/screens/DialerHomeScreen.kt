@@ -110,6 +110,9 @@ class RecentsActions(
     val onAddContact: (CallItemUi) -> Unit = {},
     /** Recordings: replay the screened conversation aloud (or stop the replay). */
     val onPlay: (CallItemUi) -> Unit = {},
+    /** Voice note: play or pause what the caller recorded, and move to a point in it (ms). */
+    val onPlayVoiceNote: (CallItemUi) -> Unit = {},
+    val onSeekVoiceNote: (CallItemUi, Long) -> Unit = { _, _ -> },
     /** Scam Guard: report this caller to TRAI 1909, Chakshu or 1930. */
     val onReport: (CallItemUi) -> Unit = {},
     /** Copilot: put an action item in the calendar app (its editor opens, filled in). */
@@ -171,7 +174,7 @@ fun DialerHomeScreen(
             )
             if (searching) FilterPills(SearchScope.entries, search.scope, { it.label }, recentsActions.onSearchScope, count = search::count)
             else FilterPills(ActivityFilterUi.entries, recents.filter, { it.label }, recentsActions.onFilter,
-                count = { f -> if (f == ActivityFilterUi.MISSED) recents.missedCount.takeIf { it > 0 } else null })
+                count = { f -> when (f) { ActivityFilterUi.MISSED -> recents.missedCount; ActivityFilterUi.VOICE_NOTES -> recents.newVoiceNotes; else -> 0 }.takeIf { it > 0 } })
         }
         if (searching) Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
             SearchResults(search, recents, recentsActions, onPickContact = { keypadActions.onPickContact(it); onKeypadOpen(true) })

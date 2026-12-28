@@ -11,6 +11,33 @@
     <string name="channel_incoming">Incoming calls</string>
     <string name="channel_incoming_desc">Ringing calls that passed screening.</string>
     <string name="channel_blocked">Blocked and screened summary</string>
+    <string name="channel_voice_note">Voice notes</string>
+    <string name="channel_voice_note_desc">When a caller the AI answered leaves you a voice note. Recorded and kept only on this phone.</string>
+    <string name="voice_note_from">Voice note from %1$s · %2$s</string>
+    <string name="voice_note_tap">Tap to listen and decide how urgent it is.</string>
+    <string name="voice_note_call_back">Call back</string>
+    <!-- Call screen › More › Take a note (1.5.0) -->
+    <string name="note_title">Note for this call</string>
+    <string name="note_done">Done</string>
+    <string name="note_end_call">End call</string>
+    <string name="note_placeholder">Names, numbers, \"call back tomorrow at 5\"…</string>
+    <string name="note_hint">Saved with this call as you type. It stays on this phone.</string>
+    <string name="note_saving">Saving…</string>
+    <string name="note_saved">Saved with this call</string>
+    <string name="note_failed">Not saved yet. Callion tries again as you type and when the call ends.</string>
+    <string name="note_recent">Recent notes</string>
+    <string name="note_recent_empty">Notes from your calls show up here.</string>
+    <string name="note_group_caller">With this caller</string>
+    <string name="note_group_others">Other calls</string>
+    <string name="note_unlock">Unlock to see recent notes</string>
+    <string name="note_open_call">Open call</string>
+    <string name="voice_note_title">Voice note</string>
+    <string name="voice_note_new">New</string>
+    <string name="voice_note_missing">This voice note isn\'t on this phone any more</string>
+    <string name="voice_note_play">Play voice note</string>
+    <string name="voice_note_pause">Pause voice note</string>
+    <string name="voice_note_position">Position in the voice note</string>
+    <string name="voice_note_unlock">Unlock to listen · %1$s</string>
     <string name="channel_copilot">Call summaries</string>
     <string name="channel_copilot_desc">A summary and action items after a call you took notes on or that the AI answered. Made on this phone.</string>
     <string name="action_take_over">Take over call</string>
@@ -122,6 +149,48 @@
     </plurals>
     <string name="guardian_err_duplicate">%1$s is already a guardian</string>
     <string name="guardian_err_save">Couldn\'t save the guardians. Try again.</string>
+    <!-- Family who ring through in Strict (1.5.0) -->
+    <string name="family_card_title">Family</string>
+    <string name="family_card_body">In Strict, only these people ring you directly. The AI answers everyone else. In Balanced they ring too, saved or not.</string>
+    <string name="family_card_guardians">Your family guardians below ring through as well.</string>
+    <string name="family_card_empty_strict">Strict is on and nobody is on this list, so the AI answers every call.</string>
+    <string name="family_add_family">Add family</string>
+    <string name="family_add_more_family">Add more family</string>
+    <string name="family_picker_title">Choose family</string>
+    <plurals name="family_picker_add">
+        <item quantity="one">Add 1 person</item>
+        <item quantity="other">Add %d people</item>
+    </plurals>
+    <plurals name="family_picker_full">
+        <item quantity="one">That\'s the most you can add (%d person)</item>
+        <item quantity="other">That\'s the most you can add (%d people)</item>
+    </plurals>
+    <string name="family_picker_not_number">Not a full phone number</string>
+    <string name="family_picker_access_title">Pick family from your contacts</string>
+    <string name="family_picker_access_body">Callion shows your contacts here so you can tick the people to add. They\'re read on this phone only and nothing is uploaded. Only the people you pick are saved.</string>
+    <string name="family_picker_rationale_body">Without it you can still add family by typing their number.</string>
+    <string name="family_manual_title">Add family</string>
+    <string name="family_manual_invalid">Enter a full phone number</string>
+    <string name="family_manual_hint">Their calls ring you directly in Strict and Balanced.</string>
+    <string name="family_added_named">Added %1$s. Their calls ring you directly in Strict and Balanced.</string>
+    <plurals name="family_added">
+        <item quantity="one">Added 1 person. Their calls ring you directly in Strict and Balanced.</item>
+        <item quantity="other">Added %d people. Their calls ring you directly in Strict and Balanced.</item>
+    </plurals>
+    <plurals name="family_err_too_many">
+        <item quantity="one">You can have up to %d family member</item>
+        <item quantity="other">You can have up to %d family members</item>
+    </plurals>
+    <string name="family_err_duplicate">%1$s already rings through as family</string>
+    <string name="family_err_save">Couldn\'t save your family list. Try again.</string>
+    <string name="shield_family_none">Nobody is on your family list yet, so the AI answers every call.</string>
+    <plurals name="shield_family_count">
+        <item quantity="one">%d person rings directly</item>
+        <item quantity="other">%d people ring directly</item>
+    </plurals>
+    <string name="shield_audio_blocked">On the last call the AI answered, Android gave Callion no sound from the caller, so it couldn\'t take a voice note. Some phones block this for every app that isn\'t their own. Your phone rings instead.</string>
+    <string name="shield_family_choose">Choose family</string>
+    <string name="shield_family_edit">Edit family</string>
     <!-- Secret vault (1.4.0) -->
     <string name="common_save">Save</string>
     <string name="vault_title">Secret vault</string>
@@ -253,8 +322,8 @@
     <string name="privacy_trackers_value">None</string>
     <string name="privacy_purge">Auto-delete</string>
     <plurals name="privacy_purge_value">
-        <item quantity="one">Transcripts after %d day</item>
-        <item quantity="other">Transcripts after %d days</item>
+        <item quantity="one">Transcripts and voice notes after %d day</item>
+        <item quantity="other">Transcripts and voice notes after %d days</item>
     </plurals>
     <!-- Rules › AI receptionist (1.4.0) -->
     <string name="rx_title">AI receptionist</string>
@@ -271,13 +340,13 @@
     <string name="rx_cat_unknown">Not sure why they\'re calling</string>
     <string name="rx_cat_unknown_help">The AI asks one follow-up question first, then follows the rule for that type of call.</string>
     <string name="rx_cat_family">Family and friends</string>
-    <string name="rx_cat_family_help">Saved contacts always ring through. The AI never answers them.</string>
+    <string name="rx_cat_family_help">Family you chose in Shield › Family safety always rings through. The AI answers other saved contacts only in Strict.</string>
     <string name="rx_ring">Ring me</string>
-    <string name="rx_ring_help">AI screens &amp; verifies caller, then rings your phone.</string>
+    <string name="rx_ring_help">AI screens &amp; verifies the caller, then rings your phone. If you don\'t answer, it takes a voice note.</string>
     <string name="rx_decline">Decline and hang up</string>
     <string name="rx_decline_help">AI ends the call right away without ringing.</string>
-    <string name="rx_message">Take a message</string>
-    <string name="rx_message_help">AI asks what it\'s about and saves the message. Your phone doesn\'t ring.</string>
+    <string name="rx_message">Take a voice note</string>
+    <string name="rx_message_help">AI asks the caller to record a voice note for you. Your phone doesn\'t ring.</string>
     <string name="rx_door">Leave it at the door</string>
     <string name="rx_door_help">AI asks them to leave the parcel at the door, then hangs up.</string>
     <string name="rx_guard">Leave it with the guard</string>

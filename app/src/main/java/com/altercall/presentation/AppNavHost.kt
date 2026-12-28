@@ -69,6 +69,7 @@ import com.altercall.presentation.viewmodel.SecretVaultViewModel
 import com.altercall.presentation.viewmodel.VaultCodeViewModel
 import com.altercall.presentation.ui.screens.GuardianPickerScreen
 import com.altercall.presentation.ui.model.ContactsAccess
+import com.altercall.presentation.ui.model.PickKind
 import com.altercall.presentation.viewmodel.GuardianPickerViewModel
 import com.altercall.presentation.ui.screens.ReportSheet
 import com.altercall.presentation.ui.screens.BlockFilterScreen
@@ -145,7 +146,8 @@ private const val CHECK = "check"
 private const val CHECK_ROUTE = "$CHECK?text={text}"
 private const val HELPLINES = "helplines"
 private const val FAMILY = "family_safety"
-private const val FAMILY_PICK = "family_pick"
+private const val FAMILY_PICK = "family_pick/{${GuardianPickerViewModel.KIND}}"
+private fun familyPick(kind: PickKind) = "family_pick/${kind.name}"
 private const val SECRET_VAULT = "secret_vault"
 private const val MONEY = "msg_money"
 private const val AUTO_REPLIES = "msg_auto_replies"
@@ -327,6 +329,7 @@ fun AppNavHost(activity: MainActivity) {
                         onMessage = { it.number?.let { n -> nav.navigate(threadRoute(to = n)) } },
                         onAddContact = { nav.navigate(newContactRoute(it.number)) },
                         onPlay = { avm.togglePlay(it) },
+                        onPlayVoiceNote = { avm.toggleVoiceNote(it) }, onSeekVoiceNote = { c, ms -> avm.seekVoiceNote(c, ms) },
                         onReport = { reportCall = it },
                         // Copilot: hand an action item to the calendar app, or the summary to any notes app. Callion
                         // opens their editor with the text filled in; it syncs nothing itself.
@@ -713,7 +716,8 @@ fun AppNavHost(activity: MainActivity) {
                     st,
                     FamilyActions(
                         onBack = { nav.popBackStack() }, onElderMode = { vm.setElderMode(it) }, onGuardianAlerts = { vm.setGuardianAlerts(it) },
-                        onPick = { nav.navigate(FAMILY_PICK) }, onRemove = { vm.remove(it) }, onTest = { vm.sendTest() },
+                        onPick = { nav.navigate(familyPick(PickKind.GUARDIAN)) },
+                        onPickFamily = { nav.navigate(familyPick(PickKind.FAMILY)) }, onRemoveFamily = { vm.removeFamily(it) }, onRemove = { vm.remove(it) }, onTest = { vm.sendTest() },
                         onOwnerName = { vm.setOwnerName(it) }, onSetSmsApp = { requestRole(AppRole.SMS) },
                     ),
                     padding,
@@ -841,6 +845,7 @@ fun AppNavHost(activity: MainActivity) {
                     state, onStartSimulator = { vm.startSimulator() }, onStopSimulator = vm::stopSimulator,
                     onGrantMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, onWipe = { vm.wipe() }, contentPadding = padding,
                     onReply = { t, end -> vm.reply(t, end) },
+                    onPlayVoiceNote = vm::toggleVoiceNote, onSeekVoiceNote = vm::seekVoiceNote,
                     secretVault = {
                         SecretVaultSetupCard(
                             code,
@@ -877,6 +882,7 @@ fun AppNavHost(activity: MainActivity) {
                         onSaveNote = { id, t, b -> vm.saveNote(id, t, b) }, onDeleteNote = { vm.deleteNote(it) },
                         onLoadApps = { vm.loadLaunchable() }, onAddApp = { vm.addApp(it) }, onRemoveApp = { vm.removeApp(it) },
                         onLaunchApp = vm::launch,
+                        onPlayVoiceNote = { vm.toggleVoiceNote(it) }, onSeekVoiceNote = { id, ms -> vm.seekVoiceNote(id, ms) },
                     ),
                     padding,
                 )

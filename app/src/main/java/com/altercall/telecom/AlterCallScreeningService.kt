@@ -46,11 +46,13 @@ class AlterCallScreeningService : CallScreeningService() {
                 var name: String? = null
                 val signals = mapper.map(callDetails) { raw -> coordinator.contactName(raw).also { name = it } != null }
                 if (signals.direction != CallDirection.INCOMING) return@withTimeoutOrNull null
-                // Step 1: a saved contact rings at once, without being scored. Mode B logs it when the call ends.
-                CallPipeline.identify(signals.isContact)?.let { step -> return@withTimeoutOrNull coordinator.contact(signals, name!!) to step }
+                val st = settings.current()
+                val who = coordinator.caller(signals, st.sensitivity)
+                // Step 1: who is calling may settle it, without any scoring. Mode B logs the call when it ends.
+                val known = if (roles.isModeB) CallPipeline.identify(who, st.sensitivity, st.screeningOn) else CallPipeline.identifyScreeningOnly(who)
+                if (known != null) return@withTimeoutOrNull coordinator.identified(signals, name, known) to known
                 val e = coordinator.evaluate(signals, name)
-                val on = settings.current().screeningOn
-                val step = if (roles.isModeB) CallPipeline.route(e.verdict, on) else CallPipeline.routeScreeningOnly(e.verdict, on)
+                val step = if (roles.isModeB) CallPipeline.route(e.verdict, st.sensitivity, st.screeningOn) else CallPipeline.routeScreeningOnly(e.verdict, st.screeningOn)
                 e.routed(step) to step
             }
             if (routed == null) { respond(allow()); return@launch }

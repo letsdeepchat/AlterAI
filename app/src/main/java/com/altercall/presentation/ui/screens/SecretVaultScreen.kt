@@ -72,6 +72,7 @@ import com.altercall.domain.CallDirection
 import com.altercall.presentation.ui.components.ContactAvatar
 import com.altercall.presentation.ui.components.FilterPills
 import com.altercall.presentation.ui.components.Pill
+import com.altercall.presentation.ui.components.VoiceNoteCard
 import com.altercall.presentation.ui.model.ContactSuggestionUi
 import com.altercall.presentation.ui.model.SecretVaultUi
 import com.altercall.presentation.ui.model.VaultAppUi
@@ -82,6 +83,7 @@ import com.altercall.presentation.ui.model.VaultConversationUi
 import com.altercall.presentation.ui.model.VaultNoteUi
 import com.altercall.presentation.ui.model.VaultSection
 import com.altercall.presentation.ui.model.VaultThreadUi
+import com.altercall.presentation.ui.model.VoicePlaybackUi
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.AppAlertDialog
 
@@ -97,6 +99,9 @@ class SecretVaultActions(
     val onSaveNote: (id: Long, title: String, body: String) -> Unit = { _, _, _ -> },
     val onDeleteNote: (Long) -> Unit = {},
     val onLoadApps: () -> Unit = {},
+    /** Play or pause a private caller's voice note, and move to a point in it (ms). */
+    val onPlayVoiceNote: (callId: Long) -> Unit = {},
+    val onSeekVoiceNote: (callId: Long, positionMs: Long) -> Unit = { _, _ -> },
     val onAddApp: (VaultAppUi) -> Unit = {},
     val onRemoveApp: (String) -> Unit = {},
     val onLaunchApp: (String) -> Unit = {},
@@ -158,7 +163,7 @@ fun SecretVaultScreen(state: SecretVaultUi, actions: SecretVaultActions, content
                 }
                 VaultSection.CALLS ->
                     if (state.calls.isEmpty()) item(key = "k-empty") { EmptyState(Icons.Filled.Call, R.string.vault_empty_calls_title, R.string.vault_empty_calls_body) }
-                    else item(key = "k-list") { CardList(state.calls, key = { it.id }) { CallRow(it) } }
+                    else item(key = "k-list") { CardList(state.calls, key = { it.id }) { CallRow(it, state.voicePlayback, actions) } }
                 VaultSection.MESSAGES ->
                     if (state.threads.isEmpty()) item(key = "m-empty") {
                         EmptyState(Icons.AutoMirrored.Filled.Chat, R.string.vault_empty_messages_title, R.string.vault_empty_messages_body)
@@ -299,10 +304,10 @@ private fun ContactRow(c: VaultContactUi, onRemove: (String) -> Unit) {
  * underneath, and a status pill. Never raw JSON, epoch times or enum names.
  */
 @Composable
-fun VaultCallRow(c: VaultCallUi) = CallRow(c)
+fun VaultCallRow(c: VaultCallUi) = CallRow(c, null, SecretVaultActions())
 
 @Composable
-private fun CallRow(c: VaultCallUi) {
+private fun CallRow(c: VaultCallUi, playback: VoicePlaybackUi?, actions: SecretVaultActions) = Column {
     val (statusLabel, statusColor) = statusOf(c.status)
     val outgoing = c.direction == CallDirection.OUTGOING
     val dirLabel = stringResource(if (outgoing) R.string.vault_dir_outgoing else R.string.vault_dir_incoming)
@@ -328,6 +333,10 @@ private fun CallRow(c: VaultCallUi) {
         }
         Spacer(Modifier.width(8.dp))
         Pill(statusLabel, statusColor, modifier = Modifier.widthIn(max = 116.dp))
+    }
+    c.voiceNote?.let { v ->
+        VoiceNoteCard(v, playback?.takeIf { it.callId == c.id }, locked = false, onPlayPause = { actions.onPlayVoiceNote(c.id) },
+            onSeek = { actions.onSeekVoiceNote(c.id, it) }, onUnlock = {}, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
     }
 }
 

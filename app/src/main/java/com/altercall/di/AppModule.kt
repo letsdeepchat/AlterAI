@@ -55,11 +55,12 @@ import javax.inject.Singleton
 // Two separate DataStore files: non-secret prefs vs the wrapped DB key envelope.
 // A settings file that can't be parsed is replaced by empty settings (every default, Standard text) instead of
 // crashing every screen. Only the non-secret store: the key envelope must never be silently reset.
-// FontSizeSchema resets a font size saved by an older version of the scale before the first read.
+// Before the first read, FontSizeSchema resets a font size saved by an older version of the scale and ScreeningSchema
+// moves elder mode's own Strict to Contacts only.
 private val Context.settingsStore by preferencesDataStore(
     name = "settings",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-    produceMigrations = { listOf(com.altercall.data.prefs.FontSizeSchema) },
+    produceMigrations = { listOf(com.altercall.data.prefs.FontSizeSchema, com.altercall.data.prefs.ScreeningSchema) },
 )
 private val Context.keyStore by preferencesDataStore(name = "key_envelopes")
 
@@ -106,6 +107,9 @@ object AppModule {
     @Provides @Singleton fun vaultSession(@ApplicationContext c: Context) = com.altercall.security.vault.VaultSession(c)
     @Provides @Singleton fun vaultRepository(h: DatabaseHolder, cc: CountryCodeProvider) = com.altercall.data.repository.VaultRepository(h, cc)
 
+    @Provides @Singleton fun familyRepository(h: DatabaseHolder, sms: SmsRepository, cc: CountryCodeProvider) =
+        com.altercall.data.repository.FamilyRepository(h, sms, cc)
+
     // ── ai ──
     @Provides @Singleton fun liteRtModel(@ApplicationContext c: Context) = LiteRtSpamModel(c)
     @Provides @Singleton fun spamRiskEngine(m: LiteRtSpamModel) = SpamRiskEngine(m, BurstDetector())
@@ -145,6 +149,9 @@ object AppModule {
         com.altercall.telecom.PostCallCopilot(l, s, n)
     @Provides @Singleton fun coordinator(
         e: SpamRiskEngine, m: LiteRtSpamModel, r: RuleRepository, s: SettingsRepository,
-        c: ContactsLookup, cc: CountryCodeProvider, l: CallLogRepository, sms: SmsRepository,
-    ) = ScreeningCoordinator(e, m, r, s, c, cc, l, sms)
+        c: ContactsLookup, cc: CountryCodeProvider, l: CallLogRepository, sms: SmsRepository, f: com.altercall.data.repository.FamilyRepository,
+    ) = ScreeningCoordinator(e, m, r, s, c, cc, l, sms, f)
+    @Provides @Singleton fun voiceNoteKeeper(
+        @ApplicationContext c: Context, l: CallLogRepository, s: SettingsRepository, v: com.altercall.data.repository.VaultRepository, n: CallNotifications,
+    ) = com.altercall.telecom.VoiceNoteKeeper(l, s, v, n, com.altercall.ai.voicenote.VoiceNoteTranscriber(c))
 }

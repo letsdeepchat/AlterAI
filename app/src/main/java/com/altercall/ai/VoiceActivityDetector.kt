@@ -16,7 +16,7 @@ import kotlin.math.sqrt
  *
  * 16 kHz mono PCM, 20 ms frames, adaptive noise floor (slow EMA on non-speech frames),
  * speech = frame dB > floor + [marginDb] for ≥ [minSpeechFrames] consecutive frames
- * (hangover avoids chopping on plosives). Audio is never stored or written anywhere —
+ * (hangover avoids chopping on plosives). This audio is never stored or written anywhere (a voice note has its own recorder) —
  * frames are inspected in a reused buffer and discarded.
  */
 class VoiceActivityDetector(

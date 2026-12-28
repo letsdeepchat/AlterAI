@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SmartToy
@@ -50,12 +51,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.altercall.R
 import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.ScreeningDecision
@@ -65,6 +68,7 @@ import com.altercall.presentation.ui.components.Pill
 import com.altercall.presentation.ui.components.RiskBadge
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.components.TranscriptBubble
+import com.altercall.presentation.ui.components.VoiceNoteCard
 import com.altercall.presentation.ui.components.outcomeColor
 import com.altercall.presentation.ui.components.outcomeLabel
 import com.altercall.presentation.ui.model.ActivityFilterUi
@@ -112,12 +116,14 @@ fun RecentsList(
                             state.filter == ActivityFilterUi.CONTACTS -> "No calls with your contacts yet"
                             state.filter == ActivityFilterUi.SPAM -> "No spam calls. Nice and quiet."
                             state.filter == ActivityFilterUi.RECORDINGS -> "No screened calls yet"
+                            state.filter == ActivityFilterUi.VOICE_NOTES -> "No voice notes yet"
                             else -> "No calls yet"
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
                         if (state.filter == ActivityFilterUi.RECORDINGS) "When the AI answers a caller for you, the conversation is saved here (as text, on this phone) and can be played back."
+                        else if (state.filter == ActivityFilterUi.VOICE_NOTES) "When the AI doesn't connect a caller, it asks them for a voice note. Listen to it here before you decide to call back."
                         else "Incoming, outgoing and missed calls appear here once Callion is your phone app, with the AI's verdict. Nothing ever leaves this phone.",
                         color = AlterColors.TextSecondary, style = MaterialTheme.typography.bodySmall,
                     )
@@ -223,6 +229,8 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
     val kind = kindOf(item)
     val recording = item.decision == ScreeningDecision.SCREEN_WITH_AI
     val playing = state.playingId == item.id
+    val voice = item.voiceNote
+    val voicePlayback = state.voicePlayback?.takeIf { it.callId == item.id }
     val missedLike = item.direction != CallDirection.OUTGOING && (item.outcome == CallOutcome.MISSED || isSpamOutcome(item.outcome))
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -242,7 +250,8 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
                     Icon(kind.icon, kind.label, tint = kind.tint, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        listOfNotNull(kind.label, item.shortTime, item.shortDuration).joinToString(" · "),
+                        if (voice != null) listOf("Voice note ${voice.length}", item.shortTime).joinToString(" · ")
+                        else listOfNotNull(kind.label, item.shortTime, item.shortDuration).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -251,7 +260,16 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
             if (state.showSpamId && item.direction != CallDirection.OUTGOING && item.riskScore >= 0.35 && !largeFont()) {
                 RiskBadge(item.riskScore); Spacer(Modifier.width(4.dp))
             }
-            if (recording) {
+            // A voice note that hasn't been played is the row's news, so it carries a dot until it has.
+            if (voice?.isNew == true) { Box(Modifier.size(8.dp).clip(CircleShape).background(AlterColors.Amber)); Spacer(Modifier.width(4.dp)) }
+            if (voice != null) {
+                val on = voicePlayback?.playing == true
+                IconButton(onClick = { actions.onPlayVoiceNote(item) }) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(AlterColors.Amber.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                        Icon(if (on) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(if (on) R.string.voice_note_pause else R.string.voice_note_play), tint = AlterColors.Amber)
+                    }
+                }
+            } else if (recording) {
                 IconButton(onClick = { actions.onPlay(item) }) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(AlterColors.Amber.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
                         Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (playing) "Stop playback" else "Play recording", tint = AlterColors.Amber)
@@ -277,6 +295,11 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
                 }
                 Text(listOfNotNull(item.number?.takeIf { it != item.title }, item.timeLabel, item.durationLabel).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
+                if (voice != null) {
+                    Spacer(Modifier.height(8.dp))
+                    VoiceNoteCard(voice, voicePlayback, state.vaultLocked, onPlayPause = { actions.onPlayVoiceNote(item) },
+                        onSeek = { actions.onSeekVoiceNote(item, it) }, onUnlock = actions.onUnlock)
+                }
                 item.summary?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
@@ -292,7 +315,8 @@ private fun CallRow(item: CallItemUi, expanded: Boolean, state: ActivityUiState,
                 }
                 if (recording) {
                     Spacer(Modifier.height(8.dp))
-                    if (state.vaultLocked) {
+                    if (state.vaultLocked && voice != null) Unit // the voice note's Unlock opens both
+                    else if (state.vaultLocked) {
                         OutlinedButton(onClick = actions.onUnlock, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.Lock, null); Spacer(Modifier.width(8.dp)); Text("Unlock transcript")
                         }

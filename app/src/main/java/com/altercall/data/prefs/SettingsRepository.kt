@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.map
 data class AppSettings(
     val aiEnabled: Boolean = true,
     val sensitivity: Sensitivity = Sensitivity.BALANCED,
+    /** 1.5.0: this phone gave the AI no sound from the last caller it tried to record. */
+    val callerAudioBlocked: Boolean = false,
     val userName: String = "the owner",
     val greeting: String = ScreeningStateMachine.Script.DEFAULT_GREETING,
     val retentionDays: Int = 30,
@@ -62,7 +64,7 @@ data class AppSettings(
     // ── Family safety (1.3.0) ──
     /** Text the family guardians when Scam Guard steps in. */
     val guardianAlerts: Boolean = true,
-    /** Bigger text in Callion, strict call screening and guardian alerts, for a parent's phone. */
+    /** Bigger text in Callion, every stranger screened, and guardian alerts, for a parent's phone. */
     val elderMode: Boolean = false,
     /** Settings › Font size: Compact, Standard (the default) or Large, on top of the phone's own font size. */
     val fontSize: com.altercall.domain.FontSizePreset = com.altercall.domain.FontSizePreset.DEFAULT,
@@ -97,6 +99,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             greeting = p[GREETING] ?: ScreeningStateMachine.Script.DEFAULT_GREETING,
             retentionDays = p[RETENTION] ?: 30,
             biometricLock = p[BIOMETRIC] ?: false,
+            callerAudioBlocked = p[CALLER_AUDIO_BLOCKED] ?: false,
             disclosureAccepted = p[DISCLOSURE] ?: false,
             countryCodeOverride = p[CC],
             voiceId = p[VOICE] ?: com.altercall.ai.tts.VoiceCatalog.DEFAULT_ID,
@@ -149,8 +152,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setDisclosureAccepted(v: Boolean) = store.edit { it[DISCLOSURE] = v }
     suspend fun setVoice(id: String) = store.edit { it[VOICE] = id }
     suspend fun setSpeechRate(v: Float) = store.edit { it[RATE] = com.altercall.ai.tts.VoiceCatalog.clampSpeed(v) }
-    /** Wipes every setting. The font size version stays, so the next start doesn't take the empty store for an old one. */
-    suspend fun clear() = store.edit { it.clear(); it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION }
+    /** Wipes every setting. The schema versions stay, so the next start doesn't take the empty store for an old one. */
+    suspend fun clear() = store.edit { it.clear(); it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION; it[ScreeningSchema.VERSION_KEY] = ScreeningSchema.VERSION }
 
     suspend fun setShowSpamId(v: Boolean) = store.edit { it[SHOW_SPAM_ID] = v }
     suspend fun setAssistedDialing(v: Boolean) = store.edit { it[ASSISTED] = v }
@@ -164,6 +167,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setQuickResponses(v: List<String>) = store.edit { it[QUICK] = QuickResponses.sanitize(v).joinToString(SEP) }
     suspend fun setContactSort(v: ContactSort) = store.edit { it[SORT] = v.name }
     suspend fun setNameFormat(v: NameFormat) = store.edit { it[NAME_FORMAT] = v.name }
+    /** The last voice note attempt got only silence from Android (true), or a real recording (false). */
+    suspend fun setCallerAudioBlocked(v: Boolean) = store.edit { it[CALLER_AUDIO_BLOCKED] = v }
     suspend fun setOtpGuard(v: Boolean) = store.edit { it[OTP_GUARD] = v }
     suspend fun setGuardContacts(v: Boolean) = store.edit { it[GUARD_CONTACTS] = v }
     suspend fun setReminders(v: Boolean) = store.edit { it[REMINDERS] = v }
@@ -184,9 +189,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     }
 
     /**
-     * Elder mode in ONE edit. On: remembers the current screening sensitivity and switches, moves Balanced up to Strict
-     * (Contacts only is already tighter, so it stays), turns call screening and guardian alerts on. Off: puts the
-     * sensitivity and the screening switches back, unless the user changed them while elder mode was on.
+     * Elder mode in ONE edit. On: remembers the current screening sensitivity and switches, moves Balanced up to Contacts
+     * only (every stranger talks to the AI first, everyone the parent has saved rings), turns call screening and guardian
+     * alerts on. Off: puts the sensitivity and the screening switches back, unless the user changed them meanwhile.
+     * Until 1.4.3 it chose Strict, which now answers saved contacts too; [ScreeningSchema] moves those phones over.
      *
      * It also switches the font size to Large, and back to the earlier size afterwards. It never scales text itself, so
      * Settings › Font size always shows the size in use and picking another one there works in elder mode too.
@@ -200,9 +206,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             it[FONT_SIZE] = com.altercall.domain.FontSizePreset.LARGE.name
             it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION
             it[ELDER_PREV_SENSITIVITY] = current
-            if (current == Sensitivity.BALANCED.name) it[SENSITIVITY] = Sensitivity.STRICT.name
+            if (current == Sensitivity.BALANCED.name) it[SENSITIVITY] = Sensitivity.CONTACTS_ONLY.name
             it[GUARDIAN_ALERTS] = true
-            // Strict screening means nothing while screening or the whole shield is switched off.
+            // Screening strangers means nothing while screening or the whole shield is switched off.
             it[ELDER_PREV_AI] = it[AI_ENABLED] ?: true
             it[ELDER_PREV_SCREENING] = it[CALL_SCREENING] ?: true
             it[AI_ENABLED] = true
@@ -211,7 +217,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             it[FontSizeSchema.ELDER_PREV_SIZE]?.let { size -> it[FONT_SIZE] = size }
             it.remove(FontSizeSchema.ELDER_PREV_SIZE)
             val prev = it[ELDER_PREV_SENSITIVITY]
-            val untouched = current == Sensitivity.STRICT.name || current == prev
+            val untouched = current == Sensitivity.CONTACTS_ONLY.name || current == prev
             if (prev != null && untouched) it[SENSITIVITY] = prev
             // Switch screening back off only if it was off before and the user hasn't touched it since.
             if (it[ELDER_PREV_SCREENING] == false && (it[CALL_SCREENING] ?: true)) it[CALL_SCREENING] = false
@@ -239,7 +245,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     private companion object {
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
-        val SENSITIVITY = stringPreferencesKey("sensitivity")
+        val SENSITIVITY = ScreeningSchema.SENSITIVITY
+        val CALLER_AUDIO_BLOCKED = booleanPreferencesKey("caller_audio_blocked")
         val USER_NAME = stringPreferencesKey("user_name")
         val GREETING = stringPreferencesKey("greeting")
         val RETENTION = intPreferencesKey("retention_days")
@@ -265,10 +272,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val REMINDERS = booleanPreferencesKey("reminders")
         val DISMISSED = stringSetPreferencesKey("dismissed_nudges")
         val GUARDIAN_ALERTS = booleanPreferencesKey("guardian_alerts")
-        val ELDER = booleanPreferencesKey("elder_mode")
+        val ELDER = ScreeningSchema.ELDER
         /** Settings › Font size. Versioned by [FontSizeSchema], which resets sizes saved by older versions once. */
         val FONT_SIZE = FontSizeSchema.SIZE_KEY
-        val ELDER_PREV_SENSITIVITY = stringPreferencesKey("elder_prev_sensitivity")
+        val ELDER_PREV_SENSITIVITY = ScreeningSchema.ELDER_PREV_SENSITIVITY
         val ELDER_PREV_AI = booleanPreferencesKey("elder_prev_ai")
         val ELDER_PREV_SCREENING = booleanPreferencesKey("elder_prev_screening")
         val RX_DELIVERY = stringPreferencesKey("rx_delivery")
