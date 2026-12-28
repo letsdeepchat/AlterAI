@@ -7,6 +7,7 @@ import com.altercall.ai.GreetingScriptInput
 import com.altercall.ai.guard.GuardianAlerts
 import com.altercall.ai.guard.SensitiveKind
 import com.altercall.data.prefs.SettingsRepository
+import com.altercall.data.repository.FamilyRepository
 import com.altercall.data.repository.SmsRepository
 import com.altercall.guard.GuardianNotifier
 import com.altercall.presentation.ui.model.FamilyUiState
@@ -31,6 +32,7 @@ class FamilyViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val roles: RoleHelper,
     private val notifier: GuardianNotifier,
+    private val family: FamilyRepository,
 ) : ViewModel() {
 
     private val _events = Channel<String>(Channel.BUFFERED)
@@ -39,10 +41,12 @@ class FamilyViewModel @Inject constructor(
     private val refresh = MutableStateFlow(0)
 
     val state: StateFlow<FamilyUiState> = combine(
-        settings.settings, repo.observeGuardians(), repo.observeLastGuardianAlert(), refresh,
-    ) { s, guardians, last, _ ->
+        settings.settings, repo.observeGuardians(), repo.observeLastGuardianAlert(), family.observeMembers(), refresh,
+    ) { s, guardians, last, members, _ ->
         val owner = s.userName.takeUnless { it == GreetingScriptInput.DEFAULT_NAME }.orEmpty()
         FamilyUiState(
+            family = members.map { GuardianUi(it.number, it.name) },
+            sensitivity = s.sensitivity,
             elderMode = s.elderMode,
             guardianAlerts = s.guardianAlerts,
             guardians = guardians.map { GuardianUi(it.number, it.name) },
@@ -63,12 +67,14 @@ class FamilyViewModel @Inject constructor(
 
     fun setElderMode(on: Boolean) = viewModelScope.launch {
         settings.setElderMode(on)
-        _events.send(if (on) "Elder mode on: bigger text and strict screening" else "Elder mode off")
+        _events.send(if (on) "Elder mode on: bigger text, and the AI answers callers who aren't saved" else "Elder mode off")
     }
 
     fun setGuardianAlerts(on: Boolean) = viewModelScope.launch { settings.setGuardianAlerts(on) }
 
     fun setOwnerName(name: String) = viewModelScope.launch { settings.setUserName(name) }
+
+    fun removeFamily(g: GuardianUi) = viewModelScope.launch { family.remove(g.number) }
 
     fun remove(g: GuardianUi) = viewModelScope.launch { repo.removeGuardian(g.number) }
 

@@ -177,6 +177,19 @@ declaration**. The Data safety answers stay the same: nothing is collected or sh
   screen lock), which the app already used.
 * **Font size** is a setting in the app's own DataStore.
 
+1.5.0 (screening modes, voice notes, in-call notes) adds **no permission, no SDK and no new declaration**, and the Data
+safety answers stay the same: nothing is collected or shared by the app. Two texts change, so update them in Play
+Console before you roll this version out:
+
+* **The microphone foreground service text below.** The app now stores one kind of audio: the voice note a caller leaves
+  after the AI has asked for it and said that it is recorded. It is stored only on the phone, in the encrypted calls
+  database.
+* **The privacy policy** (section 4, points 1, 4 and 11).
+
+Voice notes are recorded through the microphone while the caller is on the loudspeaker. Callion does not use the
+Accessibility API and does not record the user's own conversations. In some places recording a call needs everyone's
+consent; the prompt tells the caller before the beep, and the user can switch the AI off or pick another reply in Rules.
+
 1.1.0 (Smart inbox) adds no permission and no declaration, and the Data safety answers stay the same. Smart
 folders, the money inbox, bill reminders and auto-replies all work on the phone from messages Callion already stores.
 Two things to keep in mind:
@@ -244,11 +257,13 @@ reviewer sees in the video.
 > the call is handed to the user or ends.
 >
 > **microphone:** During that same live call, the device microphone is used for on-device
-> speech recognition of the caller's reply (no audio is stored or transmitted). The service is
+> speech recognition of the caller's reply. If the caller isn't connected, the service tells them that they can
+> leave a recorded voice note and records it for up to 60 seconds. The voice note is stored only on the device, in
+> an encrypted database, for the user to play back; no audio is ever transmitted. The service is
 > user-visible through the call notification. It stops when the call is handed over or ends.
 
 Record a 30 to 60 second video: incoming unknown call → notification "AI screening …" → live
-transcript → "Take Over Call". Upload it with the declaration.
+transcript → the caller leaves a voice note → it plays in the call history. Upload it with the declaration.
 
 > **dataSync (1.2.0, only if Play Console asks):** Callion's offline voice models are delivered as a Google Play
 > fast-follow asset pack. Google's Play asset delivery library declares a dataSync foreground service that the Play
@@ -271,17 +286,17 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
 
 1. What is processed: incoming and outgoing call numbers, caller-ID presentation, carrier
    verification status, contact display names and photos (looked up in memory), caller speech
-   during AI screening, and the sender, text and time of SMS/MMS messages while Callion is the
+   during AI screening, voice notes callers choose to leave (1.5.0), and the sender, text and time of SMS/MMS messages while Callion is the
    default SMS app.
    Contacts you create, numbers you add to a contact and favourites you set are written to
    Android's own contacts, in the account you choose (for example your Google account, which
    then syncs them as it does for any contacts app). Callion keeps no copy.
 2. Where: only on the device. The app has no internet permission.
-3. Storage: call records, transcripts, rules and messages are stored in SQLCipher AES-256
+3. Storage: call records, transcripts, voice notes, rules and messages are stored in SQLCipher AES-256
    databases. Their key is wrapped by a non-exportable Android Keystore key. Messages are copied
    to Android's shared SMS store only when the user taps "Copy to Android SMS store".
-4. Retention: call transcripts and spam texts are kept 7, 30 or 90 days (user-selectable),
-   enforced by a daily on-device purge job. Normal conversations are kept until the user deletes
+4. Retention: call transcripts, voice notes and spam texts are kept 7, 30 or 90 days (user-selectable),
+   enforced by a daily on-device purge job. A call the user typed a note for stays in the history with that note. Normal conversations are kept until the user deletes
    them; deleted conversations stay in Messages › Recently deleted for 30 days, then are erased.
    Messaging groups (names and member numbers) stay in the encrypted messages database until the
    user deletes them.
@@ -308,6 +323,11 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
    hash of it. Calls and texts with private numbers stay in the same encrypted databases and are only hidden from the
    normal lists. Vault › Wipe everything erases all of it.
 
+11. Voice notes and family (1.5.0): when the AI answers a call and doesn't connect it, it tells the caller they can leave
+   a voice note and that it is recorded. The recording (up to 60 seconds) and, where the phone can recognise speech
+   offline, its text are stored with that call in the encrypted calls database and deleted with it. The names and
+   numbers the user adds to the family list, who ring through in Strict, are stored in the same database.
+
 ## 5. Pre-submission checklist
 
 - [ ] `./gradlew :app:bundleRelease` signed with the upload key; install it from the internal
@@ -322,6 +342,8 @@ adjacent to the request, as Play's prominent-disclosure policy asks. Text, verba
 - [ ] Neural voice: ship the models as the `tts_assets` **fast-follow** asset pack in the AAB. The app never
       downloads anything; Play delivers the pack right after install. Check Shield shows the voice as on standby
       once it has arrived.
+- [ ] Voice notes: call the test phone from an unsaved number, leave one, and play it back. Do this on each phone brand
+      you support: some give an ordinary app silence during a call, and Shield then says so.
 - [ ] Test on at least one Pixel and one Samsung device: Mode A block/silence; Mode B AI screening,
       including the acoustic-bridge limitation described in the README; SMS send/receive,
       delivery reports, notification reply, and switching back to another SMS app after

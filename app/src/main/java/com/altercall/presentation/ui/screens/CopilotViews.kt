@@ -42,12 +42,16 @@ import java.util.Locale
  */
 @Composable
 fun CopilotCard(summary: CallSummary, note: String?, onCalendar: (ActionItem) -> Unit, onShare: () -> Unit) {
+    // The summary keeps the first few lines of a note. When it leaves any out, show the whole note instead of those lines.
+    val inBullets = summary.bullets.filter { it.startsWith(YOUR_NOTE) }.map { it.removePrefix(YOUR_NOTE).trim() }
+    val fullNote = note?.trim()?.takeIf { n -> n.isNotEmpty() && n.lines().map { it.trim().trimStart('-', '•').trim() }.any { it.isNotEmpty() && it !in inBullets } }
+    val bullets = if (fullNote == null) summary.bullets else summary.bullets.filterNot { it.startsWith(YOUR_NOTE) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AlterColors.CardHigh).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.AutoAwesome, null, tint = AlterColors.Sky, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Call summary", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Text("Made on this phone", fontSize = 11.sp, color = AlterColors.TextMuted)
+            Text("Made on this phone", fontSize = 12.sp, color = AlterColors.TextMuted)
         }
         summary.warning?.let {
             Spacer(Modifier.height(8.dp))
@@ -57,8 +61,8 @@ fun CopilotCard(summary: CallSummary, note: String?, onCalendar: (ActionItem) ->
                 Text(it, color = AlterColors.Amber, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (summary.bullets.isNotEmpty()) Spacer(Modifier.height(6.dp))
-        summary.bullets.forEach { b ->
+        if (bullets.isNotEmpty()) Spacer(Modifier.height(6.dp))
+        bullets.forEach { b ->
             Row(Modifier.padding(vertical = 2.dp)) {
                 Text("•", color = AlterColors.TextSecondary, modifier = Modifier.width(14.dp))
                 Text(b, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextPrimary)
@@ -73,18 +77,20 @@ fun CopilotCard(summary: CallSummary, note: String?, onCalendar: (ActionItem) ->
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(a.text, style = MaterialTheme.typography.bodySmall)
-                        a.dueAt?.let { Text(DUE.format(Date(it)), fontSize = 11.sp, color = AlterColors.Sky) }
+                        a.dueAt?.let { Text(DUE.format(Date(it)), fontSize = 12.sp, color = AlterColors.Sky) }
                     }
                     IconButton(onClick = { onCalendar(a) }) { Icon(Icons.Filled.EditCalendar, "Add to calendar", tint = AlterColors.Emerald) }
                 }
             }
         }
-        if (!note.isNullOrBlank() && summary.bullets.none { it.startsWith("Your note") } && summary.actions.isEmpty()) {
-            Spacer(Modifier.height(6.dp))
+        if (fullNote != null) {
+            Spacer(Modifier.height(8.dp))
+            Text("Your note", fontSize = 12.sp, color = AlterColors.TextSecondary)
+            Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.Top) {
                 Icon(Icons.AutoMirrored.Filled.Notes, null, tint = AlterColors.TextSecondary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(note, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+                Text(fullNote, style = MaterialTheme.typography.bodySmall, color = AlterColors.TextPrimary)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -96,4 +102,5 @@ fun CopilotCard(summary: CallSummary, note: String?, onCalendar: (ActionItem) ->
     }
 }
 
+private const val YOUR_NOTE = "Your note:"
 private val DUE = SimpleDateFormat("EEE d MMM, h:mm a", Locale.getDefault())

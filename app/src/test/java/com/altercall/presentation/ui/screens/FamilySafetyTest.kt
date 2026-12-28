@@ -7,9 +7,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.altercall.data.prefs.SettingsRepository
+import com.altercall.domain.FontSizePreset
 import com.altercall.domain.Sensitivity
 import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
@@ -53,10 +57,10 @@ class FamilySafetyTest {
         repo.setElderMode(true)
         repo.current().let {
             assertThat(it.elderMode).isTrue()
-            assertThat(it.sensitivity).isEqualTo(Sensitivity.STRICT)
+            assertThat(it.sensitivity).isEqualTo(Sensitivity.CONTACTS_ONLY) // contacts keep ringing; Strict would let only family through
             assertThat(it.guardianAlerts).isTrue()
         }
-        repo.setElderMode(true) // a second "on" must not overwrite the saved level with STRICT
+        repo.setElderMode(true) // a second "on" must not overwrite the saved level
         repo.setElderMode(false)
         repo.current().let {
             assertThat(it.elderMode).isFalse()
@@ -67,7 +71,7 @@ class FamilySafetyTest {
     @Test fun elderModeKeepsContactsOnlyAndAChoiceMadeWhileOn() = runBlocking {
         repo.setSensitivity(Sensitivity.CONTACTS_ONLY)
         repo.setElderMode(true)
-        assertThat(repo.current().sensitivity).isEqualTo(Sensitivity.CONTACTS_ONLY) // already tighter than Strict
+        assertThat(repo.current().sensitivity).isEqualTo(Sensitivity.CONTACTS_ONLY) // already what elder mode wants
 
         repo.setElderMode(false)
         repo.setElderMode(true)
@@ -99,9 +103,28 @@ class FamilySafetyTest {
         assertThat(repo.current().screeningOn).isTrue()
     }
 
+    @Test fun elderModeSwitchesToLargeTextAndBack() = runBlocking {
+        repo.setFontSize(FontSizePreset.COMPACT)
+        repo.setElderMode(true)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.LARGE)
+        repo.setElderMode(false)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.COMPACT)
+    }
+
+    @Test fun aSizePickedInElderModeIsTheOneUsedAndKept() = runBlocking {
+        repo.setElderMode(true)
+        repo.setFontSize(FontSizePreset.STANDARD)
+        assertThat(repo.current().elderMode).isTrue()
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
+        repo.setFontSize(FontSizePreset.LARGE)
+        repo.setElderMode(false)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.LARGE)
+    }
+
     @Test fun addGuardiansOpensThePicker() {
         var picked = 0
         compose.setContent { FamilySafetyScreen(FamilyUiState(), FamilyActions(onPick = { picked++ })) }
+        compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToKey("guardians")
         compose.onNodeWithText("Add guardians").performClick()
         assertThat(picked).isEqualTo(1)
     }
@@ -165,6 +188,7 @@ class FamilySafetyTest {
         )
         var state by androidx.compose.runtime.mutableStateOf(two)
         compose.setContent { FamilySafetyScreen(state, FamilyActions()) }
+        compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToKey("guardians")
         compose.onNodeWithText("Add more").assertExists()
         compose.onNodeWithText("Send them a test text").assertExists()
         compose.onNode(androidx.compose.ui.test.hasScrollToKeyAction()).performScrollToKey("preview")
@@ -177,4 +201,64 @@ class FamilySafetyTest {
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(t: String) =
         onAllNodes(androidx.compose.ui.test.hasText(t)).fetchSemanticsNodes().size
+
+    @Test fun familyIsAddedAndRemovedOnTheSamePage() {
+        var picked = 0
+        val removed = mutableListOf<String>()
+        var state by androidx.compose.runtime.mutableStateOf(FamilyUiState(sensitivity = Sensitivity.STRICT))
+        compose.setContent { FamilySafetyScreen(state, FamilyActions(onPickFamily = { picked++ }, onRemoveFamily = { removed += it.number })) }
+        compose.onNodeWithText("Strict is on and nobody is on this list, so the AI answers every call.").assertExists()
+        compose.onNodeWithText("Add family").performClick()
+        assertThat(picked).isEqualTo(1)
+
+        state = state.copy(family = listOf(GuardianUi("+919811100001", "Mom")))
+        compose.waitForIdle()
+        assertThat(compose.onAllNodesWithTextCount("Strict is on and nobody is on this list, so the AI answers every call.")).isEqualTo(0)
+        compose.onNodeWithText("Mom").assertExists()
+        compose.onNodeWithText("Add more family").performClick()
+        assertThat(picked).isEqualTo(2)
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Remove Mom")).performClick()
+        assertThat(removed).containsExactly("+919811100001")
+    }
+
+    @Test fun theFamilyPickerTakesLandlinesAndSaysWhatItIsFor() {
+        val contacts = com.altercall.ai.guard.GuardianPicker.build(
+            listOf(com.altercall.ai.guard.PhoneRow(1, "Home", "080 4123 4567", "Home"), com.altercall.ai.guard.PhoneRow(2, "Tax helpline", "1961", "Work")),
+            emptyList(), "91", com.altercall.ai.guard.GuardianPicker::canCall,
+        )
+        val toggled = mutableListOf<String>()
+        compose.setContent {
+            GuardianPickerScreen(
+                GuardianPickerUi(kind = com.altercall.presentation.ui.model.PickKind.FAMILY, access = ContactsAccess.GRANTED, contacts = contacts,
+                    totalContacts = 2, max = 20, selected = listOf(PickedGuardianUi(contacts.first().numbers.single().key, "Home", "080 4123 4567"))),
+                GuardianPickerActions(onToggle = { toggled += it }),
+            )
+        }
+        compose.onNodeWithText("Choose family").assertExists()
+        compose.onNodeWithText("Add 1 person").assertIsEnabled()
+        compose.onNodeWithText("Not a full phone number").assertExists()
+        compose.onNodeWithText("1961 · Work").performClick() // a helpline's short code is nobody's family
+        assertThat(toggled).isEmpty()
+        compose.onNodeWithText("080 4123 4567 · Home").performClick()
+        assertThat(toggled).hasSize(1)
+    }
+
+    @Test fun strictOnShieldSaysWhoRingsAndLeadsToTheList() {
+        var opened = 0
+        var state by androidx.compose.runtime.mutableStateOf(com.altercall.presentation.ui.model.ShieldUiState(sensitivity = Sensitivity.STRICT, familyCount = 0))
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.requiredHeight(3_000.dp)) {
+                ShieldScreen(state, {}, {}, {}, {}, onFamily = { opened++ })
+            }
+        }
+        val list = compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+        list.performScrollToNode(androidx.compose.ui.test.hasText("Nobody is on your family list yet, so the AI answers every call."))
+        compose.onNodeWithText("Choose family").performClick()
+        assertThat(opened).isEqualTo(1)
+        state = state.copy(familyCount = 3)
+        list.performScrollToNode(androidx.compose.ui.test.hasText("3 people ring directly"))
+        state = state.copy(sensitivity = Sensitivity.BALANCED)
+        compose.waitForIdle()
+        assertThat(compose.onAllNodesWithTextCount("3 people ring directly")).isEqualTo(0)
+    }
 }

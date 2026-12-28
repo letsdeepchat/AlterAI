@@ -33,7 +33,7 @@ class SettingsRowsTest {
         fun row(on: Boolean) = settingsRows(SettingsPage.MAIN, CallSettingsUi(screenCalls = on))
             .filterIsInstance<SettingsRow.Toggle>().single { it.id == SettingId.SCREEN_CALLS }
         assertThat(row(true).checked).isTrue()
-        assertThat(row(true).summary).startsWith("Contacts ring straight away. Unknown callers talk to the AI first")
+        assertThat(row(true).summary).startsWith("Contacts and family ring straight away. Everyone else talks to the AI first")
         assertThat(row(false).checked).isFalse()
         assertThat(row(false).summary).isEqualTo("Every call rings straight through. Numbers you blocked are still declined")
         // The same switch is on the Caller ID & spam page.
@@ -50,8 +50,8 @@ class SettingsRowsTest {
         fun summary(n: Int) = settingsRows(SettingsPage.MAIN, CallSettingsUi(callCount = n))
             .filterIsInstance<SettingsRow.Action>().single { it.id == SettingId.CLEAR_HISTORY }.summary
         assertThat(summary(0)).isEqualTo("Call history is empty")
-        assertThat(summary(1)).isEqualTo("Delete 1 call and its transcript")
-        assertThat(summary(2)).isEqualTo("Delete all 2 calls and their transcripts")
+        assertThat(summary(1)).isEqualTo("Delete 1 call with its transcript, note and voice note")
+        assertThat(summary(2)).isEqualTo("Delete all 2 calls with their transcripts, notes and voice notes")
     }
 
     @Test fun `every page builds and ids are unique per page`() {

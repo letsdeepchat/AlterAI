@@ -1,9 +1,13 @@
 package com.altercall.data.repository
 
+import androidx.room.withTransaction
 import com.altercall.data.local.CallRecordEntity
+import com.altercall.ai.voicenote.MuLaw
+import com.altercall.ai.voicenote.RecordedNote
 import com.altercall.data.local.DatabaseHolder
 import com.altercall.data.local.ScreeningRuleEntity
 import com.altercall.data.local.TranscriptTurnEntity
+import com.altercall.data.local.VoiceNoteEntity
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.RuleSnapshot
 import com.altercall.domain.RuleType
@@ -17,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Rules with a hot in-memory [RuleSnapshot] so the screening path does zero DB I/O after
@@ -62,7 +68,7 @@ class CallLogRepository(private val holder: DatabaseHolder) {
     fun observe(filter: ActivityFilter): Flow<List<CallRecordEntity>> = dbFlow { db ->
         when (filter) {
             ActivityFilter.ALL -> db.calls().observeRecent()
-            // "Recordings" = AI-screened calls, which carry an on-device transcript (no audio is recorded).
+            // "Recordings" = AI-screened calls, which carry an on-device transcript and maybe the caller's voice note.
             ActivityFilter.RECORDINGS -> db.calls().observeByDecision(ScreeningDecision.SCREEN_WITH_AI)
             ActivityFilter.SPAM -> db.calls().observeByOutcomes(listOf(CallOutcome.BLOCKED, CallOutcome.AI_REJECTED))
             ActivityFilter.NON_SPAM -> db.calls().observeByOutcomes(
@@ -86,9 +92,61 @@ class CallLogRepository(private val holder: DatabaseHolder) {
     suspend fun insert(record: CallRecordEntity): Long = holder.db().calls().insert(record)
     suspend fun get(id: Long) = holder.db().calls().get(id)
     suspend fun lastIntroduction(e164: String) = holder.db().calls().lastIntroduction(e164)
-    suspend fun update(record: CallRecordEntity) = holder.db().calls().update(record)
+
+    private val writes = Mutex()
+
+    /**
+     * Changes one call's row. A call is written from several places at once (the AI's result, a note being typed, a
+     * voice note arriving after the caller hung up, the end of the call), so each change reads the row and writes it
+     * back under one lock, and none of them undoes another.
+     */
+    suspend fun edit(id: Long, change: (CallRecordEntity) -> CallRecordEntity) = writes.withLock {
+        val dao = holder.db().calls()
+        dao.get(id)?.let { dao.update(change(it)) }
+    }
+
+    /** Ends a call's row, keeping "Voice note" as its result when the caller left one, whichever was written first. */
+    suspend fun finish(id: Long, change: (CallRecordEntity) -> CallRecordEntity) = writes.withLock {
+        val db = holder.db()
+        db.calls().get(id)?.let { r ->
+            val done = change(r)
+            db.calls().update(if (db.voiceNotes().exists(id)) done.copy(outcome = done.outcome.withVoiceNote()) else done)
+        }
+    }
+
+    // ── Notes typed during a call ──
+    fun observeNotes() = dbFlow { it.calls().observeNotes() }
+
+    // ── Voice notes left with the AI (1.5.0) ──
+    fun observeVoiceNotes() = dbFlow { it.voiceNotes().observeAll() }
+    suspend fun voiceNote(callId: Long) = holder.db().voiceNotes().get(callId)
+    /** The recording itself, ready to play. */
+    suspend fun voiceNoteAudio(callId: Long): RecordedNote? =
+        voiceNote(callId)?.let { RecordedNote(MuLaw.decode(it.audio), it.sampleRate) }
+    suspend fun markVoiceNoteHeard(callId: Long) = holder.db().voiceNotes().markHeard(callId, System.currentTimeMillis())
+
+    /** Stores the recording with its call. False when that call is gone from the history (cleared meanwhile). */
+    suspend fun saveVoiceNote(note: VoiceNoteEntity): Boolean = writes.withLock {
+        val db = holder.db()
+        db.withTransaction {
+            val r = db.calls().get(note.callId) ?: return@withTransaction false
+            db.voiceNotes().upsert(note)
+            db.calls().update(r.copy(outcome = r.outcome.withVoiceNote()))
+            true
+        }
+    }
     suspend fun appendTurn(turn: TranscriptTurnEntity) = holder.db().transcripts().insert(turn)
-    suspend fun purgeOlderThan(cutoff: Long) = holder.db().calls().deleteOlderThan(cutoff)
+    /**
+     * Settings › Delete transcripts and voice notes after. Calls older than [cutoff] go completely, except the ones with
+     * a note the user typed: those keep the note and lose what the caller said.
+     */
+    suspend fun purgeOlderThan(cutoff: Long) = holder.db().withTransaction {
+        val calls = holder.db().calls()
+        calls.deleteTranscriptsOlderThan(cutoff)
+        calls.deleteVoiceNotesOlderThan(cutoff)
+        calls.clearSummariesOlderThan(cutoff)
+        calls.deleteOlderThan(cutoff)
+    }
     suspend fun countFrom(e164: String) = holder.db().calls().countFrom(e164)
     suspend fun spamFrom(e164: String) = holder.db().calls().spamFrom(e164)
 }

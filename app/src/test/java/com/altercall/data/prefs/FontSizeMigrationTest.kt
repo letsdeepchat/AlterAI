@@ -27,8 +27,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Font size storage (1.4.3): a fresh install is Standard, a choice survives a restart, sizes saved on the older,
- * shrunken tiers are reset to Standard once, and unreadable data falls back to Standard instead of crashing.
+ * Font size storage: a fresh install is Standard, a choice survives a restart, sizes saved by any older version of the
+ * scale are reset to Standard once, and unreadable data falls back to Standard instead of crashing.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
@@ -41,10 +41,10 @@ class FontSizeMigrationTest {
 
     @After fun tearDown() = scopes.forEach { it.cancel() }
 
-    /** Built like AppModule's settings store: the corruption handler and the 1.4.3 reset. */
+    /** Built like AppModule's settings store: the corruption handler and the versioned font size. */
     private fun appStore(): DataStore<Preferences> = PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-        migrations = listOf(FontSizeReset),
+        migrations = listOf(FontSizeSchema),
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob()).also { scopes += it },
     ) { file }
 
@@ -63,49 +63,75 @@ class FontSizeMigrationTest {
         assertThat(SettingsRepository(appStore()).current().fontSize).isEqualTo(FontSizePreset.STANDARD)
     }
 
+    /** Lets another store open the same file, as after the app restarts. */
+    private fun closeStore() {
+        scopes.forEach { it.cancel() }
+        runBlocking { scopes.forEach { it.coroutineContext[Job]!!.join() } }
+        scopes.clear()
+    }
+
     @Test fun sizesSavedByOlderVersionsAreResetToStandardOnce() = runBlocking {
-        olderVersionSaved("font_size_v2" to "COMPACT", "font_size" to "LARGE", elder = true)
+        olderVersionSaved("font_size_v3" to "LARGE", "font_size_v2" to "COMPACT", "font_size" to "LARGE", "voice_id" to "kokoro:bf_emma")
         val store = appStore()
         val repo = SettingsRepository(store)
         assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
         val p = store.data.first()
-        assertThat(p[stringPreferencesKey("font_size_v2")]).isNull()
-        assertThat(p[stringPreferencesKey("font_size")]).isNull()
+        FontSizeSchema.STALE_KEYS.forEach { assertThat(it in p).isFalse() }
+        assertThat(p[FontSizeSchema.VERSION_KEY]).isEqualTo(FontSizeSchema.VERSION)
         // Nothing else is touched.
-        assertThat(repo.current().elderMode).isTrue()
+        assertThat(repo.current().voiceId).isEqualTo("kokoro:bf_emma")
     }
 
     @Test fun eachOldTierIsReset() {
-        for (key in listOf("font_size", "font_size_v2")) for (v in FontSizePreset.entries) {
+        for (key in listOf("font_size", "font_size_v2", "font_size_v3")) for (v in FontSizePreset.entries) {
             tmp.root.listFiles()?.forEach { it.deleteRecursively() }
             olderVersionSaved(key to v.name)
             runBlocking { assertThat(SettingsRepository(appStore()).current().fontSize).isEqualTo(FontSizePreset.STANDARD) }
-            scopes.forEach { it.cancel() }
-            runBlocking { scopes.forEach { it.coroutineContext[Job]!!.join() } }
-            scopes.clear()
+            closeStore()
         }
     }
 
-    @Test fun aChoiceMadeAfterTheResetIsKeptAcrossRestarts() = runBlocking {
-        olderVersionSaved("font_size_v2" to "COMPACT")
-        val store = appStore()
-        SettingsRepository(store).setFontSize(FontSizePreset.LARGE)
-        // A new repository on the same store, as after the app restarts: the reset doesn't run again.
-        assertThat(SettingsRepository(store).current().fontSize).isEqualTo(FontSizePreset.LARGE)
-        assertThat(FontSizeReset.shouldMigrate(store.data.first())).isFalse()
+    @Test fun aSizeSavedUnderAnotherSchemaVersionIsReset() {
+        runBlocking {
+            val store = appStore()
+            SettingsRepository(store).setFontSize(FontSizePreset.LARGE)
+            store.edit { it[FontSizeSchema.VERSION_KEY] = FontSizeSchema.VERSION - 1 }
+        }
+        closeStore()
+        runBlocking { assertThat(SettingsRepository(appStore()).current().fontSize).isEqualTo(FontSizePreset.STANDARD) }
+    }
+
+    @Test fun aPhoneInElderModeKeepsLargeTextAndGoesBackToStandardAfterwards() = runBlocking {
+        olderVersionSaved("font_size_v3" to "COMPACT", elder = true)
+        val repo = SettingsRepository(appStore())
+        assertThat(repo.current().elderMode).isTrue()
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.LARGE)
+        repo.setElderMode(false)
+        assertThat(repo.current().fontSize).isEqualTo(FontSizePreset.STANDARD)
+    }
+
+    @Test fun aChoiceMadeAfterTheResetIsKeptAcrossRestarts() {
+        olderVersionSaved("font_size_v3" to "COMPACT")
+        runBlocking { SettingsRepository(appStore()).setFontSize(FontSizePreset.LARGE) }
+        closeStore()
+        runBlocking { assertThat(SettingsRepository(appStore()).current().fontSize).isEqualTo(FontSizePreset.LARGE) }
+    }
+
+    @Test fun aChoiceMadeAfterWipingEverythingIsKept() {
+        runBlocking { SettingsRepository(appStore()).run { clear(); setFontSize(FontSizePreset.LARGE) } }
+        closeStore()
+        runBlocking { assertThat(SettingsRepository(appStore()).current().fontSize).isEqualTo(FontSizePreset.LARGE) }
     }
 
     @Test fun aChoiceSurvivesTheStoreBeingReopened() {
         runBlocking { SettingsRepository(appStore()).setFontSize(FontSizePreset.COMPACT) }
-        scopes.forEach { it.cancel() }
-        runBlocking { scopes.forEach { it.coroutineContext[Job]!!.join() } }
-        scopes.clear()
+        closeStore()
         runBlocking { assertThat(SettingsRepository(appStore()).current().fontSize).isEqualTo(FontSizePreset.COMPACT) }
     }
 
     @Test fun aCorruptValueFallsBackToStandard() = runBlocking {
         val store = appStore()
-        store.edit { it[stringPreferencesKey(FontSizeReset.CURRENT_KEY)] = "\u0000garbage" }
+        store.edit { it[FontSizeSchema.SIZE_KEY] = "\u0000garbage" }
         assertThat(SettingsRepository(store).current().fontSize).isEqualTo(FontSizePreset.STANDARD)
     }
 

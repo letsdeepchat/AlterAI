@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />            <!-- in-memory contact match + dialer lookup -->
     <!-- 1.0.6: asked for only when you create a contact, add a number to one, or favourite one. -->
     <uses-permission android:name="android.permission.WRITE_CONTACTS" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />             <!-- on-device STT/VAD during screening + simulator -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />             <!-- on-device STT/VAD during screening, voice notes, simulator -->
     <uses-permission android:name="android.permission.CALL_PHONE" />               <!-- TelecomManager.placeCall (Dialer) -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />    <!-- call audio routing -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -115,6 +115,7 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:taskAffinity="com.altercall.incall"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.AlterCall" />
 
         <!-- 1.0.9 Scam Guard: full-screen warning when a code arrives during a call with an unknown number. -->

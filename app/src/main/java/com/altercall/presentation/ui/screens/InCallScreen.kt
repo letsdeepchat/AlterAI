@@ -5,9 +5,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -62,11 +64,6 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -95,9 +92,13 @@ import com.altercall.presentation.ui.components.RiskBadge
 import com.altercall.presentation.ui.components.TranscriptBubble
 import com.altercall.presentation.ui.model.InCallPhase
 import com.altercall.presentation.ui.model.InCallUiState
+import com.altercall.presentation.ui.model.RecentNotesUi
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.cappedSp
 import androidx.compose.ui.text.style.TextOverflow
+import com.altercall.presentation.ui.components.AppDropdownMenuItem
+import com.altercall.presentation.ui.components.AppDropdownMenu
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /** Full-screen in-call + Live Screening Takeover UI. Shown over the lock screen by InCallActivity. */
 @Composable
@@ -136,16 +137,20 @@ fun InCallScreen(
     onSayForMe: (String, Boolean) -> Unit = { _, _ -> },
     /** Opens the ⋮ menu on first draw (screenshots only). */
     menuOpenInitially: Boolean = false,
-    /** Opens the note editor on first draw (screenshots only). */
-    noteOpenInitially: Boolean = false,
+    /** ⋮ › Note is open. Held by the activity so its Back key closes the note, not the call screen. */
+    noteOpen: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    /** Notes from earlier calls, listed under the one being typed. */
+    recentNotes: RecentNotesUi = RecentNotesUi(),
+    onUnlockNotes: () -> Unit = {},
+    onOpenCall: (Long) -> Unit = {},
 ) {
     var showReplies by remember { mutableStateOf(false) }
     var showKeypad by remember { mutableStateOf(false) }
-    var showNote by remember { mutableStateOf(noteOpenInitially) }
+    var showNote by noteOpen
     // After a "say this and hang up" line, the call is ending: no more lines to pick.
     var endingReply by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
-    if (confirmBlock) AlertDialog(
+    if (confirmBlock) AppAlertDialog(
         onDismissRequest = { confirmBlock = false },
         title = { Text("Block ${state.label.ifBlank { state.number ?: "this number" }}?") },
         text = { Text("This call ends now and future calls from this number are declined. You can unblock it in Settings › Blocked numbers.") },
@@ -179,7 +184,7 @@ fun InCallScreen(
         }
         Spacer(Modifier.height(14.dp))
         // Capped so a number still fits on one line at the largest font sizes (uncapped, 200 % showed only "+91").
-        Text(state.label, style = MaterialTheme.typography.headlineMedium, fontSize = cappedSp(MaterialTheme.typography.headlineMedium.fontSize, 1.1f),
+        Text(state.label, style = MaterialTheme.typography.headlineMedium, fontSize = cappedSp(20.sp, 1.1f),
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         if (state.number != null && state.number != state.label) Text(state.number, color = AlterColors.TextSecondary)
         if (state.elapsedLabel.isNotEmpty()) Text(state.elapsedLabel, color = AlterColors.TextSecondary, fontSize = 14.sp)
@@ -242,9 +247,6 @@ fun InCallScreen(
             Spacer(Modifier.height(14.dp))
             // The card hugs its rows; with a long list it fills the free space and scrolls.
             Box(Modifier.weight(1f).fillMaxWidth()) { ConferenceMembers(state.participants, onSeparate, onEndParticipant, Modifier) }
-        } else if (showNote && state.phase != InCallPhase.RINGING && state.phase != InCallPhase.ENDED) {
-            Spacer(Modifier.height(14.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) { NoteEditor(state.note.orEmpty(), onChange = onNote, onDone = { onNote(it); showNote = false }) }
         } else if (showKeypad && (state.phase == InCallPhase.ACTIVE || state.phase == InCallPhase.HOLDING)) {
             Spacer(Modifier.weight(1f))
             InCallKeypad(onDtmf)
@@ -328,8 +330,14 @@ fun InCallScreen(
         }
         Spacer(Modifier.height(12.dp))
     }
+    // On top of the call screen. A second call ringing takes the screen back, and the note is still there afterwards.
+    if (showNote && state.phase in NOTE_PHASES) CallNotePanel(
+        state, recentNotes, onChange = onNote, onDone = { showNote = false }, onHangUp = onHangUp, onUnlock = onUnlockNotes, onOpenCall = onOpenCall,
+    )
     }
 }
+
+private val NOTE_PHASES = setOf(InCallPhase.DIALING, InCallPhase.ACTIVE, InCallPhase.HOLDING)
 
 /** "On hold · Mom   Swap": the other call while you talk on this one. */
 @Composable
@@ -371,7 +379,7 @@ private fun MoreAction(
     var open by remember { mutableStateOf(openInitially) }
     Box {
         ToggleAction(Icons.Filled.MoreVert, "More", open, onClick = { open = true })
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(AlterColors.CardHigh)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(AlterColors.CardHigh)) {
             if (state.canAddCall) MenuRow(Icons.Filled.AddIcCall, "Add call") { open = false; onAddCall() }
             if (state.canMerge && state.otherCalls.isEmpty()) MenuRow(Icons.Filled.CallMerge, "Merge calls") { open = false; onMerge() }
             if (state.number != null) {
@@ -380,14 +388,14 @@ private fun MoreAction(
             }
             MenuRow(Icons.Filled.EditNote, if (state.note.isNullOrBlank()) "Take a note" else "Edit note") { open = false; onNote() }
             if (state.number != null && !state.known) MenuRow(Icons.Filled.Block, "Block number", "Ends this call. Future calls and texts are declined", AlterColors.Crimson) { open = false; onBlock() }
-            MenuRow(Icons.Filled.FiberManualRecord, "Record call", "Android doesn't let dialer apps record calls", enabled = false) {}
+            MenuRow(Icons.Filled.FiberManualRecord, "Record call", "Android doesn't let dialer apps record your conversations", enabled = false) {}
         }
     }
 }
 
 @Composable
 private fun MenuRow(icon: ImageVector, title: String, subtitle: String? = null, tint: Color = AlterColors.TextPrimary, enabled: Boolean = true, onClick: () -> Unit) {
-    DropdownMenuItem(
+    AppDropdownMenuItem(
         text = {
             Column {
                 Text(title, color = if (enabled) tint else AlterColors.TextMuted)
@@ -397,26 +405,6 @@ private fun MenuRow(icon: ImageVector, title: String, subtitle: String? = null, 
         leadingIcon = { Icon(icon, null, tint = if (enabled) tint else AlterColors.TextMuted) },
         enabled = enabled, onClick = onClick,
     )
-}
-
-/** ⋮ › Note: jot something down while you talk. Saved with this call as you type; the call summary turns to-dos into action items. */
-@Composable
-private fun NoteEditor(initial: String, onChange: (String) -> Unit, onDone: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlterColors.Card).padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Note for this call", color = AlterColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onDone(text) }) { Text("Done", color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold) }
-        }
-        OutlinedTextField(
-            // Saved as you type, so a call that ends with the note still open keeps it.
-            value = text, onValueChange = { text = it.take(2_000); onChange(text) },
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp),
-            placeholder = { Text("Names, numbers, \"call back tomorrow at 5\"…", color = AlterColors.TextMuted) },
-        )
-        Text("Saved on this phone with the call. To-dos become action items in the call summary.",
-            fontSize = 11.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(top = 6.dp))
-    }
 }
 
 /** Dual-SIM "Ask every time": the call waits here until a SIM is picked. */

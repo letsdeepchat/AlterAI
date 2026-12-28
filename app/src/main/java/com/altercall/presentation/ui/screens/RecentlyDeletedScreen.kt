@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.RestoreFromTrash
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,6 +37,7 @@ import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.model.TrashItemUi
 import com.altercall.presentation.ui.theme.AlterColors
 import androidx.compose.foundation.layout.FlowRow
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 class TrashActions(
     val onBack: () -> Unit = {},
@@ -92,7 +92,7 @@ fun RecentlyDeletedScreen(items: List<TrashItemUi>, actions: TrashActions, conte
             }
         }
     }
-    if (confirmEmpty) AlertDialog(
+    if (confirmEmpty) AppAlertDialog(
         onDismissRequest = { confirmEmpty = false },
         title = { Text("Empty Recently deleted?") },
         text = { Text("All ${items.size} conversations here are deleted for good. This can't be undone.") },

@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -76,9 +75,13 @@ import com.altercall.presentation.ui.components.PulsingDot
 import com.altercall.presentation.ui.components.ScreenHeader
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.components.TranscriptBubble
+import com.altercall.presentation.ui.components.VoiceNoteCard
 import com.altercall.presentation.ui.model.VaultUiState
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.MonoStyle
+import com.altercall.presentation.ui.components.AppDropdownMenuItem
+import com.altercall.presentation.ui.components.AppDropdownMenu
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 @Composable
 fun VaultScreen(
@@ -90,6 +93,9 @@ fun VaultScreen(
     contentPadding: PaddingValues = PaddingValues(),
     /** 1.3.0: a tapped reply for the assistant to say; true = hang up after it. */
     onReply: (String, Boolean) -> Unit = { _, _ -> },
+    /** 1.5.0: play back the voice note you left as the mock caller. */
+    onPlayVoiceNote: () -> Unit = {},
+    onSeekVoiceNote: (Long) -> Unit = {},
     /** 1.4.0: the Secret vault card (set up / change / forgot / turn off). */
     secretVault: (@Composable () -> Unit)? = null,
 ) {
@@ -101,7 +107,7 @@ fun VaultScreen(
     ) {
         item { ScreenHeader("Vault & Simulator", "Secret vault · privacy check · offline test mode") }
         if (secretVault != null) item(key = "secret-vault") { secretVault() }
-        item { Simulator(state, onStartSimulator, onStopSimulator, onGrantMic, onReply) }
+        item { Simulator(state, onStartSimulator, onStopSimulator, onGrantMic, onReply, onPlayVoiceNote, onSeekVoiceNote) }
         item(key = "privacy") { PrivacyCheck(state.privacy) }
         item {
             SectionCard(title = "Danger zone") {
@@ -117,7 +123,7 @@ fun VaultScreen(
         item { Spacer(Modifier.height(8.dp)) }
     }
     if (confirmWipe) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmWipe = false },
             title = { Text("Wipe all data?") },
             text = { Text("This cannot be undone. Call history, transcripts, rules and settings will be destroyed.") },
@@ -202,7 +208,10 @@ private fun AuditRow(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 }
 
 @Composable
-private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Unit, onGrantMic: () -> Unit, onReply: (String, Boolean) -> Unit = { _, _ -> }) {
+private fun Simulator(
+    state: VaultUiState, onStart: () -> Unit, onStop: () -> Unit, onGrantMic: () -> Unit, onReply: (String, Boolean) -> Unit,
+    onPlayVoiceNote: () -> Unit, onSeekVoiceNote: (Long) -> Unit,
+) {
     val sim = state.simulator
     val live = sim.live
     SectionCard(title = "Offline AI call simulator", trailing = {
@@ -230,7 +239,7 @@ private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Un
             CallReplyChips(live.intent?.intent, onReply = onReply)
             Spacer(Modifier.height(10.dp))
         }
-        if (sim.running && live.phase == LiveScreeningState.Phase.LISTENING) {
+        if (sim.running && (live.phase == LiveScreeningState.Phase.LISTENING || live.phase == LiveScreeningState.Phase.RECORDING)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Mic, null, tint = AlterColors.Amber); Spacer(Modifier.width(8.dp))
                 LevelMeter(live.level, AlterColors.Amber)
@@ -244,20 +253,25 @@ private fun Simulator(state: VaultUiState, onStart: () -> Unit, onStop: () -> Un
                 Text("${(i.confidence * 100).toInt()}% conf.", fontSize = 12.sp, color = AlterColors.TextMuted)
                 i.extractedName?.let { Spacer(Modifier.width(8.dp)); Text("· $it", fontSize = 12.sp, color = AlterColors.TextSecondary) }
             }
-            if (i.matchedTerms.isNotEmpty()) Text("cues: " + i.matchedTerms.take(6).joinToString(), style = MonoStyle.copy(fontSize = 11.sp), color = AlterColors.TextMuted)
+            if (i.matchedTerms.isNotEmpty()) Text("cues: " + i.matchedTerms.take(6).joinToString(), style = MonoStyle, color = AlterColors.TextMuted)
             Spacer(Modifier.height(8.dp))
         }
         live.resolution?.let { r ->
             val (txt, c) = when (r) {
                 ScreeningStateMachine.Resolution.REJECTED_SPAM -> "Decision: reject as spam & hang up" to AlterColors.Crimson
-                ScreeningStateMachine.Resolution.REJECTED_DEAD_AIR -> "Decision: dead air → hang up" to AlterColors.Crimson
+                ScreeningStateMachine.Resolution.REJECTED_DEAD_AIR -> "Decision: nobody spoke, hang up" to AlterColors.Crimson
                 ScreeningStateMachine.Resolution.ESCALATED -> "Decision: ring you with summary" to AlterColors.Emerald
-                ScreeningStateMachine.Resolution.MESSAGE_TAKEN -> "Decision: message taken" to AlterColors.Amber
+                ScreeningStateMachine.Resolution.MESSAGE_TAKEN -> "Decision: voice note taken" to AlterColors.Amber
+                ScreeningStateMachine.Resolution.NO_MESSAGE -> "Asked for a voice note, none left" to AlterColors.TextSecondary
                 ScreeningStateMachine.Resolution.REPLIED -> "Decision: reply for you & hang up" to AlterColors.Sky
                 ScreeningStateMachine.Resolution.FAILED_OPEN -> "Engine unavailable → would ring normally" to AlterColors.Amber
                 else -> "Ended" to AlterColors.TextSecondary
             }
             Pill(txt, c); Spacer(Modifier.height(10.dp))
+        }
+        sim.voiceNote?.let { v ->
+            VoiceNoteCard(v, sim.voicePlayback, locked = false, onPlayPause = onPlayVoiceNote, onSeek = onSeekVoiceNote, onUnlock = {})
+            Spacer(Modifier.height(10.dp))
         }
         when {
             !sim.micGranted -> OutlinedButton(onClick = onGrantMic, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Filled.Mic, null); Spacer(Modifier.width(8.dp)); Text("Allow microphone") }
@@ -275,6 +289,7 @@ fun phaseLabel(p: LiveScreeningState.Phase) = when (p) {
     LiveScreeningState.Phase.LISTENING -> "Listening"
     LiveScreeningState.Phase.THINKING -> "Classifying"
     LiveScreeningState.Phase.PROBING -> "Follow-up"
+    LiveScreeningState.Phase.RECORDING -> "Recording voice note"
     LiveScreeningState.Phase.CLOSING -> "Closing"
     LiveScreeningState.Phase.ESCALATED -> "Escalated"
     LiveScreeningState.Phase.DONE -> "Done"
@@ -297,9 +312,9 @@ fun CallReplyChips(intent: com.altercall.domain.CallerIntent?, compact: Boolean 
             androidx.compose.material3.OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Say for me…", color = AlterColors.TextPrimary)
             }
-            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
+            AppDropdownMenu(open, onDismissRequest = { open = false }) {
                 replies.forEach { r ->
-                    androidx.compose.material3.DropdownMenuItem(
+                    AppDropdownMenuItem(
                         text = { Text(r.text) },
                         onClick = { open = false; onReply(r.text, r.endsCall) },
                         trailingIcon = if (r.endsCall) { { Icon(Icons.Filled.CallEnd, contentDescription = "Hangs up after", tint = AlterColors.Sky) } } else null,

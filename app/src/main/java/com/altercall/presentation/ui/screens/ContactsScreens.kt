@@ -43,8 +43,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -77,6 +75,8 @@ import com.altercall.presentation.ui.model.ContactsUiState
 import com.altercall.presentation.ui.model.NewContactUi
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.cappedSp
+import com.altercall.presentation.ui.components.AppDropdownMenuItem
+import com.altercall.presentation.ui.components.AppDropdownMenu
 
 class ContactsActions(
     val onBack: () -> Unit = {},
@@ -336,9 +336,9 @@ fun NewContactScreen(state: NewContactUi, actions: NewContactActions, contentPad
                     }
                     Text("Change", color = AlterColors.Emerald, style = MaterialTheme.typography.labelLarge)
                 }
-                DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
+                AppDropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
                     state.accounts.forEach { a ->
-                        DropdownMenuItem(
+                        AppDropdownMenuItem(
                             text = { Text(a.label) },
                             leadingIcon = { if (a.key == state.accountKey) Icon(Icons.Filled.Check, null, tint = AlterColors.Emerald) },
                             onClick = { accountMenu = false; actions.onAccount(a.key) },

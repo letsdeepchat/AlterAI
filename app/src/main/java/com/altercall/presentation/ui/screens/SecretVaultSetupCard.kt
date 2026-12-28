@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +47,7 @@ import com.altercall.presentation.ui.model.SecretVaultSetupUi
 import com.altercall.presentation.ui.model.VaultSetupStep
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.security.vault.SecretDialCode
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 class VaultSetupActions(
     val onSetup: () -> Unit = {},
@@ -114,7 +114,7 @@ fun SecretVaultSetupCard(state: SecretVaultSetupUi, actions: VaultSetupActions) 
         VaultSetupStep.NONE -> Unit
         VaultSetupStep.NEW_CODE -> NewCodeDialog(first = !state.codeSet, onSave = actions.onSave, onDismiss = actions.onDismiss)
         VaultSetupStep.CURRENT_FOR_CHANGE, VaultSetupStep.CURRENT_FOR_OFF -> CurrentCodeDialog(state.wrongCurrent, actions.onCheckCurrent, actions.onDismiss)
-        VaultSetupStep.CONFIRM_OFF -> AlertDialog(
+        VaultSetupStep.CONFIRM_OFF -> AppAlertDialog(
             onDismissRequest = actions.onDismiss,
             title = { Text(stringResource(R.string.vault_off_title)) },
             text = { Text(stringResource(R.string.vault_off_body)) },
@@ -143,7 +143,7 @@ private fun NewCodeDialog(first: Boolean, onSave: (String, String) -> Unit, onDi
     val shapeProblem = if (digits.isEmpty()) null else SecretDialCode.validate(code)
     val problem = shapeProblem ?: if (confirm.isNotEmpty()) SecretDialCode.validate(code, SecretDialCode.fromDigits(confirm)) else null
     val ready = digits.isNotEmpty() && confirm.isNotEmpty() && problem == null
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (first) R.string.vault_code_dialog_title else R.string.vault_code_dialog_new_title)) },
         text = {
@@ -194,7 +194,7 @@ private fun problemText(p: SecretDialCode.Problem): String = stringResource(
 @Composable
 private fun CurrentCodeDialog(wrong: Boolean, onCheck: (String) -> Unit, onDismiss: () -> Unit) {
     var digits by remember { mutableStateOf("") }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.vault_verify_title)) },
         text = {

@@ -46,7 +46,7 @@ fun fontSizeLabel(p: FontSizePreset): String = when (p) {
 }
 
 /**
- * Settings › Font size (1.4.0): Compact, Standard or Large, with a live preview of a message thread, a call row and a
+ * Settings › Font size: Compact, Standard or Large, with a live preview of a message thread, a call row and a
  * subtitle. A choice is saved at once and every Callion screen rescales immediately, this one included, so the preview
  * always shows the size in use.
  */

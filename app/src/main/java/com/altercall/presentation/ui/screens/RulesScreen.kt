@@ -137,14 +137,14 @@ fun RulesScreen(
         item { VoiceStyleSection(state.voice, voiceActions) }
         item {
             SectionCard(title = "Privacy") {
-                Text("Auto-delete transcripts after", style = MaterialTheme.typography.bodyMedium)
+                Text("Auto-delete transcripts and voice notes after", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
                 val ret = listOf(7, 30, 90)
                 SegmentedControl(ret.map { it to "$it days" }, state.retentionDays, onRetention)
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Biometric lock for transcripts", style = MaterialTheme.typography.bodyMedium)
+                        Text("Biometric lock for transcripts and voice notes", style = MaterialTheme.typography.bodyMedium)
                         Text("Fingerprint, face or PIN before opening a conversation", style = MaterialTheme.typography.bodySmall, color = AlterColors.TextMuted)
                     }
                     Switch(checked = state.biometricLock, onCheckedChange = onBiometric, colors = alterSwitchColors())

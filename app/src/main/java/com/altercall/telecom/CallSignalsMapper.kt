@@ -36,8 +36,14 @@ class CallSignalsMapper(private val cc: CountryCodeProvider) {
         }
         val e164 = if (presentation == Presentation.ALLOWED) cc.normalize(raw) else null
         return CallSignals(raw, e164, presentation, verification, direction, isContact(raw), details.creationTimeMillis,
-            networkName = networkName(details.callerDisplayName, details.callerDisplayNamePresentation, raw))
+            networkName = networkName(details.callerDisplayName, details.callerDisplayNamePresentation, raw),
+            emergency = isEmergency(details, raw))
     }
+
+    private fun isEmergency(details: Call.Details, raw: String?): Boolean =
+        details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && details.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL)) ||
+            cc.isEmergency(raw)
 
     companion object {
         /**

@@ -36,7 +36,13 @@ data class CallUi(
     val predictedWhy: String? = null,
     /** 1.2.0: the note typed in the call screen during this call. */
     val note: String? = null,
+    /** 1.5.0: which call the note belongs to, and whether it has reached the database. */
+    val noteKey: Long = 0,
+    val noteSave: NoteSave = NoteSave.IDLE,
 )
+
+/** Where the in-call note stands, so a note that couldn't be saved never looks saved. */
+enum class NoteSave { IDLE, SAVING, SAVED, FAILED }
 
 /** The last call that ended, kept for [com.altercall.ai.guard.OtpGuard.GRACE_MS] so a code that arrives just after is still guarded. */
 data class EndedCall(val label: String, val number: String?, val known: Boolean, val outgoing: Boolean, val endedAt: Long)
@@ -98,7 +104,7 @@ class CallManager {
     fun toggleSpeaker() = svc?.toggleSpeaker()
     fun toggleHold() = svc?.toggleHold()
     fun toggleBluetooth() = svc?.toggleBluetooth()
-    fun setNote(text: String) = svc?.setNote(text)
+    fun setNote(key: Long, text: String) = svc?.setNote(key, text)
     fun swap(): Boolean = svc?.swap() ?: false
     fun merge(): Boolean = svc?.merge() ?: false
     /** Answer the waiting call; [endCurrent] hangs up the call you're on first, otherwise Android holds it. */

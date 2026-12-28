@@ -10,36 +10,35 @@ import android.os.VibratorManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.altercall.data.prefs.SettingsRepository
-import com.altercall.data.repository.ContactsDirectory
+import com.altercall.data.repository.ContactSearch
 import com.altercall.data.repository.ContactsLookup
 import com.altercall.presentation.ui.model.ContactUi
 import com.altercall.presentation.ui.model.DialerUiState
+import com.altercall.search.SearchQuery
 import com.altercall.telecom.OutgoingCalls
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import com.altercall.security.vault.SecretDialCode
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
-@OptIn(FlowPreview::class)
 @HiltViewModel
 class DialerViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val contacts: ContactsLookup,
-    private val directory: ContactsDirectory,
+    private val search: ContactSearch,
     private val outgoing: OutgoingCalls,
     settings: SettingsRepository,
     private val vault: com.altercall.data.repository.VaultRepository,
@@ -60,25 +59,22 @@ class DialerViewModel @Inject constructor(
     @Volatile private var tones = true
     @Volatile private var haptics = true
     private var toneGen: ToneGenerator? = null
-    /** Contact photos by contact id, so keypad suggestions show avatars (memory only). */
-    private var photos: Map<Long, String?> = emptyMap()
 
     init {
         viewModelScope.launch { settings.settings.collect { tones = it.dialpadTones; haptics = it.dialpadVibration } }
+        // Suggestions for the typed number, from the in-memory contact list (never persisted).
         viewModelScope.launch {
-            _state.map { it.query.ifBlank { it.input } }.distinctUntilChanged().debounce(150).collect { q ->
-                // Results exist only in this ViewModel's memory; never persisted.
-                val found = withContext(Dispatchers.IO) {
-                    if (photos.isEmpty() && contacts.hasPermission()) photos = directory.all().associate { it.id to it.photoThumbUri }
-                    val private = vault.privateNumbers().first()
-                    contacts.search(q).filterNot { private.hides(it.number) }
-                }.map { ContactUi(it.id, it.name, it.number, photos[it.id]) }
-                val input = _state.value.input
-                val owner = if (input.count(Char::isDigit) >= 5) withContext(Dispatchers.IO) { contacts.match(input)?.displayName } else null
-                _state.update { it.copy(contacts = found, contactsPermission = contacts.hasPermission(), inputContact = owner) }
+            combine(_state.map { it.input }.distinctUntilChanged(), search.snapshot) { typed, all -> typed to all }.collectLatest { (typed, all) ->
+                val found = if (typed.isBlank()) emptyList() else withContext(Dispatchers.Default) { all.index.ranked(SearchQuery.of(typed)).take(SUGGESTIONS) }
+                _state.update { it.copy(contacts = found, contactsPermission = all.permission) }
+                val owner = if (typed.count(Char::isDigit) >= 5) withContext(Dispatchers.IO) { contacts.match(typed)?.displayName } else null
+                _state.update { if (it.input == typed) it.copy(inputContact = owner) else it }
             }
         }
     }
+
+    /** The Dialer is on screen again: contacts may have been allowed or refused in the meantime. */
+    fun onShown() = search.refreshPermission()
 
     fun prefill(number: String) = setInput(number.filter { it.isDigit() || it in "+*#" })
     fun digit(d: String) {
@@ -90,7 +86,6 @@ class DialerViewModel @Inject constructor(
     fun longZero() = setInput(_state.value.input.removeSuffix("0") + "+")
     fun backspace() = setInput(_state.value.input.dropLast(1))
     fun clear() = setInput("")
-    fun query(q: String) = _state.update { it.copy(query = q) }
     fun pick(c: ContactUi) = setInput(c.number)
 
     fun call() {
@@ -161,6 +156,7 @@ class DialerViewModel @Inject constructor(
     override fun onCleared() { toneGen?.release(); toneGen = null; super.onCleared() }
 
     private companion object {
+        const val SUGGESTIONS = 5
         val TONES = mapOf(
             "0" to ToneGenerator.TONE_DTMF_0, "1" to ToneGenerator.TONE_DTMF_1, "2" to ToneGenerator.TONE_DTMF_2,
             "3" to ToneGenerator.TONE_DTMF_3, "4" to ToneGenerator.TONE_DTMF_4, "5" to ToneGenerator.TONE_DTMF_5,

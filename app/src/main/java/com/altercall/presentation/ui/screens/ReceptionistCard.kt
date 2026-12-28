@@ -75,7 +75,7 @@ object ReceptionistChoices {
         message,
     )
     val sales = listOf(decline, message, ring)
-    val scams = listOf(decline, ReceptionistChoice(R.string.rx_busy, R.string.rx_busy_help, RuleAction.KeepBusy))
+    val scams = listOf(decline, message, ReceptionistChoice(R.string.rx_busy, R.string.rx_busy_help, RuleAction.KeepBusy))
 
     /** The choice that stores [a], or null for a reply that isn't one of the listed ones (shown as a custom reply). */
     fun find(list: List<ReceptionistChoice>, a: RuleAction) = list.firstOrNull { it.action == a }

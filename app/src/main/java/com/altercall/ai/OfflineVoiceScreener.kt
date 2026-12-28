@@ -7,6 +7,10 @@ import android.util.Log
 import com.altercall.ai.ScreeningStateMachine.Action
 import com.altercall.ai.ScreeningStateMachine.Event
 import com.altercall.ai.tts.VoiceOutput
+import com.altercall.ai.voicenote.RecordedNote
+import com.altercall.ai.voicenote.SpeechEndpointer
+import com.altercall.ai.voicenote.VoiceNoteRecorder
+import com.altercall.ai.voicenote.VoiceNoteSource
 import com.altercall.domain.CallerIntent
 import com.altercall.domain.IntentResult
 import com.altercall.domain.Sensitivity
@@ -29,6 +33,12 @@ interface ScreeningCallControl {
     fun failOpen(reason: String)
     fun onTurn(speaker: Speaker, text: String, intent: CallerIntent?) {}
     fun onResolved(resolution: ScreeningStateMachine.Resolution, lastIntent: IntentResult?) {}
+    /** The AI has asked for a voice note and is about to record. [onVoiceNote] may or may not follow. */
+    fun onRecordingVoiceNote() {}
+    /** The caller's recording, also when they hung up while speaking. Called on any thread. */
+    fun onVoiceNote(note: RecordedNote) {}
+    /** Android gave the AI only silence from the caller, both to record and to transcribe. */
+    fun onCallerAudioBlocked() {}
 }
 
 /**
@@ -44,6 +54,7 @@ class OfflineVoiceScreener(
     private val vad: VoiceActivityDetector,
     private val classifier: IntentClassifier,
     private val scope: CoroutineScope,
+    private val recorder: VoiceNoteSource = VoiceNoteRecorder(),
 ) {
     private val _state = MutableStateFlow(LiveScreeningState())
     val state: StateFlow<LiveScreeningState> = _state
@@ -52,6 +63,8 @@ class OfflineVoiceScreener(
     private var job: Job? = null
     private var control: ScreeningCallControl? = null
     private var resolvedReported = false
+    /** The user has taken the call over: what the microphone still hears is their conversation, not a voice note. */
+    @Volatile private var dropNote = false
 
     fun start(
         script: ScreeningStateMachine.Script,
@@ -59,11 +72,14 @@ class OfflineVoiceScreener(
         control: ScreeningCallControl,
         audioUsage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION,
         rules: ReceptionistRules = ReceptionistRules.DEFAULT,
+        risk: Double = 0.0,
+        contactName: String? = null,
     ) {
         stop()
         this.control = control
-        val sm = ScreeningStateMachine(classifier, script, sensitivity, rules)
+        val sm = ScreeningStateMachine(classifier, script, sensitivity, rules, risk, contactName)
         machine = sm
+        dropNote = false
         resolvedReported = false
         _state.value = LiveScreeningState(phase = LiveScreeningState.Phase.GREETING)
         job = scope.launch {
@@ -75,6 +91,8 @@ class OfflineVoiceScreener(
                 val useVad = !stt.isOnDeviceAvailable()
                 _state.update { it.copy(sttMode = if (useVad) LiveScreeningState.SttMode.VAD_ONLY else LiveScreeningState.SttMode.ON_DEVICE) }
                 dispatch(Event.Start)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c // the call ended or the user took over: not an engine failure
             } catch (t: Throwable) {
                 Log.e(TAG, "screener crashed", t)
                 dispatch(Event.EngineFailure(t.message ?: t.javaClass.simpleName))
@@ -82,7 +100,26 @@ class OfflineVoiceScreener(
         }
     }
 
-    fun userTakeOver() { scope.launch { dispatch(Event.UserTakeOver) } }
+    fun userTakeOver() {
+        dropNote = true
+        job?.cancel() // stop listening and recording at once: from here on it is a private conversation
+        scope.launch { dispatch(Event.UserTakeOver) }
+    }
+
+    /** 1.5.0: the AI connected this caller but the user didn't pick up, so ask for a voice note instead. */
+    fun userDidNotAnswer() {
+        job = scope.launch {
+            try {
+                resolvedReported = false
+                dispatch(Event.UserDidNotAnswer)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.e(TAG, "voice note after no answer failed", t)
+                dispatch(Event.EngineFailure(t.message ?: t.javaClass.simpleName))
+            }
+        }
+    }
 
     /**
      * 1.3.0: say a line the user tapped. Whatever the assistant was doing (talking or listening) stops first, then the
@@ -140,6 +177,7 @@ class OfflineVoiceScreener(
                 if (sm.state !is ScreeningStateMachine.State.Resolved) dispatch(Event.SpeechDone)
             }
             is Action.Listen -> listen(action)
+            is Action.RecordVoiceNote -> recordVoiceNote(action, ctl)
             is Action.Classified -> _state.update {
                 it.copy(intent = action.result, phase = LiveScreeningState.Phase.THINKING, turns = it.turns.tagLastCaller(action.result.intent))
             }
@@ -177,6 +215,34 @@ class OfflineVoiceScreener(
         dispatch(event)
     }
 
+    private suspend fun recordVoiceNote(a: Action.RecordVoiceNote, ctl: ScreeningCallControl) {
+        _state.update { it.copy(phase = LiveScreeningState.Phase.RECORDING, partial = "") }
+        ctl.onRecordingVoiceNote()
+        var saved = false
+        val stop = recorder.record(a.maxMs, a.deadAirMs, onLevel = { l -> _state.update { it.copy(level = l) } }) { note ->
+            if (!dropNote) { saved = true; ctl.onVoiceNote(note) }
+        }
+        _state.update { it.copy(level = 0f) }
+        val event = when {
+            saved -> Event.VoiceNoteLeft
+            stop != SpeechEndpointer.Stop.BLOCKED -> Event.NoVoiceNote(captureBlocked = false)
+            // The phone's own speech service can sometimes still hear a call this app can't: then keep the text.
+            else -> writtenNote()
+        }
+        if (event is Event.NoVoiceNote && event.captureBlocked) ctl.onCallerAudioBlocked()
+        dispatch(event)
+    }
+
+    private suspend fun writtenNote(): Event {
+        if (_state.value.sttMode == LiveScreeningState.SttMode.VAD_ONLY) return Event.NoVoiceNote(captureBlocked = true)
+        val r = stt.listen(WRITTEN_NOTE_MS, ScreeningStateMachine.DEAD_AIR_MS, onPartial = { p -> _state.update { it.copy(partial = p) } })
+        _state.update { it.copy(partial = "") }
+        val text = r.transcript?.trim().orEmpty()
+        if (text.isEmpty()) return Event.NoVoiceNote(captureBlocked = true)
+        addTurn(Speaker.CALLER, text, null)
+        return Event.VoiceNoteLeft
+    }
+
     private suspend fun vadEvent(a: Action.Listen): Event {
         val v = vad.listen(a.maxMs, a.deadAirMs) { l -> _state.update { it.copy(level = l) } }
         return heardEvent("", v.speechDetected)
@@ -200,6 +266,7 @@ class OfflineVoiceScreener(
         is ScreeningStateMachine.State.Probing, is ScreeningStateMachine.State.KeepingBusy -> LiveScreeningState.Phase.PROBING
         ScreeningStateMachine.State.Closing -> LiveScreeningState.Phase.CLOSING
         is ScreeningStateMachine.State.Resolved -> LiveScreeningState.Phase.ESCALATED
+        ScreeningStateMachine.State.TakingMessage -> LiveScreeningState.Phase.CLOSING
         else -> LiveScreeningState.Phase.GREETING
     }
 
@@ -209,5 +276,8 @@ class OfflineVoiceScreener(
         else -> LiveScreeningState.Phase.DONE
     }
 
-    private companion object { const val TAG = "OfflineVoiceScreener" }
+    private companion object {
+        const val TAG = "OfflineVoiceScreener"
+        const val WRITTEN_NOTE_MS = 30_000L
+    }
 }

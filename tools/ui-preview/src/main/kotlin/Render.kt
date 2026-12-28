@@ -8,11 +8,13 @@ import com.altercall.presentation.ui.model.FamilyUiState
 import com.altercall.presentation.ui.model.GuardianUi
 import com.altercall.presentation.ui.model.ContactSuggestionUi
 import com.altercall.presentation.ui.model.BackupUiState
-import com.altercall.presentation.ui.components.ElderScale
+import com.altercall.presentation.ui.components.AppTextScale
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
@@ -46,6 +48,7 @@ import com.altercall.domain.ScreeningDecision
 import com.altercall.domain.Sensitivity
 import com.altercall.domain.Speaker
 import com.altercall.presentation.ui.model.*
+import com.altercall.search.SearchIndex
 import com.altercall.presentation.ui.screens.*
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.AlterTheme
@@ -60,7 +63,7 @@ private val FONT_SCALE = System.getenv("PREVIEW_FONT_SCALE")?.toFloatOrNull() ?:
 
 fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "screenshots").apply { mkdirs() }
-    val tall = mapOf("07_shield" to 2100, "58_shield_screening_off" to 2100, "59_call_summary" to 1500, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500)
+    val tall = mapOf("07_shield" to 2100, "58_shield_screening_off" to 2100, "59_call_summary" to 1500, "10_rules" to 1730, "11_vault_simulator" to 1400, "24_settings" to 1500, "80_strict_family" to 2100)
     // Optional second argument: only render shots whose name starts with it, or with any of a comma-separated list
     // (e.g. "2", "18_" or "01_,02_,77_").
     val only = args.getOrNull(1)?.split(',')?.filter { it.isNotBlank() }
@@ -70,7 +73,7 @@ fun main(args: Array<String>) {
         ImageComposeScene(
             width = (W_DP * DENSITY).toInt(), height = (hDp * DENSITY).toInt(),
             // Shots show Callion's default font size (Settings › Font size › Standard) on a phone at FONT_SCALE.
-            density = Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.DEFAULT, false)),
+            density = Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.DEFAULT)),
         ) {
             AlterTheme { Box(Modifier.fillMaxSize().androidStatusBarPadding()) { content() } }
         }.use { scene ->
@@ -90,6 +93,8 @@ private fun Modifier.androidStatusBarPadding() = this.padding(top = 0.dp)
 private val sampleCalls = listOf(
     CallItemUi(1, "Ravi (Amazon delivery)", "+91 98201 44120", "Today 2:41 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_ESCALATED, 0.41, CallerIntent.DELIVERY, "Caller ID not verified", "Ravi · Delivery — \"this is ravi from amazon, I have your parcel at the gate\"", "1m 12s"),
     CallItemUi(2, "+91 140 999 0004", "+91 140 999 0004", "Today 1:05 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_REJECTED, 0.78, CallerIntent.SCAM_URGENCY, "4 calls from sequential numbers in 10 min", "Unknown caller · Possible scam — \"your KYC is pending, account will be blocked\"", "0m 24s"),
+    CallItemUi(10, "+91 98450 77881", "+91 98450 77881", "Today 12:20 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.MESSAGE_TAKEN, 0.12, CallerIntent.UNKNOWN, "Caller ID not verified", null, "0m 48s",
+        voiceNote = VoiceNoteUi(18_200, isNew = true)),
     CallItemUi(3, "+1 415 555 0199", "+1 415 555 0199", "Today 11:30 AM", ScreeningDecision.BLOCK, CallOutcome.BLOCKED, 0.97, null, "Carrier verification FAILED (likely spoofed)", null),
     CallItemUi(4, "Mom", "+91 98765 43210", "Today 9:12 AM", ScreeningDecision.ALLOW, CallOutcome.ALLOWED, 0.0, null, "Saved contact", null, "6m 40s"),
     CallItemUi(5, "Hidden number", null, "Yesterday 7:48 PM", ScreeningDecision.SCREEN_WITH_AI, CallOutcome.AI_REJECTED, 0.52, CallerIntent.SILENCE, "Caller ID hidden (restricted)", "Dead air for 6 s — robocall pattern", "0m 15s"),
@@ -502,8 +507,40 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     },
     "56_call_note" to {
         InCallScreen(InCallUiState(label = "Ravi (Amazon delivery)", number = "+91 98201 44120", phase = InCallPhase.ACTIVE, elapsedLabel = "02:40",
-            known = true, note = "Parcel at the gate. Call back tomorrow at 5 pm to reschedule"),
-            {}, {}, {}, {}, {}, {}, {}, {}, noteOpenInitially = true)
+            known = true, note = "Parcel at the gate. Call back tomorrow at 5 pm to reschedule", noteKey = 1, noteSave = NoteSaveUi.SAVED),
+            {}, {}, {}, {}, {}, {}, {}, {}, noteOpen = remember { mutableStateOf(true) }, recentNotes = RecentNotesUi(listOf(
+                RecentNoteUi(11, "Ravi (Amazon delivery)", "Tuesday", "Leaves parcels with the guard after 6 pm", thisCaller = true),
+                RecentNoteUi(12, "Priya (Clinic)", "Yesterday", "Reports are ready. Bring the old prescription and the insurance card"),
+                RecentNoteUi(13, "+91 98450 77881", "20 Dec", "Plumber, comes at 5, 500 rupees"),
+            )))
+    },
+    // ── 1.5.0: voice notes, family who ring through in Strict ──
+    "79_voice_note" to {
+        MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            val item = sampleCalls.first { it.voiceNote != null }
+            DialerHomeScreen(
+                false, {}, false, {}, DialerUiState(), KeypadActions(),
+                ActivityUiState(ActivityFilterUi.ALL, listOf(item) + sampleCalls.filter { it.id != item.id }, expandedId = item.id, newVoiceNotes = 1,
+                    voicePlayback = VoicePlaybackUi(item.id, playing = true, positionMs = 7_000, durationMs = 18_200),
+                    transcript = listOf(
+                        TurnUi(Speaker.AI, "Hi, you've reached the AI call assistant for Deep. Please state your name and the reason for your call.", "12:20 PM"),
+                        TurnUi(Speaker.CALLER, "Haan, Deep se baat karni thi.", "12:20 PM", CallerIntent.UNKNOWN),
+                        TurnUi(Speaker.AI, ScreeningStateMachine.Script("Deep").voiceNotePrompt, "12:21 PM"),
+                    )), RecentsActions(), menu, p,
+            )
+        }
+    },
+    "80_strict_family" to {
+        MainScaffold(Tab.SHIELD, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
+            androidx.compose.foundation.layout.Column(Modifier.padding(p)) {
+                ShieldScreen(shieldState.copy(sensitivity = Sensitivity.STRICT, familyCount = 3), {}, {}, {}, {})
+            }
+        }
+    },
+    "81_family_picker" to {
+        MainScaffold(Tab.SHIELD, {}, showBottomBar = false) { p ->
+            GuardianPickerScreen(pickerState.copy(kind = PickKind.FAMILY, max = 20, remaining = 19), GuardianPickerActions(), p)
+        }
     },
     "57_incoming_intent" to {
         InCallScreen(InCallUiState(label = "+91 98201 44120", number = "+91 98201 44120", phase = InCallPhase.RINGING, riskScore = 0.08,
@@ -542,7 +579,7 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         val body = "123456 is your OTP for a transaction of Rs 49,999 at PAYU. Do not share it with anyone. -HDFC Bank"
         val d = com.altercall.ai.guard.OtpGuard.decide(body, com.altercall.ai.guard.CallContext(onCall = true, endedAgoMs = 0, callerKnown = false,
             callerLabel = "+91 98301 22110", callerNumber = "+919830122110", outgoing = false))!!
-        ElderScale(true) {
+        AppTextScale(com.altercall.domain.FontSizePreset.LARGE) { // elder mode
             ScamGuardScreen(ScamGuardUi(d.kind, d.title, d.advice, d.maskedBody, sender = "AX-HDFCBK", callerLabel = d.callerLabel, live = d.live,
                 guardianName = "Rahul", guardiansTexted = "Rahul and Priya"), ScamGuardActions())
         }
@@ -603,7 +640,7 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     },
     "71_font_size" to {
         androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.STANDARD, false)),
+            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.STANDARD)),
         ) {
             MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
                 SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.STANDARD), SettingsActions(), p)
@@ -634,13 +671,14 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
             DialerHomeScreen(
                 true, {}, true, {}, DialerUiState(), KeypadActions(),
-                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, missedCount = 1), RecentsActions(), menu, p,
+                ActivityUiState(ActivityFilterUi.ALL, sampleCalls, missedCount = 1), RecentsActions(), menu, p, query = "ar",
+                search = searchDialer("ar", SearchScope.ALL, SearchIndex(samplePeople, ContactUi::name, ContactUi::number), SearchIndex(sampleCalls, CallItemUi::title, CallItemUi::number)),
             )
         }
     },
     "78_font_size_compact" to {
         androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.COMPACT, false)),
+            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.COMPACT)),
         ) {
             MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
                 SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.COMPACT), SettingsActions(), p)
@@ -649,7 +687,7 @@ private fun newShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
     },
     "76_font_size_large" to {
         androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.LARGE, false)),
+            androidx.compose.ui.platform.LocalDensity provides Density(DENSITY, com.altercall.domain.TextScale.effective(FONT_SCALE, com.altercall.domain.FontSizePreset.LARGE)),
         ) {
             MainScaffold(Tab.DIALER, {}, showBottomBar = false) { p ->
                 SettingsScreen(SettingsPage.FONT_SIZE, CallSettingsUi(fontSize = com.altercall.domain.FontSizePreset.LARGE), SettingsActions(), p)
@@ -705,6 +743,7 @@ private val vaultState = SecretVaultUi(
 )
 
 private val familyState = FamilyUiState(
+    family = listOf(GuardianUi("+91 98765 43210", "Mom"), GuardianUi("022 2654 1100", "Home landline")),
     elderMode = true, guardianAlerts = true, ownerName = "Asha",
     guardians = listOf(GuardianUi("+91 98123 45678", "Rahul (son)"), GuardianUi("+91 98200 11223", "Priya (daughter)")),
     preview = com.altercall.ai.guard.GuardianAlerts.alert("Asha", com.altercall.ai.guard.SensitiveKind.OTP, "+919830122110", 1_765_543_440_000L,
@@ -720,7 +759,7 @@ private fun baseShots(): List<Pair<String, @Composable () -> Unit>> = listOf(
         MainScaffold(Tab.DIALER, {}, badges = mapOf(Tab.MESSAGES to 4)) { p ->
             DialerHomeScreen(
                 true, {}, false, {},
-                DialerUiState(input = "98765 4", query = "", contacts = listOf(
+                DialerUiState(input = "98765 4", contacts = listOf(
                     ContactUi(1, "Mom", "+91 98765 43210"), ContactUi(2, "Arjun Mehta", "+91 98765 40021"),
                 )), KeypadActions(),
                 ActivityUiState(ActivityFilterUi.ALL, sampleCalls, missedCount = 1), RecentsActions(), menu, p,

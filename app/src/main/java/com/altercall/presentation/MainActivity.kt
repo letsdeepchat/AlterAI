@@ -67,9 +67,9 @@ class MainActivity : FragmentActivity() {
         handleIntent(intent)
         val lastCrash = if (savedInstanceState == null) CrashLog.consume(this) else null
         setContent {
-            val textFlow = remember { settings.settings.map { it.fontSize to it.elderMode }.distinctUntilChanged() }
-            val text by textFlow.collectAsState(initial = com.altercall.domain.FontSizePreset.DEFAULT to false)
-            AlterTheme { com.altercall.presentation.ui.components.AppTextScale(text.first, text.second) {
+            val fontSizeFlow = remember { settings.settings.map { it.fontSize }.distinctUntilChanged() }
+            val fontSize by fontSizeFlow.collectAsState(initial = com.altercall.domain.FontSizePreset.DEFAULT)
+            AlterTheme { com.altercall.presentation.ui.components.AppTextScale(fontSize) {
                 var crashReport by remember { mutableStateOf(lastCrash) }
                 crashReport?.let { report -> CrashReportDialog(report) { crashReport = null } }
                 val acceptedFlow = remember { settings.settings.map<AppSettings, Boolean?> { it.disclosureAccepted }.distinctUntilChanged() }

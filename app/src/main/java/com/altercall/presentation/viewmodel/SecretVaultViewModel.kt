@@ -11,6 +11,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.altercall.R
+import com.altercall.ai.voicenote.VoiceNotePlayer
 import com.altercall.data.local.CallRecordEntity
 import com.altercall.data.local.SmsBox
 import com.altercall.data.repository.CallLogRepository
@@ -32,6 +33,8 @@ import com.altercall.presentation.ui.model.VaultMessageUi
 import com.altercall.presentation.ui.model.VaultNoteUi
 import com.altercall.presentation.ui.model.VaultSection
 import com.altercall.presentation.ui.model.VaultThreadUi
+import com.altercall.presentation.ui.model.VoiceNoteUi
+import com.altercall.presentation.ui.model.VoicePlaybackUi
 import com.altercall.security.vault.VaultSecretStore
 import com.altercall.security.vault.VaultSession
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -67,7 +70,7 @@ import javax.inject.Inject
 class SecretVaultViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val vault: VaultRepository,
-    calls: CallLogRepository,
+    private val calls: CallLogRepository,
     private val sms: SmsRepository,
     private val code: VaultSecretStore,
     private val session: VaultSession,
@@ -109,9 +112,10 @@ class SecretVaultViewModel @Inject constructor(
 
     private data class Lists(val calls: List<VaultCallUi>, val threads: List<VaultThreadUi>, val contacts: List<VaultContactUi>)
 
-    private val lists = combine(numbers, privateCalls, privateThreads) { nums, callRows, threadRows ->
+    private val lists = combine(numbers, privateCalls, privateThreads, calls.observeVoiceNotes()) { nums, callRows, threadRows, notes ->
+        val byCall = notes.associateBy { it.callId }
         Lists(
-            calls = callRows.map { it.toVaultUi(nameFor(it.e164, nums)) },
+            calls = callRows.map { r -> r.toVaultUi(nameFor(r.e164, nums), byCall[r.id]?.let { VoiceNoteUi(it.durationMs, isNew = it.heardAt == null) }) },
             threads = threadRows.map { t -> VaultThreadUi(t.threadKey, nameFor(t.threadKey, nums) ?: t.address, t.snippet, timeLabel(t.lastAt), t.unread) },
             contacts = nums.map { n ->
                 VaultContactUi(
@@ -123,9 +127,13 @@ class SecretVaultViewModel @Inject constructor(
         )
     }.flowOn(Dispatchers.Default)
 
-    private val extras = combine(launchable, suggestions, conversation) { l, s, c -> Triple(l, s, c) }
+    private val player = VoiceNotePlayer(context, viewModelScope)
 
-    val state: StateFlow<SecretVaultUi> = combine(section, lists, vault.observeNotes(), apps, extras) { sec, l, notes, appList, (launch, sugg, conv) ->
+    private data class Extras(val launchable: List<VaultAppUi>?, val suggestions: List<ContactSuggestionUi>, val conversation: VaultConversationUi?, val voice: VoicePlaybackUi?)
+
+    private val extras = combine(launchable, suggestions, conversation, player.state) { l, s, c, v -> Extras(l, s, c, player.toUi(v)) }
+
+    val state: StateFlow<SecretVaultUi> = combine(section, lists, vault.observeNotes(), apps, extras) { sec, l, notes, appList, x ->
         SecretVaultUi(
             section = sec,
             itemCount = l.contacts.size + notes.size + appList.size,
@@ -133,14 +141,26 @@ class SecretVaultViewModel @Inject constructor(
             contacts = l.contacts, calls = l.calls, threads = l.threads,
             notes = notes.map { VaultNoteUi(it.id, it.title, it.body, timeLabel(it.updatedAt)) },
             apps = appList,
-            conversation = conv,
-            launchable = launch,
-            suggestions = sugg,
+            conversation = x.conversation,
+            launchable = x.launchable,
+            suggestions = x.suggestions,
+            voicePlayback = x.voice,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SecretVaultUi())
 
-    fun setSection(s: VaultSection) { section.value = s; openKey.value = null }
+    // Locking the vault (or leaving Callion, which locks it) silences a voice note that is playing.
+    init { viewModelScope.launch { session.unlocked.collect { if (!it) player.stop() } } }
+
+    fun setSection(s: VaultSection) { section.value = s; openKey.value = null; player.pause() }
     fun lock() = session.lock()
+
+    fun toggleVoiceNote(callId: Long) {
+        if (!session.unlocked.value) return
+        player.toggle(callId, load = { calls.voiceNoteAudio(callId)?.also { calls.markVoiceNoteHeard(callId) } },
+            onMissing = { viewModelScope.launch { _events.send(context.getString(R.string.voice_note_missing)) } })
+    }
+    fun seekVoiceNote(callId: Long, positionMs: Long) = player.seek(callId, positionMs)
+    override fun onCleared() { player.stop(); super.onCleared() }
 
     fun openThread(key: String) {
         openKey.value = key
@@ -219,7 +239,7 @@ class SecretVaultViewModel @Inject constructor(
     private fun nameFor(number: String?, nums: List<com.altercall.data.local.VaultNumberEntity>): String? =
         number?.let { n -> nums.firstOrNull { PhoneKey.same(it.number, n, countryCode) }?.name }
 
-    private fun CallRecordEntity.toVaultUi(vaultName: String?): VaultCallUi {
+    private fun CallRecordEntity.toVaultUi(vaultName: String?, voiceNote: VoiceNoteUi?): VaultCallUi {
         val name = displayName?.takeIf { it.isNotBlank() } ?: vaultName
         val number = e164 ?: context.getString(R.string.vault_unknown_number)
         return VaultCallUi(
@@ -231,6 +251,7 @@ class SecretVaultViewModel @Inject constructor(
             timeLabel = timeLabel(startedAt),
             durationLabel = durationMs.takeIf { it >= 1_000 }?.let(::durationLabel),
             summary = (note?.takeIf { it.isNotBlank() } ?: summary?.takeIf { it.isNotBlank() }),
+            voiceNote = voiceNote,
         )
     }
 

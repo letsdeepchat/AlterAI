@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +50,7 @@ import com.altercall.backup.BackupCrypto
 import com.altercall.presentation.ui.components.SectionCard
 import com.altercall.presentation.ui.model.BackupUiState
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 class BackupActions(
     val onBack: () -> Unit = {},
@@ -153,7 +153,7 @@ internal fun PasswordDialog(
     val strength = BackupCrypto.strength(pass)
     val ok = if (needConfirm) strength > 0 && pass == again else pass.isNotEmpty()
     val vt = if (show) VisualTransformation.None else PasswordVisualTransformation()
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
         text = {

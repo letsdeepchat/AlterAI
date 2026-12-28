@@ -40,9 +40,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.altercall.R
 import com.altercall.presentation.ui.components.CheckRow
 import com.altercall.presentation.ui.components.Pill
 import com.altercall.presentation.ui.components.PulsingDot
@@ -56,6 +59,13 @@ import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.alterSwitchColors
 
 enum class RoleKind { CALL_SCREENING, DIALER, SMS }
+
+/** Who rings and who talks to the AI in each mode, with the effect on texts. [com.altercall.ai.CallPipeline] holds the rules. */
+fun sensitivityHelp(s: Sensitivity): String = when (s) {
+    Sensitivity.STRICT -> "Only family rings directly. The AI answers everyone else, saved contacts included. Texts are filtered harder."
+    Sensitivity.BALANCED -> "Contacts and family ring directly. The AI answers everyone else, then connects them or takes a voice note depending on why they're calling and how risky the call looks. Recommended."
+    Sensitivity.CONTACTS_ONLY -> "Only saved contacts ring directly. The AI answers everyone else, even family you haven't saved. Texts from numbers you haven't saved are filtered harder."
+}
 
 @Composable
 fun ShieldScreen(
@@ -92,14 +102,21 @@ fun ShieldScreen(
                     state.sensitivity, onSensitivity,
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    when (state.sensitivity) {
-                        Sensitivity.STRICT -> "Declines likely spam before it rings, and takes a message when a caller stays vague. Texts are filtered harder."
-                        Sensitivity.BALANCED -> "Declines only near-certain spam; other unknown callers talk to the AI first. Recommended."
-                        Sensitivity.CONTACTS_ONLY -> "Calls as in Balanced. Texts from numbers you haven't saved are filtered harder."
-                    },
-                    style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary,
-                )
+                Text(sensitivityHelp(state.sensitivity), style = MaterialTheme.typography.bodySmall, color = AlterColors.TextSecondary)
+                // Strict with nobody on the list would send every caller to the AI, so say so right where it's chosen.
+                if (state.sensitivity == Sensitivity.STRICT && state.familyCount != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (state.familyCount == 0) stringResource(R.string.shield_family_none)
+                            else pluralStringResource(R.plurals.shield_family_count, state.familyCount, state.familyCount),
+                            style = MaterialTheme.typography.bodyMedium, color = if (state.familyCount == 0) AlterColors.Amber else AlterColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = onFamily) { Text(stringResource(if (state.familyCount == 0) R.string.shield_family_choose else R.string.shield_family_edit)) }
+                    }
+                }
             }
         }
         item {
@@ -214,10 +231,23 @@ private fun ScreeningCard(state: ShieldUiState, onToggle: (Boolean) -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         val on = state.screeningOn
-        FlowStep(1, "Contacts ring straight away", "No AI, nothing loaded", AlterColors.Emerald)
+        val strict = on && state.sensitivity == Sensitivity.STRICT
+        when {
+            strict -> FlowStep(1, "Family rings straight away", "The people you chose, and your family guardians", AlterColors.Emerald)
+            state.sensitivity == Sensitivity.CONTACTS_ONLY -> FlowStep(1, "Saved contacts ring straight away", "No AI, nothing loaded", AlterColors.Emerald)
+            else -> FlowStep(1, "Contacts and family ring straight away", "No AI, nothing loaded", AlterColors.Emerald)
+        }
         FlowStep(2, "Numbers you blocked are declined", "Always, even with screening off", AlterColors.Crimson)
-        FlowStep(3, "Unknown callers talk to the AI first", if (on) "It asks who they are and why they're calling" else "Skipped: they ring like anyone else", if (on) AlterColors.Amber else AlterColors.TextMuted)
-        FlowStep(4, "Real callers ring you; the rest leave a summary", if (on) "Bank 1600 lines and numbers you allowed always ring" else "Skipped", if (on) AlterColors.Sky else AlterColors.TextMuted)
+        FlowStep(3, if (strict) "Everyone else talks to the AI first" else "Unknown callers talk to the AI first", if (on) "It asks who they are and why they're calling" else "Skipped: they ring like anyone else", if (on) AlterColors.Amber else AlterColors.TextMuted)
+        FlowStep(4, "Real callers ring you; the rest leave a voice note", when {
+            !on -> "Skipped"
+            state.sensitivity == Sensitivity.BALANCED -> "Bank 1600 lines and numbers you allowed always ring"
+            else -> "You can hear how urgent it is before you call back"
+        }, if (on) AlterColors.Sky else AlterColors.TextMuted)
+        if (on && state.dialerRoleHeld && state.callerAudioBlocked) {
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.shield_audio_blocked), style = MaterialTheme.typography.bodySmall, color = AlterColors.Amber)
+        }
         if (on && !state.dialerRoleHeld) {
             Spacer(Modifier.height(4.dp))
             Text("Make Callion your phone app for the AI to answer. Until then it can only silence likely spam.",

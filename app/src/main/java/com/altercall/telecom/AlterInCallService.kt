@@ -24,6 +24,7 @@ import com.altercall.ai.OfflineVoiceScreener
 import com.altercall.ai.ScreeningCallControl
 import com.altercall.ai.ScreeningStateMachine
 import com.altercall.ai.VoiceActivityDetector
+import com.altercall.ai.voicenote.RecordedNote
 import com.altercall.ai.guard.VerifiedDirectory
 import com.altercall.ai.tts.VoiceOutputFactory
 import com.altercall.data.local.CallRecordEntity
@@ -37,11 +38,13 @@ import com.altercall.domain.CallDirection
 import com.altercall.domain.CallOutcome
 import com.altercall.domain.CallerIntent
 import com.altercall.domain.IntentResult
+import com.altercall.domain.RiskVerdict
 import com.altercall.domain.ScreeningDecision
 import com.altercall.domain.Speaker
 import com.altercall.presentation.call.InCallActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -49,15 +52,20 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
  * Mode B — ROLE_DIALER InCallService (we are the phone UI).
  *
- * For calls the risk engine marks SCREEN_WITH_AI: answer silently, run the offline
- * conversation, then reject / escalate / take a message. Every failure path converges on
+ * For calls [CallPipeline] sends to the AI: answer silently, run the offline
+ * conversation, then reject / escalate / take a voice note. Every failure path converges on
  * [failOpen] -> ring the user. The service never disconnects a call except on an explicit
  * reject decision or a user action.
  *
@@ -81,6 +89,7 @@ class AlterInCallService : InCallService() {
     @Inject lateinit var classifier: IntentClassifier
     @Inject lateinit var voices: VoiceOutputFactory
     @Inject lateinit var copilot: PostCallCopilot
+    @Inject lateinit var voiceNotes: VoiceNoteKeeper
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
     @Inject lateinit var autoReplier: com.altercall.inbox.AutoReplier
 
@@ -116,8 +125,19 @@ class AlterInCallService : InCallService() {
         var info: List<String> = emptyList()
         /** Copilot: what an unknown caller is probably calling about, before anyone speaks. */
         var predicted: IntentPrediction? = null
-        /** In-call ⋮ › Note: saved with the call when it ends. */
+        /** In-call More › Note. [saveNote] writes it to the call's row while it is being typed. */
         var note: String? = null
+        var noteJob: Job? = null
+        @Volatile var noteSave = NoteSave.IDLE
+        /** Creating the row for a note and writing the finished call must not both insert one. */
+        val rowLock = Mutex()
+        /** The AI has talked to this caller, whether or not it still is. */
+        var aiHandled = false
+        /** The AI asked for a voice note, so what follows the call depends on whether one was left. */
+        @Volatile var voiceNoteAsked = false
+        @Volatile var voiceNoteLeft = false
+        /** Runs while the user is being rung for a caller the AI connected. */
+        var answerTimer: Job? = null
         /** The AI loaded the voice for this call (balanced by [releaseAi]). */
         var voiceHeld = false
         var evaluated: ScreeningCoordinator.Evaluated? = null
@@ -219,6 +239,7 @@ class AlterInCallService : InCallService() {
         Log.i(TAG, "call ${s.key} ended ($why); ${sessions.size} other call(s)")
         runCatching { s.call.unregisterCallback(callback) }
         s.incomingJob?.cancel()
+        s.answerTimer?.cancel()
         val outcome = s.outcome ?: if (s.aiActive) CallOutcome.MISSED else null
         if (s.aiActive) {
             screener?.callerHungUp() // records the resolution; the screener then idles
@@ -337,20 +358,23 @@ class AlterInCallService : InCallService() {
 
     /**
      * The incoming-call pipeline (see [CallPipeline]): each step runs only if the one before didn't settle the call.
-     * Steps 1–4 are cheap lookups; step 5 (the AI) runs only for an unknown caller and loads its voice on the spot.
+     * Steps 1–4 are cheap lookups; step 5 (the AI) runs only for a caller they send to it and loads its voice on the spot.
      */
     private fun handleIncoming(s: Session) = scope.launch {
-        // Step 1 · Identify. A saved contact rings now: no scoring, no model, no AI.
+        // Step 1 · Identify. Whoever may ring directly in this mode rings now: no scoring, no model, no AI.
         var name: String? = null
         val signals = mapper.map(s.call.details) { raw -> coordinator.contactName(raw).also { name = it } != null }
         s.known = name != null
         s.networkName = signals.networkName.takeIf { name == null }
         s.label = name ?: s.networkName ?: signals.e164 ?: if (signals.e164 == null && s.number.isNullOrBlank()) "Hidden number" else s.number!!
-        val contact = name
-        if (contact != null) { // CallPipeline.identify: a contact settles the call here
-            s.evaluated = coordinator.contact(signals, contact)
-            s.info = CallerInfo.lines(nameFromNetwork = false, series = signals.series, introduction = null, helpline = null)
-            ringNormally(s, null)
+        val st = settings.current()
+        val known = CallPipeline.identify(coordinator.caller(signals, st.sensitivity), st.sensitivity, st.screeningOn)
+        if (known != null) {
+            s.evaluated = coordinator.identified(signals, name, known)
+            s.info = CallerInfo.lines(nameFromNetwork = s.networkName != null, series = signals.series, introduction = null, helpline = null)
+            if (s.ended || stateOf(s.call) != Call.STATE_RINGING) return@launch
+            Log.i(TAG, "call ${s.key}: ${known.route} (${known.reason})")
+            if (known.route == CallPipeline.Route.VERIFY) verify(s) else ringNormally(s, null)
             return@launch
         }
         val introduction = coordinator.lastIntroduction(signals.e164)
@@ -362,25 +386,34 @@ class AlterInCallService : InCallService() {
         // Steps 2–3 · Switch and rules: the risk engine's verdict, routed by the global screening switch.
         val raw = coordinator.cached(signals) ?: withTimeoutOrNull(2_500) { coordinator.evaluate(signals, null) }
         s.predicted = IntentPredictor.badge(predicting.await(), raw?.verdict?.score)
-        val step = CallPipeline.route(raw?.verdict, settings.current().screeningOn)
-        s.evaluated = raw?.routed(step)
+        val step = CallPipeline.route(raw?.verdict, st.sensitivity, st.screeningOn)
+        s.evaluated = raw?.routed(step) ?: coordinator.unscored(signals).takeIf { step.route == CallPipeline.Route.VERIFY }
         // The caller may have hung up while we were scoring: never ring or answer a call that is gone.
         if (s.ended || stateOf(s.call) != Call.STATE_RINGING) return@launch
         Log.i(TAG, "call ${s.key}: ${step.route} (${step.reason})")
 
         when (step.route) {
-            CallPipeline.Route.DECLINE -> {
-                s.outcome = CallOutcome.BLOCKED
-                s.call.reject(false, null)
-            }
-            CallPipeline.Route.VERIFY -> {
-                // Step 4 · Readiness. Anything missing → ring instead (fail open).
-                val reason = cannotScreenReason()
-                if (reason == null) startAiScreening(s) else ringNormally(s, reason)
-            }
+            CallPipeline.Route.DECLINE -> declineBlocked(s)
+            CallPipeline.Route.VERIFY -> verify(s, raw?.verdict)
             CallPipeline.Route.RING, CallPipeline.Route.SILENCE ->
                 ringNormally(s, step.reason.takeIf { raw == null })
         }
+    }
+
+    /**
+     * Step 4 · Readiness, then the AI. If the AI can't take the call, near-certain spam is declined and everyone else
+     * rings (fail open). [verdict] is the risk engine's own, before routing.
+     */
+    private fun verify(s: Session, verdict: RiskVerdict? = null) {
+        val reason = cannotScreenReason()
+        if (reason == null) { startAiScreening(s); return }
+        val step = CallPipeline.withoutAi(verdict, reason)
+        if (step.route == CallPipeline.Route.DECLINE) { s.evaluated = s.evaluated?.routed(step); declineBlocked(s) } else ringNormally(s, reason)
+    }
+
+    private fun declineBlocked(s: Session) {
+        s.outcome = CallOutcome.BLOCKED
+        s.call.reject(false, null)
     }
 
     /** Pipeline step 4: any missing precondition means passive logging and normal ringing. */
@@ -405,12 +438,12 @@ class AlterInCallService : InCallService() {
     }
 
     /**
-     * Pipeline step 5 · Verify. Runs only for an unknown caller the AI can take now. The voice is loaded here, while
+     * Pipeline step 5 · Verify. Runs only for a caller the AI was given and can take now. The voice is loaded here, while
      * the caller still hears ringing, and given back by [releaseAi] as soon as the AI is done with this call.
      */
     private fun startAiScreening(s: Session) = scope.launch {
         if (s.ended) return@launch
-        s.aiActive = true
+        s.aiActive = true; s.aiHandled = true
         val e = s.evaluated!!
         s.recordId = runCatching { coordinator.log(e, HandlingMode.DIALER_ROLE, CallOutcome.MISSED) }.getOrNull()
         if (s.ended) return@launch
@@ -446,6 +479,8 @@ class AlterInCallService : InCallService() {
             st.sensitivity,
             control(s),
             rules = st.receptionist,
+            risk = e.verdict.score,
+            contactName = s.label.takeIf { s.known },
         )
     }
 
@@ -471,22 +506,36 @@ class AlterInCallService : InCallService() {
                 ScreeningStateMachine.Resolution.ESCALATED -> CallOutcome.AI_ESCALATED
                 ScreeningStateMachine.Resolution.MESSAGE_TAKEN -> CallOutcome.MESSAGE_TAKEN
                 ScreeningStateMachine.Resolution.USER_TOOK_OVER -> CallOutcome.USER_TOOK_OVER
-                ScreeningStateMachine.Resolution.CALLER_HUNG_UP -> CallOutcome.MISSED
+                ScreeningStateMachine.Resolution.CALLER_HUNG_UP, ScreeningStateMachine.Resolution.NO_MESSAGE -> CallOutcome.MISSED
                 ScreeningStateMachine.Resolution.FAILED_OPEN -> CallOutcome.FAILED_OPEN
                 ScreeningStateMachine.Resolution.REPLIED -> CallOutcome.AI_REPLIED
             }
-            // The AI has finished with this call (rang you, took a message, hung up): free its voice now.
-            mainHandler.post { releaseAi(s) }
+            // The AI has finished with this call (took a voice note, hung up): free its voice now. After connecting a
+            // caller it stays ready, because it takes a voice note if you don't pick up; answering frees it.
+            if (resolution != ScreeningStateMachine.Resolution.ESCALATED) mainHandler.post { releaseAi(s) }
             val id = s.recordId ?: return
+            val outcome = s.outcome!!
+            val summary = screener?.state?.value?.summary
             appScope.launch {
                 runCatching {
-                    callLog.get(id)?.let { r ->
-                        callLog.update(r.copy(outcome = s.outcome!!, intent = lastIntent?.intent, intentConfidence = lastIntent?.confidence,
-                            callerStatedName = lastIntent?.extractedName, summary = screener?.state?.value?.summary))
+                    callLog.finish(id) { r ->
+                        r.copy(outcome = outcome, intent = lastIntent?.intent, intentConfidence = lastIntent?.confidence,
+                            callerStatedName = lastIntent?.extractedName, summary = summary)
                     }
                 }
             }
         }
+
+        override fun onRecordingVoiceNote() { s.voiceNoteAsked = true }
+
+        override fun onVoiceNote(note: RecordedNote) {
+            val id = s.recordId ?: return
+            s.voiceNoteLeft = true
+            // The app scope outlives the call: most callers hang up right after speaking.
+            appScope.launch { voiceNotes.keep(id, note); settings.setCallerAudioBlocked(false) }
+        }
+
+        override fun onCallerAudioBlocked() { appScope.launch { settings.setCallerAudioBlocked(true) } }
     }
 
     /** Legit caller: put them on hold (or keep muted), ring the user, full-screen takeover UI. */
@@ -501,6 +550,26 @@ class AlterInCallService : InCallService() {
         // full-screen intent above covers the locked case.
         runCatching { startActivity(Intent(this, InCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         publish(summary)
+        s.answerTimer?.cancel()
+        s.answerTimer = scope.launch { delay(ANSWER_WAIT_MS); nobodyAnswered(s) }
+    }
+
+    /** You were rung for a caller the AI connected and didn't pick up: the AI goes back to them and takes a voice note. */
+    private suspend fun nobodyAnswered(s: Session) {
+        val sc = screener
+        // Only a caller the AI really talked to. If the AI had failed, it can't take a voice note either: keep ringing.
+        if (s.ended || !s.escalated || sc == null || sc.state.value.resolution != ScreeningStateMachine.Resolution.ESCALATED) return
+        stopRinging()
+        s.escalated = false; s.outcome = null
+        shownKey = null; s.notification = null
+        notifications.cancel(CallNotifications.ID_CALL)
+        if (stateOf(s.call) == Call.STATE_HOLDING) {
+            s.call.unhold()
+            withTimeoutOrNull(3_000) { while (stateOf(s.call) == Call.STATE_HOLDING) delay(50) }
+        }
+        if (s.ended || !s.aiActive) return
+        publish()
+        sc.userDidNotAnswer()
     }
 
     private fun failOpen(s: Session, reason: String) {
@@ -581,6 +650,7 @@ class AlterInCallService : InCallService() {
     private fun takeOver(s: Session) {
         screener?.userTakeOver()
         stopRinging()
+        s.answerTimer?.cancel()
         s.aiActive = false; s.escalated = false
         if (stateOf(s.call) == Call.STATE_HOLDING) s.call.unhold()
         if (stateOf(s.call) == Call.STATE_RINGING) s.call.answer(VideoProfile.STATE_AUDIO_ONLY)
@@ -614,9 +684,53 @@ class AlterInCallService : InCallService() {
         focused()?.let { val on = router.routes.current != AudioRoute.BLUETOOTH; if (on) it.speaker = false; router.bluetooth(on); publish() }
     }
 
-    /** Call screen › ⋮ › Note. Saved with this call's history row when it ends. */
-    internal fun setNote(text: String) {
-        focused()?.let { s -> s.note = text.trim().take(NOTE_MAX).ifBlank { null }; publish() }
+    /**
+     * Call screen › More › Note. Saved to this call's history row as it is typed, so nothing can lose it. [key] is the
+     * call the note was opened for: another call may have taken over the screen between a letter and this.
+     */
+    internal fun setNote(key: Long, text: String) {
+        val s = sessions.values.firstOrNull { it.key == key } ?: return
+        val note = text.trim().take(NOTE_MAX).ifBlank { null }
+        if (note == s.note) return
+        s.note = note
+        s.noteSave = NoteSave.SAVING
+        s.noteJob?.cancel()
+        s.noteJob = appScope.launch {
+            delay(NOTE_SAVE_MS) // one write per pause in typing, not one per letter
+            s.noteSave = runCatching { saveNote(s) }.fold({ NoteSave.SAVED }) {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "couldn't save the note yet", it) // tried again with the next letter and when the call ends
+                NoteSave.FAILED
+            }
+            scope.launch { publish() }
+        }
+        publish()
+    }
+
+    /** Writes the note now. A call that isn't in the history yet (it is still going on) gets its row here. */
+    private suspend fun saveNote(s: Session) = withContext(NonCancellable) { // a row half created would be created twice
+        s.rowLock.withLock {
+            val id = s.recordId
+            when {
+                id != null -> callLog.edit(id) { it.copy(note = s.note) }
+                s.note != null && !s.ended -> s.recordId = newRecord(s, CallOutcome.ALLOWED, 0)
+            }
+        }
+    }
+
+    /** A conference isn't a call in the history, but the people in it are: its note goes to the first of them. */
+    private fun noteOwner(s: Session): Session =
+        if (!s.conferencePart) s else live().firstOrNull { it.call.parent === s.call && !it.conferencePart } ?: s
+
+    /** The history row of a call the AI didn't handle. Null when there is nothing to log it from. */
+    private suspend fun newRecord(s: Session, outcome: CallOutcome?, talked: Long): Long? {
+        val e = s.evaluated
+        return when {
+            s.outgoing || s.conferencePart -> callLog.insert(outgoingRecord(s, talked).copy(note = s.note))
+            e != null && outcome != null -> coordinator.log(e, HandlingMode.DIALER_ROLE, outcome, durationMs = talked, note = s.note)
+            outcome != null -> callLog.insert(unscoredRecord(s, outcome, talked).copy(note = s.note))
+            else -> null
+        }
     }
     internal fun toggleHold() { focused()?.let { if (stateOf(it.call) == Call.STATE_HOLDING) it.call.unhold() else it.call.hold() } }
     internal fun dtmf(c: Char) { focused()?.call?.let { it.playDtmfTone(c); it.stopDtmfTone() } }
@@ -732,22 +846,25 @@ class AlterInCallService : InCallService() {
         }
         appScope.launch {
             runCatching {
-                val id = s.recordId
-                val written: Long? = when {
-                    // Each person in a conference is logged as their own call; the conference itself isn't a call.
-                    s.conferencePart -> null
-                    id != null -> id.also {
-                        callLog.get(id)?.let { r ->
-                            callLog.update(r.copy(outcome = final ?: r.outcome, durationMs = if (talked > 0) talked else now - r.startedAt, note = s.note ?: r.note))
+                s.noteJob?.cancel()
+                val written: Long? = s.rowLock.withLock {
+                    val id = s.recordId
+                    when {
+                        // Each person in a conference is logged as their own call; the conference itself isn't a call.
+                        s.conferencePart && id == null -> null
+                        id != null -> id.also {
+                            callLog.finish(id) { r ->
+                                r.copy(outcome = final ?: r.outcome, durationMs = if (talked > 0 || !s.aiHandled) talked else now - r.startedAt, note = s.note,
+                                    topReason = if (s.outgoing) outgoingRecord(s, talked).topReason else r.topReason)
+                            }
                         }
+                        else -> newRecord(s, final, talked)
                     }
-                    s.outgoing -> callLog.insert(outgoingRecord(s, talked).copy(note = s.note))
-                    e != null && final != null -> coordinator.log(e, HandlingMode.DIALER_ROLE, final, durationMs = talked, note = s.note)
-                    final != null -> callLog.insert(unscoredRecord(s, final, talked).copy(note = s.note))
-                    else -> null
                 }
-                // Copilot: a summary and action items for a call you took notes on or that the AI talked to.
-                if (written != null && (s.note != null || id != null)) copilot.afterCall(written, s.label.takeIf { s.known })
+                // Copilot: a summary and action items for a call you took notes on or that the AI talked to. A caller's
+                // voice note has its own notification, so that call doesn't get a second one.
+                if (s.voiceNoteAsked && !s.voiceNoteLeft) delay(500) // the recording ends a moment after the call does
+                if (written != null && (s.note != null || s.aiHandled) && !s.voiceNoteLeft) copilot.afterCall(written, s.label.takeIf { s.known })
             }.onFailure { Log.w(TAG, "couldn't log call ${s.key}", it) }
             // 1.1.0 auto-reply ("I'm driving…"): not for blocked or suspicious callers. Since 1.2.0 every unknown
             // caller is routed to the AI, so the risk score (not the routing) says who is suspicious.
@@ -802,7 +919,7 @@ class AlterInCallService : InCallService() {
             known = s.known, outgoing = s.outgoing,
             audio = router.routes,
             predicted = s.predicted?.label, predictedWhy = s.predicted?.why,
-            note = s.note,
+            note = noteOwner(s).note, noteKey = noteOwner(s).key, noteSave = noteOwner(s).noteSave,
         ))
     }
 
@@ -813,6 +930,9 @@ class AlterInCallService : InCallService() {
     private companion object {
         const val TAG = "AlterInCall"
         const val NOTE_MAX = 2_000
+        const val NOTE_SAVE_MS = 300L
+        /** How long you are rung for a caller the AI connected before it takes a voice note instead. */
+        const val ANSWER_WAIT_MS = 30_000L
         /** Step 5a: how long the caller may hear ringing while the voice loads. Kokoro loads in ≈1–3 s. */
         const val VOICE_LOAD_BUDGET_MS = 3_500L
     }

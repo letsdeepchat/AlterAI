@@ -55,10 +55,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +86,10 @@ import com.altercall.presentation.ui.model.ScheduleOption
 import com.altercall.presentation.ui.model.ThreadUiState
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.components.largeFont
+import com.altercall.presentation.ui.components.AppDropdownMenuItem
+import com.altercall.presentation.ui.components.AppDropdownMenu
+import com.altercall.presentation.ui.components.AppAlertDialog
+import com.altercall.presentation.ui.components.AppBottomSheet
 
 class ThreadActions(
     val onBack: () -> Unit = {},
@@ -139,7 +140,7 @@ fun ThreadScreen(
     var riskExpanded by remember { mutableStateOf(false) }
     if (reporting) ReportSheet(state.title, state.reportsMade, onPick = { reporting = false; actions.onReport(it) }, onDismiss = { reporting = false })
     revealId?.let { id ->
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { revealId = null },
             title = { Text("Show the hidden code?") },
             text = { Text("This code arrived while you were on a call with an unknown number. Show it only if you asked for it yourself. Never read it to a caller.") },
@@ -185,11 +186,11 @@ private fun TopBar(state: ThreadUiState, actions: ThreadActions, onReport: () ->
             if (state.canCall) IconButton(onClick = actions.onCall) { Icon(Icons.Filled.Call, "Call", tint = AlterColors.Emerald) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (state.label == SmsLabel.SPAM) DropdownMenuItem(text = { Text("Not spam") }, onClick = { menu = false; actions.onNotSpam() })
-                    else DropdownMenuItem(text = { Text("Mark as spam & block") }, onClick = { menu = false; actions.onMarkSpam() })
-                    DropdownMenuItem(text = { Text("Report scam or spam…") }, onClick = { menu = false; onReport() })
-                    DropdownMenuItem(text = { Text("Delete conversation", color = AlterColors.Crimson) }, onClick = { menu = false; actions.onDelete() })
+                AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (state.label == SmsLabel.SPAM) AppDropdownMenuItem(text = { Text("Not spam") }, onClick = { menu = false; actions.onNotSpam() })
+                    else AppDropdownMenuItem(text = { Text("Mark as spam & block") }, onClick = { menu = false; actions.onMarkSpam() })
+                    AppDropdownMenuItem(text = { Text("Report scam or spam…") }, onClick = { menu = false; onReport() })
+                    AppDropdownMenuItem(text = { Text("Delete conversation", color = AlterColors.Crimson) }, onClick = { menu = false; actions.onDelete() })
                 }
             }
         }
@@ -300,7 +301,7 @@ private fun Bubble(m: MessageUi, actions: ThreadActions, onAskReveal: (Long) -> 
         ) {
             Icon(Icons.Filled.GppMaybe, null, tint = AlterColors.Amber, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Code hidden by Scam Guard (arrived during a call with an unknown number) · Show", fontSize = 11.sp, color = AlterColors.Amber)
+            Text("Code hidden by Scam Guard (arrived during a call with an unknown number) · Show", fontSize = 12.sp, color = AlterColors.Amber)
         }
         // FlowRow so "Send now" / "Cancel" wrap to a new line at large font sizes instead of being squeezed letter by letter.
         FlowRow(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -308,24 +309,24 @@ private fun Bubble(m: MessageUi, actions: ThreadActions, onAskReveal: (Long) -> 
                 MessageStatusUi.SCHEDULED -> {
                     Icon(Icons.Filled.Schedule, null, tint = AlterColors.Sky, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Scheduled · ${m.timeLabel}", fontSize = 11.sp, color = AlterColors.Sky)
+                    Text("Scheduled · ${m.timeLabel}", fontSize = 12.sp, color = AlterColors.Sky)
                     Spacer(Modifier.width(8.dp))
-                    Text("Send now", fontSize = 11.sp, color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { actions.onSendNow(m.id) })
+                    Text("Send now", fontSize = 12.sp, color = AlterColors.Emerald, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { actions.onSendNow(m.id) })
                     Spacer(Modifier.width(10.dp))
-                    Text("Cancel", fontSize = 11.sp, color = AlterColors.TextSecondary, modifier = Modifier.clickable { actions.onCancelScheduled(m.id) })
+                    Text("Cancel", fontSize = 12.sp, color = AlterColors.TextSecondary, modifier = Modifier.clickable { actions.onCancelScheduled(m.id) })
                 }
                 MessageStatusUi.FAILED -> {
                     Icon(Icons.Filled.ErrorOutline, null, tint = AlterColors.Crimson, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Not sent · Tap to retry", fontSize = 11.sp, color = AlterColors.Crimson, modifier = Modifier.clickable { actions.onRetry(m.id) })
+                    Text("Not sent · Tap to retry", fontSize = 12.sp, color = AlterColors.Crimson, modifier = Modifier.clickable { actions.onRetry(m.id) })
                 }
                 MessageStatusUi.DELIVERED -> {
-                    Text(m.timeLabel, fontSize = 11.sp, color = AlterColors.TextMuted)
+                    Text(m.timeLabel, fontSize = 12.sp, color = AlterColors.TextMuted)
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Filled.DoneAll, "Delivered", tint = AlterColors.Emerald, modifier = Modifier.size(13.dp))
                 }
-                MessageStatusUi.SENDING -> Text("Sending…", fontSize = 11.sp, color = AlterColors.TextMuted)
-                else -> Text(m.timeLabel, fontSize = 11.sp, color = AlterColors.TextMuted)
+                MessageStatusUi.SENDING -> Text("Sending…", fontSize = 12.sp, color = AlterColors.TextMuted)
+                else -> Text(m.timeLabel, fontSize = 12.sp, color = AlterColors.TextMuted)
             }
         }
     }
@@ -356,24 +357,24 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
                         .clickable(enabled = state.roleHeld) { plusMenu = true },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Add, "Attach or more actions", tint = if (state.roleHeld) AlterColors.Emerald else AlterColors.TextMuted) }
-                DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }) {
-                    if (state.isNew) DropdownMenuItem(
+                AppDropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }) {
+                    if (state.isNew) AppDropdownMenuItem(
                         text = { Text("Add recipients") }, leadingIcon = { Icon(Icons.Filled.GroupAdd, null) },
                         onClick = { plusMenu = false; actions.onOpenContacts() },
                     )
-                    DropdownMenuItem(
+                    AppDropdownMenuItem(
                         text = { Text("Share a contact") }, leadingIcon = { Icon(Icons.Filled.Contacts, null) },
                         onClick = { plusMenu = false; actions.onShareContact() },
                     )
-                    DropdownMenuItem(
+                    AppDropdownMenuItem(
                         text = { Text("Schedule send") }, leadingIcon = { Icon(Icons.Filled.Schedule, null) }, enabled = canSend,
                         onClick = { plusMenu = false; scheduleMenu = true },
                     )
                 }
-                DropdownMenu(expanded = scheduleMenu, onDismissRequest = { scheduleMenu = false }) {
+                AppDropdownMenu(expanded = scheduleMenu, onDismissRequest = { scheduleMenu = false }) {
                     Text("Schedule send", style = MaterialTheme.typography.labelLarge, color = AlterColors.TextSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     ScheduleOption.entries.forEach { o ->
-                        DropdownMenuItem(text = { Text(o.label) }, onClick = { scheduleMenu = false; actions.onSchedule(o) })
+                        AppDropdownMenuItem(text = { Text(o.label) }, onClick = { scheduleMenu = false; actions.onSchedule(o) })
                     }
                 }
             }
@@ -395,7 +396,7 @@ private fun Composer(state: ThreadUiState, actions: ThreadActions) {
             val seg = SmsSegments.of(state.draft)
             Text(
                 "${seg.remaining} left · ${seg.parts} SMS" + if (seg.unicode) " · Unicode" else "",
-                fontSize = 11.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(start = 56.dp, top = 2.dp),
+                fontSize = 12.sp, color = AlterColors.TextMuted, modifier = Modifier.padding(start = 56.dp, top = 2.dp),
             )
         }
         Spacer(Modifier.height(2.dp))
@@ -430,7 +431,7 @@ private fun QuickReplies(replies: List<String>, onPick: (String) -> Unit) {
 @Composable
 private fun ContactPickerSheet(p: ContactPickerUi, actions: ThreadActions) {
     var newGroup by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(
+    AppBottomSheet(
         onDismissRequest = actions.onCloseContacts,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AlterColors.Card,

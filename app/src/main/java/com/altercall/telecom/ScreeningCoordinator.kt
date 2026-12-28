@@ -12,6 +12,7 @@ import com.altercall.data.prefs.SettingsRepository
 import com.altercall.data.repository.CallLogRepository
 import com.altercall.data.repository.ContactsLookup
 import com.altercall.data.repository.CountryCodeProvider
+import com.altercall.data.repository.FamilyRepository
 import com.altercall.data.repository.RuleRepository
 import com.altercall.data.repository.SmsRepository
 import com.altercall.domain.CallOutcome
@@ -19,7 +20,9 @@ import com.altercall.domain.CallSignals
 import com.altercall.domain.RiskContribution
 import com.altercall.domain.RiskVerdict
 import com.altercall.domain.ScreeningDecision
+import com.altercall.domain.Sensitivity
 import com.altercall.domain.SignalSource
+import com.altercall.domain.VerificationStatus
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withTimeoutOrNull
@@ -38,6 +41,7 @@ class ScreeningCoordinator(
     private val cc: CountryCodeProvider,
     private val calls: CallLogRepository,
     private val sms: SmsRepository,
+    private val family: FamilyRepository,
 ) {
     data class Evaluated(val signals: CallSignals, val verdict: RiskVerdict, val contactName: String?) {
         /** The same verdict with the decision the pipeline actually took, which is what the history and Shield record. */
@@ -57,11 +61,29 @@ class ScreeningCoordinator(
         return Evaluated(signals, verdict, contactName).also { e -> key(signals)?.let { recent[it] = System.currentTimeMillis() to e } }
     }
 
-    /** Pipeline step 1: a saved contact rings without being scored. This is only the call-history row for it. */
-    fun contact(signals: CallSignals, contactName: String): Evaluated = Evaluated(
+    /** Pipeline step 1's question: who is this, for the screening mode in use? */
+    suspend fun caller(signals: CallSignals, mode: Sensitivity): CallPipeline.Caller = CallPipeline.Caller(
+        isContact = signals.isContact,
+        // Looked up only where it can change the answer, so a contact's call never waits for the database to open.
+        isFamily = mode != Sensitivity.CONTACTS_ONLY && (mode == Sensitivity.STRICT || !signals.isContact) &&
+            runCatching { family.isFamily(signals.e164 ?: signals.rawHandle) }.getOrDefault(false),
+        spoofed = signals.verification == VerificationStatus.FAILED,
+        emergency = signals.emergency,
+    )
+
+    /** Step 1 settled the call by who is calling, so nothing was scored. This is only the call-history row for it. */
+    fun identified(signals: CallSignals, contactName: String?, step: CallPipeline.Step): Evaluated = Evaluated(
         signals,
-        RiskVerdict(ScreeningDecision.ALLOW, 0.0, listOf(RiskContribution(SignalSource.CONTACT, -10.0, CallPipeline.CONTACT)), null, 0),
+        RiskVerdict(step.decision, 0.0, listOf(RiskContribution(SignalSource.CONTACT, -10.0, step.reason)), null, 0),
         contactName,
+    )
+
+    /** Scoring took too long: the AI takes the call knowing only what any unknown number has, the base rate for spam. */
+    fun unscored(signals: CallSignals): Evaluated = Evaluated(
+        signals,
+        RiskVerdict(ScreeningDecision.SCREEN_WITH_AI, SpamRiskEngine.sigmoid(SpamRiskEngine.PRIOR_LOGIT),
+            listOf(RiskContribution(SignalSource.ML_MODEL, 0.0, CallPipeline.NOT_SCORED)), null, 0),
+        null,
     )
 
     /** Verdict from the screening pass for this call, if it happened within the last 30 s. */
@@ -127,7 +149,7 @@ class ScreeningCoordinator(
         ),
     )
 
-    private fun config(sensitivity: com.altercall.domain.Sensitivity) = SpamRiskEngine.Config(
+    private fun config(sensitivity: Sensitivity) = SpamRiskEngine.Config(
         sensitivity = sensitivity,
         defaultCountryCode = cc.callingCode(),
         localHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),

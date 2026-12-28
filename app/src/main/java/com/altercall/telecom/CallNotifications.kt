@@ -40,7 +40,37 @@ class CallNotifications(private val context: Context) {
                 setSound(null, null); enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
+            NotificationChannel(CH_VOICE_NOTE, context.getString(R.string.channel_voice_note), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = context.getString(R.string.channel_voice_note_desc)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
         ))
+    }
+
+    /**
+     * "Voice note from Ravi · 0:18". Opens the call in the history with its player; Call back opens the keypad with the
+     * number. Posted as soon as the note is saved, and once more, silently, with its [text]: not if the user has already
+     * opened or dismissed it.
+     */
+    fun postVoiceNote(recordId: Long, caller: String?, length: String, text: String?, number: String?) {
+        val id = VOICE_NOTE_ID_BASE + (recordId % 10_000).toInt()
+        if (text != null && runCatching { nm.activeNotifications.none { it.id == id } }.getOrDefault(false)) return
+        val body = text ?: context.getString(R.string.voice_note_tap)
+        val b = Notification.Builder(context, CH_VOICE_NOTE)
+            .setSmallIcon(R.drawable.ic_stat_shield)
+            .setContentTitle(context.getString(R.string.voice_note_from, callerName(caller), length))
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentIntent(activityPI(10 + (recordId % 1000).toInt() * 16, Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_OPEN_CALL).putExtra(MainActivity.EXTRA_CALL_ID, recordId)))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_MISSED_CALL)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (!number.isNullOrBlank()) b.addAction(Notification.Action.Builder(null, context.getString(R.string.voice_note_call_back),
+            activityPI(11 + (recordId % 1000).toInt() * 16, Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null))
+                .setPackage(context.packageName))).build())
+        runCatching { nm.notify(id, b.build()) }
     }
 
     /** Copilot: "Call summary · Ravi" after a call you took notes on or that the AI talked to. Opens that call in the history. */
@@ -233,6 +263,8 @@ class CallNotifications(private val context: Context) {
         const val CH_SUMMARY = "summary"
         const val CH_COPILOT = "copilot"
         const val COPILOT_ID_BASE = 20_000
+        const val CH_VOICE_NOTE = "voice_notes"
+        const val VOICE_NOTE_ID_BASE = 40_000
         const val ID_CALL = 42
         private const val TAG = "CallNotifications"
         const val UNKNOWN_CALLER = "Unknown caller"

@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.LocalPhone
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.altercall.ai.guard.SensitiveKind
 import com.altercall.presentation.ui.theme.AlterColors
 import com.altercall.presentation.ui.theme.MonoStyle
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /** What the full-screen OTP-on-call warning shows. Pure, so it renders in tools/ui-preview. */
 data class ScamGuardUi(
@@ -148,7 +148,7 @@ fun ScamGuardScreen(state: ScamGuardUi, actions: ScamGuardActions) {
             }
         }
     }
-    if (confirmReveal) AlertDialog(
+    if (confirmReveal) AppAlertDialog(
         onDismissRequest = { confirmReveal = false },
         title = { Text("Show the code?") },
         text = { Text("Only if you asked for it yourself, on a website or an app you opened. Never read a code to anyone on a call, whoever they say they are.") },

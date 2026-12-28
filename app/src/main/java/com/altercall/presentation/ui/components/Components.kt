@@ -208,7 +208,7 @@ fun TranscriptBubble(speaker: Speaker, text: String, meta: String?, intent: Call
         ) {
             Text(
                 when (speaker) { Speaker.AI -> "AI assistant"; Speaker.CALLER -> "Caller"; Speaker.SYSTEM -> "System" },
-                fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 color = when { isSystem -> AlterColors.Amber; isAi -> AlterColors.Emerald; else -> AlterColors.Sky },
             )
             Spacer(Modifier.height(2.dp))
@@ -217,7 +217,7 @@ fun TranscriptBubble(speaker: Speaker, text: String, meta: String?, intent: Call
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (intent != null) { IntentChip(intent); Spacer(Modifier.width(6.dp)) }
-                    if (meta != null) Text(meta, fontSize = 10.sp, color = AlterColors.TextMuted)
+                    if (meta != null) Text(meta, fontSize = 12.sp, color = AlterColors.TextMuted)
                 }
             }
         }
@@ -270,29 +270,4 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
             }
         }
     }
-}
-
-/** Elder mode (1.3.0): text this much larger than the phone's own setting, capped so layouts still fit. */
-const val ELDER_FONT_BOOST = com.altercall.domain.TextScale.ELDER_BOOST
-
-/**
- * Elder mode's bigger text for everything inside [content]. It scales on top of the phone's font size and stops at
- * 2x, the largest size every Callion screen is checked at.
- */
-@Composable
-fun ElderScale(enabled: Boolean, content: @Composable () -> Unit) =
-    AppTextScale(com.altercall.domain.FontSizePreset.DEFAULT, enabled, content)
-
-/**
- * Settings › Font size (1.4.0) and elder mode, for everything inside [content]: the phone's font scale × the preset ×
- * elder mode, clamped by [com.altercall.domain.TextScale.effective]. Changing the preset rescales text at once, with
- * no restart, because only LocalDensity's fontScale changes.
- */
-@Composable
-fun AppTextScale(preset: com.altercall.domain.FontSizePreset, elder: Boolean, content: @Composable () -> Unit) {
-    // Always the same provider, so switching the size only rescales text. Branching here would make Compose
-    // rebuild everything inside, which resets navigation back to the start screen.
-    val d = LocalDensity.current
-    val scaled = androidx.compose.ui.unit.Density(d.density, com.altercall.domain.TextScale.effective(d.fontScale, preset, elder))
-    androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaled, content = content)
 }

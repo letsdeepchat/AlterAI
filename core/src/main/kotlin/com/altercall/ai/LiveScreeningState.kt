@@ -19,7 +19,8 @@ data class LiveScreeningState(
     /** 1.3.0: the assistant is keeping a scam caller busy (time-waster) instead of hanging up. */
     val keepingBusy: Boolean = false,
 ) {
-    enum class Phase { IDLE, GREETING, LISTENING, THINKING, PROBING, CLOSING, ESCALATED, DONE, FAILED }
+    /** RECORDING (1.5.0): the caller is leaving a voice note. */
+    enum class Phase { IDLE, GREETING, LISTENING, THINKING, PROBING, RECORDING, CLOSING, ESCALATED, DONE, FAILED }
     enum class SttMode { ON_DEVICE, VAD_ONLY }
     data class Turn(val speaker: Speaker, val text: String, val atMs: Long, val intent: CallerIntent? = null)
 }

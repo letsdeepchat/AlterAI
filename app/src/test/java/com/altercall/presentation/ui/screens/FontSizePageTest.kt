@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,9 +64,7 @@ class FontSizePageTest {
     @Test fun choosingLargeIsSavedAndShownAtOnce() {
         show()
         compose.onNodeWithText("Large").performClick()
-        compose.waitUntil(5_000) { runBlocking { repo.current().fontSize } == FontSizePreset.LARGE }
-        compose.waitForIdle()
-        compose.onNodeWithText("Large").assertIsSelected()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Large").and(isSelected())).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Standard").assertIsNotSelected()
         assertThat(runBlocking { repo.current().fontSize }).isEqualTo(FontSizePreset.LARGE)
     }
@@ -74,7 +74,7 @@ class FontSizePageTest {
         compose.setContent {
             val s by repo.settings.collectAsState(initial = AppSettings())
             AlterTheme {
-                com.altercall.presentation.ui.components.AppTextScale(s.fontSize, s.elderMode) {
+                com.altercall.presentation.ui.components.AppTextScale(s.fontSize) {
                     fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
                 }
             }

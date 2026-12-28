@@ -9,6 +9,8 @@ import com.altercall.domain.RuleType
 import com.altercall.domain.ScreeningDecision
 import com.altercall.domain.Sensitivity
 import com.altercall.domain.Speaker
+import com.altercall.search.SearchIndex
+import com.altercall.search.SearchQuery
 
 /** UI state models. Pure Kotlin so screens are previewable/renderable without Android. */
 
@@ -53,6 +55,10 @@ data class ShieldUiState(
     val spamTextsToday: Int = 0,
     val otpGuard: Boolean = true,
     val reportsMade: Int = 0,
+    /** Who rings straight through in Strict: family and guardians together. Null while loading. */
+    val familyCount: Int? = null,
+    /** Android gave the AI no sound from the last caller it tried to record. */
+    val callerAudioBlocked: Boolean = false,
 ) {
     val protectionLevel: String get() = when {
         !aiEnabled -> "Paused"
@@ -79,19 +85,34 @@ data class CallItemUi(
     val isContact: Boolean = false,
     /** Short time for the compact row ("2:41 PM", "Yesterday"). */
     val shortTime: String = timeLabel,
+    /** The duration to the minute, for the compact row. */
+    val shortDuration: String? = durationLabel,
     /** What the user typed in the call screen's Note during this call. */
     val note: String? = null,
     val startedAt: Long = 0L,
+    /** The recording this caller left with the AI. */
+    val voiceNote: VoiceNoteUi? = null,
 )
+
+/** A voice note on a call: how long it is, and whether it hasn't been played yet. */
+data class VoiceNoteUi(val durationMs: Long, val isNew: Boolean = false) {
+    val length: String get() = clock(durationMs)
+    companion object {
+        fun clock(ms: Long): String = ((ms + 500) / 1000).let { "%d:%02d".format(it / 60, it % 60) }
+    }
+}
+
+/** The voice note being played or paused, for the player's button, bar and time. */
+data class VoicePlaybackUi(val callId: Long, val playing: Boolean, val positionMs: Long, val durationMs: Long)
 
 data class TurnUi(val speaker: Speaker, val text: String, val timeLabel: String, val intent: CallerIntent? = null)
 
 /**
- * Call-history pills. "Recordings" = calls the AI screened, with their on-device transcript, which
- * can be replayed aloud. (No call audio is ever recorded: Android doesn't let third-party apps capture it.)
+ * Call-history pills. "Voice notes" = callers who left the AI a recording. "Recordings" = every call the AI screened,
+ * with its on-device transcript, which can be replayed aloud (the conversation itself is never recorded).
  */
 enum class ActivityFilterUi(val label: String) {
-    ALL("All"), MISSED("Missed"), CONTACTS("Contacts"), NON_SPAM("Non-spam"), SPAM("Spam"), RECORDINGS("Recordings"),
+    ALL("All"), MISSED("Missed"), VOICE_NOTES("Voice notes"), CONTACTS("Contacts"), NON_SPAM("Non-spam"), SPAM("Spam"), RECORDINGS("Recordings"),
 }
 
 fun isSpamOutcome(o: CallOutcome) = o == CallOutcome.BLOCKED || o == CallOutcome.AI_REJECTED
@@ -100,6 +121,7 @@ fun isSpamOutcome(o: CallOutcome) = o == CallOutcome.BLOCKED || o == CallOutcome
 fun matchesCallFilter(item: CallItemUi, filter: ActivityFilterUi): Boolean = when (filter) {
     ActivityFilterUi.ALL -> true
     ActivityFilterUi.MISSED -> item.direction != CallDirection.OUTGOING && item.outcome == CallOutcome.MISSED
+    ActivityFilterUi.VOICE_NOTES -> item.voiceNote != null
     ActivityFilterUi.CONTACTS -> item.isContact
     ActivityFilterUi.NON_SPAM -> !isSpamOutcome(item.outcome)
     ActivityFilterUi.SPAM -> isSpamOutcome(item.outcome)
@@ -112,9 +134,12 @@ data class ActivityUiState(
     val expandedId: Long? = null,
     val transcript: List<TurnUi> = emptyList(),
     val vaultLocked: Boolean = false,
-    val query: String = "",
     /** Call whose screened conversation is being replayed aloud. */
     val playingId: Long? = null,
+    /** The voice note being played or paused. */
+    val voicePlayback: VoicePlaybackUi? = null,
+    /** Voice notes nobody has played yet, for the filter pill's count. */
+    val newVoiceNotes: Int = 0,
     /** Settings › Caller ID & spam › See caller and spam ID. */
     val showSpamId: Boolean = true,
     val missedCount: Int = 0,
@@ -125,6 +150,33 @@ data class ActivityUiState(
 )
 
 data class ContactUi(val id: Long, val name: String, val number: String, val photoUri: String? = null)
+
+/** What the Dialer's search looks through. Contacts and past calls are always listed apart, never mixed. */
+enum class SearchScope(val label: String) { ALL("All"), CONTACTS("Contacts"), CALLS("Call history") }
+
+/** The Dialer's search results. Every match is kept; the screen draws only the rows in view. */
+data class DialerSearchUi(
+    /** The query these results are for (the search field may already be a letter further). */
+    val query: String = "",
+    val scope: SearchScope = SearchScope.ALL,
+    /** Best match first. With nothing typed yet, the whole address book. */
+    val contacts: List<ContactUi> = emptyList(),
+    /** Newest first. */
+    val calls: List<CallItemUi> = emptyList(),
+    val contactsPermission: Boolean = true,
+) {
+    fun count(s: SearchScope): Int? = if (query.isBlank()) null else when (s) {
+        SearchScope.ALL -> null
+        SearchScope.CONTACTS -> contacts.size
+        SearchScope.CALLS -> calls.size
+    }
+}
+
+/** One search over both lists. Pure and fast enough to run on every keystroke (see SearchIndex). */
+fun searchDialer(typed: String, scope: SearchScope, contacts: SearchIndex<ContactUi>, calls: SearchIndex<CallItemUi>, contactsPermission: Boolean = true): DialerSearchUi {
+    val q = SearchQuery.of(typed)
+    return DialerSearchUi(typed.trim(), scope, contacts.ranked(q), calls.matches(q), contactsPermission)
+}
 
 enum class PickerTab(val label: String) { CONTACTS("Contacts"), GROUPS("Groups") }
 
@@ -167,7 +219,6 @@ fun filterContacts(all: List<ContactUi>, query: String): List<ContactUi> {
 
 data class DialerUiState(
     val input: String = "",
-    val query: String = "",
     val contacts: List<ContactUi> = emptyList(),
     val contactsPermission: Boolean = true,
     val isEmergency: Boolean = false,
@@ -247,6 +298,9 @@ data class SimulatorUiState(
     val running: Boolean = false,
     val live: LiveScreeningState = LiveScreeningState(),
     val micGranted: Boolean = true,
+    /** The voice note you left while playing the caller. Kept in memory for playing back, never stored. */
+    val voiceNote: VoiceNoteUi? = null,
+    val voicePlayback: VoicePlaybackUi? = null,
 )
 
 data class VaultUiState(
@@ -302,9 +356,26 @@ data class InCallUiState(
     /** Copilot: "Likely delivery" before anyone speaks, and the clue behind it. */
     val predicted: String? = null,
     val predictedWhy: String? = null,
-    /** ⋮ › Note: what the user has typed during this call. */
+    /** ⋮ › Note: what the user has typed during this call, which call that is, and whether it's saved yet. */
     val note: String? = null,
+    val noteKey: Long = 0,
+    val noteSave: NoteSaveUi = NoteSaveUi.IDLE,
 )
+
+enum class NoteSaveUi { IDLE, SAVING, SAVED, FAILED }
+
+/** A note from an earlier call, listed under the one being typed (1.5.0). */
+data class RecentNoteUi(
+    val callId: Long,
+    val who: String,
+    val timeLabel: String,
+    val text: String,
+    /** From a call with the person on the line now, so it comes first. */
+    val thisCaller: Boolean = false,
+)
+
+/** Recent notes in the call screen. [locked]: the phone is locked, so they stay hidden until it's unlocked. */
+data class RecentNotesUi(val notes: List<RecentNoteUi> = emptyList(), val locked: Boolean = false, val loading: Boolean = false)
 
 data class OtherCallUi(val label: String, val status: String)
 data class ConferenceMemberUi(val key: Long, val label: String, val canSeparate: Boolean, val canEnd: Boolean)
@@ -436,6 +507,9 @@ data class AutoReplyDraft(
 data class GuardianUi(val number: String, val name: String)
 
 data class FamilyUiState(
+    /** 1.5.0: who rings straight through in Strict, picked by the user. The guardians below count as well. */
+    val family: List<GuardianUi> = emptyList(),
+    val sensitivity: Sensitivity = Sensitivity.BALANCED,
     val elderMode: Boolean = false,
     val guardianAlerts: Boolean = true,
     val guardians: List<GuardianUi> = emptyList(),
@@ -479,8 +553,12 @@ enum class ContactsAccess {
 
 data class PickedGuardianUi(val key: String, val name: String, val number: String)
 
-/** Shield › Family safety › Choose guardians (1.4.0): a multi-select contact picker. */
+/** What the contact picker fills: the people Scam Guard texts, or the family who ring through in Strict (1.5.0). */
+enum class PickKind { GUARDIAN, FAMILY }
+
+/** Shield › Family safety › Choose guardians or Choose family: a multi-select contact picker. */
 data class GuardianPickerUi(
+    val kind: PickKind = PickKind.GUARDIAN,
     val access: ContactsAccess = ContactsAccess.UNKNOWN,
     val loading: Boolean = false,
     val query: String = "",
@@ -490,8 +568,9 @@ data class GuardianPickerUi(
     val totalContacts: Int = 0,
     /** In the order they were ticked; shown as removable chips. */
     val selected: List<PickedGuardianUi> = emptyList(),
-    /** Room left under the guardian limit before this selection. */
-    val remaining: Int = com.altercall.ai.guard.GuardianAlerts.MAX_GUARDIANS,
+    /** The most this list can hold, and the room left before this selection. */
+    val max: Int = com.altercall.ai.guard.GuardianAlerts.MAX_GUARDIANS,
+    val remaining: Int = max,
     val saving: Boolean = false,
 ) {
     val selectedKeys: Set<String> get() = selected.mapTo(HashSet()) { it.key }

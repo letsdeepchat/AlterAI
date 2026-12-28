@@ -112,6 +112,11 @@ class CountryCodeProvider(private val context: Context) {
 
     fun normalize(raw: String?) = E164Normalizer.normalize(raw, callingCode())
 
+    /** 112, 911, 100… as this SIM and network define them. */
+    fun isEmergency(raw: String?): Boolean = !raw.isNullOrBlank() && runCatching {
+        context.getSystemService(android.telephony.TelephonyManager::class.java)?.isEmergencyNumber(raw) == true
+    }.getOrDefault(false)
+
     private companion object {
         // Compact table for the most common markets; extend as needed.
         val ISO_TO_CC = mapOf(

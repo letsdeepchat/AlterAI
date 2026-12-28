@@ -100,4 +100,34 @@ class CallNotificationsTest {
         val ongoing = notifications.withoutCallStyle(notifications.ongoing("Rahul", 7L))
         assertThat(ongoing.actions.map { it.title.toString() }).containsExactly("Hang up")
     }
+
+    @Test fun `a voice note notification opens the call and offers to call back`() {
+        notifications.postVoiceNote(recordId = 12, caller = "+919811100004", length = "0:18", text = null, number = "+919811100004")
+        val n = shadowOf(nm).allNotifications.single()
+        assertThat(n.channelId).isEqualTo(CallNotifications.CH_VOICE_NOTE)
+        assertThat(n.extras.getString(Notification.EXTRA_TITLE)).contains("0:18")
+        assertThat(n.extras.getString(Notification.EXTRA_TEXT)).isEqualTo("Tap to listen and decide how urgent it is.")
+        assertThat(n.visibility).isEqualTo(Notification.VISIBILITY_PRIVATE)
+        val open = shadowOf(n.contentIntent).savedIntent
+        assertThat(open.action).isEqualTo(com.altercall.presentation.MainActivity.ACTION_OPEN_CALL)
+        assertThat(open.getLongExtra(com.altercall.presentation.MainActivity.EXTRA_CALL_ID, -1)).isEqualTo(12)
+        // Call back only fills in the keypad: it never places the call by itself.
+        val back = shadowOf(n.actions.single().actionIntent).savedIntent
+        assertThat(back.action).isEqualTo(android.content.Intent.ACTION_DIAL)
+        assertThat(back.data.toString()).isEqualTo("tel:%2B919811100004")
+        assertThat(back.`package`).isEqualTo(context.packageName)
+
+        // Its text comes a little later and replaces the line, without another sound.
+        notifications.postVoiceNote(recordId = 12, caller = "+919811100004", length = "0:18", text = "Please call, it's urgent", number = "+919811100004")
+        val updated = shadowOf(nm).allNotifications.single()
+        assertThat(updated.extras.getString(Notification.EXTRA_TEXT)).isEqualTo("Please call, it's urgent")
+        assertThat(updated.flags and Notification.FLAG_ONLY_ALERT_ONCE).isNotEqualTo(0)
+        // Already opened or swiped away: it doesn't come back.
+        nm.cancelAll()
+        notifications.postVoiceNote(recordId = 12, caller = "+919811100004", length = "0:18", text = "Please call, it's urgent", number = "+919811100004")
+        assertThat(shadowOf(nm).allNotifications).isEmpty()
+
+        notifications.postVoiceNote(recordId = 13, caller = null, length = "0:05", text = null, number = null) // hidden number: nobody to call back
+        assertThat(shadowOf(nm).allNotifications.single().actions.orEmpty()).isEmpty()
+    }
 }

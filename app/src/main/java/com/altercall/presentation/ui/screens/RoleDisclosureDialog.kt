@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import com.altercall.presentation.ui.theme.AlterColors
+import com.altercall.presentation.ui.components.AppAlertDialog
 
 /**
  * Prominent disclosure shown immediately before Android's role prompt for ROLE_DIALER / ROLE_SMS
@@ -21,7 +21,7 @@ import com.altercall.presentation.ui.theme.AlterColors
  */
 @Composable
 fun RoleDisclosureDialog(role: RoleKind, onContinue: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onCancel,
         containerColor = AlterColors.Card,
         icon = { Icon(Icons.Filled.VerifiedUser, null, tint = AlterColors.Emerald) },

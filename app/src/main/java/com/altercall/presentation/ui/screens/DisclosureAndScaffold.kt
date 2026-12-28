@@ -62,7 +62,8 @@ const val DISCLOSURE_TEXT =
 
 private val DISCLOSURE_POINTS = listOf(
     "Caller numbers and incoming texts are checked against your encrypted rules and on-device models.",
-    "When screening, Callion answers unknown callers with an on-device neural voice and transcribes the reply offline.",
+    "When screening, Callion answers callers with an on-device neural voice, uses the microphone to hear them and transcribes the reply offline.",
+    "If the AI doesn't connect a caller, it asks them for a voice note and says it's recorded. The recording is encrypted on this phone.",
     "As your SMS app, Callion stores messages in an encrypted database on this phone. Bank and OTP texts are never sent anywhere.",
     "Contacts are read only to recognise known callers and senders; they're never copied or stored.",
     "The app has no internet permission and contains no ads or analytics.",
@@ -149,7 +150,7 @@ fun MainScaffold(
                             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                             Text(
                                 t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 2.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp),
                                 autoSize = TextAutoSize.StepBased(minFontSize = (7f / scale).sp, maxFontSize = 12.sp, stepSize = 0.25.sp),
                             )
                         },

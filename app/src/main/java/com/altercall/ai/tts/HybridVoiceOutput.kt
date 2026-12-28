@@ -71,13 +71,13 @@ class HybridVoiceOutput(
     override fun label() = lastLabel
 }
 
-/** Creates per-session voice outputs; the neural engine itself is a process-wide singleton. */
-class VoiceOutputFactory(
+/** Creates per-session voice outputs; the neural engine itself is a process-wide singleton. Open so call tests can speak silently. */
+open class VoiceOutputFactory(
     private val context: android.content.Context,
     private val neural: NeuralTtsEngine,
     private val settings: com.altercall.data.prefs.SettingsRepository,
 ) {
-    fun create(neuralWaitMs: Long = 2_500, override: (() -> Pair<VoiceStyle, Float>)? = null): VoiceOutput = HybridVoiceOutput(
+    open fun create(neuralWaitMs: Long = 2_500, override: (() -> Pair<VoiceStyle, Float>)? = null): VoiceOutput = HybridVoiceOutput(
         neural = neural,
         system = OfflineTts(context),
         voiceProvider = override?.let { o -> suspend { o() } } ?: suspend {
@@ -87,9 +87,9 @@ class VoiceOutputFactory(
     )
 
     /** Screening pipeline step 5: load the chosen voice for a call (see [NeuralTtsEngine.loadForCall]). */
-    suspend fun loadForCall(timeoutMs: Long): Boolean =
+    open suspend fun loadForCall(timeoutMs: Long): Boolean =
         neural.loadForCall(VoiceCatalog.byId(settings.current().voiceId).family, timeoutMs)
 
     /** The AI is done with a call: free the voice now rather than on memory pressure. */
-    fun releaseAfterCall() = neural.releaseAfterCall()
+    open fun releaseAfterCall() = neural.releaseAfterCall()
 }

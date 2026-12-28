@@ -66,4 +66,14 @@ class GuardianPickerTest {
         assertThat(GuardianPicker.remaining(GuardianAlerts.MAX_GUARDIANS + 3)).isEqualTo(0)
         assertThat(GuardianAlerts.MAX_GUARDIANS).isAtLeast(10)
     }
+
+    @Test fun `family only has to be able to call, so landlines count and short codes don't`() {
+        for (n in listOf("+91 98123 45678", "080-4123 4567", "+1 (415) 555-0100", "412345")) assertThat(GuardianPicker.canCall(n)).isTrue()
+        for (n in listOf("", "139", "12345", "JioPay", "VM-HDFCBK", "1234567890123456")) assertThat(GuardianPicker.canCall(n)).isFalse()
+        val rows = listOf(PhoneRow(7, "Home", "080 4123 4567", "Home"), PhoneRow(8, "Tax helpline", "1961", "Work"))
+        val family = GuardianPicker.build(rows, emptyList(), "91", GuardianPicker::canCall).associate { it.name to it.numbers.single() }
+        assertThat(family.getValue("Home").selectable).isTrue()
+        assertThat(family.getValue("Tax helpline").selectable).isFalse()
+        assertThat(GuardianPicker.remaining(existing = 18, max = 20)).isEqualTo(2)
+    }
 }
